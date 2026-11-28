@@ -153,7 +153,7 @@ class ObjectiveMarkerArt(context:Context) {
         val visibleColor=if(active)baseColor else MapMarkerPolicy.passive(baseColor)
         c.save()
         val scale=if(FoodPricePolicy.isFood(kind) && !active).68f else .84f
-        c.scale(scale,scale,x,y)
+        c.scale(scale*MapMarkerPolicy.iconScale/100f,scale*MapMarkerPolicy.iconScale/100f,x,y)
         val radius=d(if(active)21f else 19.5f)
         paint.style=Paint.Style.FILL
         paint.clearShadowLayer()
