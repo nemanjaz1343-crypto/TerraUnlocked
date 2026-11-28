@@ -3537,7 +3537,7 @@ class MainActivity : Activity(), SensorEventListener {
         val columns=LinearLayout(this).apply{
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.TOP
-            baselineAligned=false
+            setBaselineAligned(false)
         }
         val operations=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val info=LinearLayout(this).apply{
