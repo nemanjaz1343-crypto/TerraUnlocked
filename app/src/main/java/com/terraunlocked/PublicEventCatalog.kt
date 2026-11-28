@@ -13,6 +13,7 @@ internal class PublicEventCatalog(private val context:Context) {
         prefs.getString("catalog",null)?:context.assets.open("dubai-events.json").bufferedReader().use{it.readText()})
     fun current(now:Long=System.currentTimeMillis())=items.filter{EventPolicy.upcoming(it,now)}
     fun needsRefresh(now:Long)=now-prefs.getLong("checked",0L)>30L*60000L
+    fun requestRefresh(){prefs.edit().remove("checked").apply()}
     fun refresh():List<TerraEvent> {
         val conn=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/app/src/main/assets/dubai-events.json").openConnection() as HttpURLConnection
         val raw=try{
@@ -41,7 +42,8 @@ internal class PublicEventCatalog(private val context:Context) {
                     require(end>start && lat in -90.0..90.0 && lon in -180.0..180.0 &&
                         category in EventPolicy.categories && url.startsWith("https://"))
                     TerraEvent(j.getString("id"),j.getString("title"),category,lat,lon,start,end,
-                        j.getString("dateLabel"),j.getString("venue"),j.getString("price"),url,j.getString("source"))
+                        j.getString("dateLabel"),j.getString("venue"),j.getString("price"),url,j.getString("source"),
+                        j.optString("genre","Not announced"))
                 }.getOrNull()
             }.distinctBy{it.id}
         }

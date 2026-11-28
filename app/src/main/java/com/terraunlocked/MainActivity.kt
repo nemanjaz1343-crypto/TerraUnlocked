@@ -206,24 +206,114 @@ class MainActivity : Activity(), SensorEventListener {
             }
             .setNegativeButton("CANCEL",null).show()
     }
-    private fun showEventDetails(items:List<TerraEvent>) {
-        val active=items.filter{EventPolicy.upcoming(it,System.currentTimeMillis())}
+    private fun showEventDetails(items:List<TerraEvent>,index:Int=0,anchor:GeoPoint?=null) {
+        val active=items.filter{EventPolicy.upcoming(it,System.currentTimeMillis())}.sortedBy{it.start}
         if(active.isEmpty())return
-        if(active.size>1) {
-            android.app.AlertDialog.Builder(this).setTitle("EVENTS AT THIS LOCATION")
-                .setItems(active.map{it.title+" / "+it.dateLabel}.toTypedArray()){_,which->
-                    showEventDetails(listOf(active[which]))
-                }.setNegativeButton("CLOSE",null).show()
+        val selected=index.coerceIn(0,active.lastIndex)
+        val e=active[selected]
+        val point=anchor?:GeoPoint(e.lat,e.lon)
+        objectiveBubble?.dismiss()
+        objectiveBubblePlace=ReconObjective("event_"+e.id,e.title,e.category,
+            point.latitude,point.longitude,e.genre,e.url)
+        objectiveBubbleBelow=false
+        val width=dp(316).coerceAtMost((map.width-dp(24)).coerceAtLeast(dp(220)))
+        val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val body=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(10),dp(9),dp(10),dp(9))
+            background=tacticalPanel()
+        }
+        body.addView(label(EventPolicy.label(e.category)+" / NEXT 7 DAYS",10,sage))
+        body.addView(label(e.title,16,sand).apply{
+            setTypeface(Typeface.DEFAULT,Typeface.BOLD)
+            maxLines=3
+            setPadding(0,dp(3),0,dp(5))
+        })
+        val columns=LinearLayout(this).apply{
+            orientation=LinearLayout.HORIZONTAL;setBaselineAligned(false)
+        }
+        val actions=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val info=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL;setPadding(dp(8),0,0,0)
+        }
+        columns.addView(actions,LinearLayout.LayoutParams(0,-2,1f))
+        columns.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+        body.addView(columns)
+        val popup=PopupWindow(stack,width,-2,true).apply{
+            isOutsideTouchable=true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation=dp(7).toFloat()
+        }
+        fun button(caption:String,primary:Boolean=false,click:()->Unit){
+            actions.addView(action(caption).apply{
+                applyExpeditionStyle(this,primary)
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener{click()}
+            },LinearLayout.LayoutParams(-1,dp(43)).apply{bottomMargin=dp(3)})
+        }
+        actions.addView(label("ACTION",9,ExpeditionThemes.current.gold))
+        button("↗ TICKETS / EVENT",true){
+            if(e.url.startsWith("https://"))runCatching{
+                startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(e.url)))
+            }
+        }
+        button("⌖ FOCUS MAP"){
+            popup.dismiss();followUser=false
+            map.controller.setCenter(GeoPoint(e.lat,e.lon))
+        }
+        if(active.size>1){
+            button("‹ PREV / "+(selected+1)+"/"+active.size){
+                showEventDetails(active,(selected+active.size-1)%active.size,point)
+            }
+            button("NEXT ›"){
+                showEventDetails(active,(selected+1)%active.size,point)
+            }
+        }
+        button("CLOSE"){popup.dismiss()}
+        info.addView(label("INFO",9,sage))
+        fun detail(name:String,value:String){
+            info.addView(label(name,9,sage).apply{setPadding(0,dp(4),0,0)})
+            info.addView(label(value,11,sand))
+        }
+        detail("MUSIC",e.genre)
+        detail("WHEN",e.dateLabel)
+        detail("VENUE",e.venue)
+        detail("TICKETS",e.price)
+        detail("SOURCE",e.source)
+        val tail=ObjectiveBubbleTail(this).apply{pointingUp=false;minimumHeight=dp(11)}
+        stack.addView(body,LinearLayout.LayoutParams(-1,-2))
+        stack.addView(tail,LinearLayout.LayoutParams(-1,dp(11)))
+        objectiveBubbleStack=stack;objectiveBubbleBody=body;objectiveBubbleTail=tail
+        objectiveBubble=popup
+        popup.setOnDismissListener{
+            if(objectiveBubble===popup){
+                objectiveBubble=null;objectiveBubblePlace=null
+                objectiveBubbleTail=null;objectiveBubbleStack=null;objectiveBubbleBody=null
+            }
+        }
+        popup.showAtLocation(map,Gravity.TOP or Gravity.START,0,0)
+        stack.alpha=0f
+        stack.animate().alpha(1f).setDuration(180L).start()
+        handler.post{updateObjectiveBubblePosition()}
+    }
+    private fun showUpcomingEvents() {
+        val now=System.currentTimeMillis()
+        val all=eventPlaces.filter{EventPolicy.upcoming(it,now) && layerVisible(it.category)}
+            .sortedBy{it.start}
+        if(all.isEmpty()){
+            android.app.AlertDialog.Builder(this).setTitle("EVENTS / NEXT 7 DAYS")
+                .setMessage("No upcoming events loaded. Check the event filters and refresh the source.")
+                .setPositiveButton("OK",null).show()
             return
         }
-        val e=active.single()
-        android.app.AlertDialog.Builder(this).setTitle(e.title)
-            .setMessage(EventPolicy.label(e.category)+"\n"+e.dateLabel+"\n"+e.venue+
-                "\n"+e.price+"\nSource: "+e.source+"\nConfirm schedule with organizer.")
-            .setPositiveButton("EVENT / TICKETS"){_,_->
-                if(e.url.startsWith("https://"))runCatching{
-                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(e.url)))
-                }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(all.size.toString()+" EVENTS / NEXT 7 DAYS")
+            .setItems(all.map{it.title+" · "+it.dateLabel+" / "+it.venue}.toTypedArray()){_,which->
+                val e=all[which]
+                followUser=false
+                map.controller.setCenter(GeoPoint(e.lat,e.lon))
+                if(map.zoomLevelDouble<13.0)map.controller.setZoom(13.0)
+                handler.post{showEventDetails(listOf(e))}
             }.setNegativeButton("CLOSE",null).show()
     }
     private val globalRefreshTask=Runnable{refreshGlobalObjectiveRegion()}
@@ -543,12 +633,19 @@ class MainActivity : Activity(), SensorEventListener {
             applyExpeditionStyle(this)
             setOnClickListener{overlayFiltersPopup?.dismiss();showEventSource()}
         },LinearLayout.LayoutParams(-1,dp(40)))
+        panel.addView(action("EVENTS / NEXT 7 DAYS ("+eventPlaces.count{
+            EventPolicy.upcoming(it,System.currentTimeMillis()) && layerVisible(it.category)
+        }+")").apply{
+            applyExpeditionStyle(this)
+            setOnClickListener{overlayFiltersPopup?.dismiss();showUpcomingEvents()}
+        },LinearLayout.LayoutParams(-1,dp(40)))
         panel.addView(action("DUBAI EVENTS / REFRESH").apply{
             applyExpeditionStyle(this)
             setOnClickListener{
                 overlayFiltersPopup?.dismiss()
                 EventPolicy.categories.forEach{setLayerVisible(it,true)}
                 publicEventRetryAt=0L
+                publicEvents.requestRefresh()
                 scheduleEventRefresh(0L)
             }
         },LinearLayout.LayoutParams(-1,dp(40)))
@@ -1290,6 +1387,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(::followButton.isInitialized)followButton.text="LOCATE ○"
             }).apply {
             setTileSource(TileSourceFactory.MAPNIK)
+            setMaxZoomLevel((TileSourceFactory.MAPNIK.maximumZoomLevel+2).coerceAtMost(22).toDouble())
             setMultiTouchControls(true)
             setBuiltInZoomControls(false)
             if(mapRotationMode==MapRotationMode.FREE)
@@ -1301,7 +1399,7 @@ class MainActivity : Activity(), SensorEventListener {
             val lon=viewPrefs.getString("lon",null)?.toDoubleOrNull()
             if(lat!=null && lon!=null && lat in -85.0..85.0 && lon in -180.0..180.0) {
                 controller.setZoom(viewPrefs.getFloat("zoom",12f).toDouble()
-                    .coerceIn(2.5,20.0))
+                    .coerceIn(2.5,22.0))
                 controller.setCenter(GeoPoint(lat,lon))
             } else {
                 controller.setZoom(3.0)
@@ -2157,6 +2255,7 @@ class MainActivity : Activity(), SensorEventListener {
         })
         // Time-limited events are informational overlays, not completion missions.
         map.overlays.add(object:Overlay(){
+            private val pulsePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
                 if(mapView.zoomLevelDouble<10.0){eventMarkers=emptyList();return}
@@ -2176,12 +2275,27 @@ class MainActivity : Activity(), SensorEventListener {
                     else groups.add(pos to mutableListOf(e))
                 }
                 eventMarkers=groups.map{it.first to it.second.toList()}
+                var pulseVisible=false
+                val phase=(android.os.SystemClock.uptimeMillis()%2600L)/2600f
+                val pulseAllowed=android.provider.Settings.Global.getFloat(contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f
                 for((pos,items) in eventMarkers) {
                     val px=mapView.projection.toPixels(pos,Point())
+                    if(pulseAllowed && items.any{EventPolicy.imminent(it,now)}){
+                        pulseVisible=true
+                        pulsePaint.color=MapMarkerPolicy.passive(Color.argb(
+                            (62*(1f-phase)).toInt(),202,163,231))
+                        pulsePaint.strokeWidth=dp(1).toFloat()
+                        canvas.drawCircle(px.x.toFloat(),px.y.toFloat(),
+                            dp(18)+dp(10)*phase,pulsePaint)
+                    }
                     markerArt.draw(canvas,px.x.toFloat(),px.y.toFloat(),
                         items.first().category,false,false,false,
-                        if(items.size>1)items.size.toString()+" events" else null)
+                        if(items.size>1)items.size.toString()+" events"
+                        else if(items.any{EventPolicy.imminent(it,now)})"WITHIN 24H" else null)
                 }
+                if(pulseVisible && mapView.isShown && hasWindowFocus())
+                    mapView.postInvalidateDelayed(200L)
             }
             override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW" || measure)return false
@@ -2191,7 +2305,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }?:return false
                 val p=mapView.projection.toPixels(match.first,Point())
                 if(kotlin.math.hypot((p.x-e.x).toDouble(),(p.y-e.y).toDouble())>dp(23))return false
-                showEventDetails(match.second)
+                showEventDetails(match.second,anchor=match.first)
                 return true
             }
         })
@@ -5389,7 +5503,7 @@ class MainActivity : Activity(), SensorEventListener {
             else -> TileSourceFactory.MAPNIK
         }
         map.setTileSource(source)
-        val maxZoom=source.maximumZoomLevel.toDouble()
+        val maxZoom=(source.maximumZoomLevel+2).coerceAtMost(22).toDouble()
         map.setMaxZoomLevel(maxZoom)
         if(map.zoomLevelDouble>maxZoom)map.controller.setZoom(maxZoom)
         fogOverlay.onMapPanned()

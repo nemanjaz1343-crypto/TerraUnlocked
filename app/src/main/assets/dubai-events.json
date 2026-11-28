@@ -13,7 +13,8 @@
       "venue": "Dubai Opera",
       "price": "From AED 350 · check current price",
       "url": "https://www.dubaiopera.com/en/events/concerts/symphonic-orchestra-concert",
-      "source": "Dubai Opera"
+      "source": "Dubai Opera",
+      "genre": "Classical / symphonic"
     },
     {
       "id": "pacha-me-20261205",
@@ -27,7 +28,8 @@
       "venue": "Playa Pacha, FIVE LUXE JBR",
       "price": "From AED 200 · check current price",
       "url": "https://dubai.platinumlist.net/event-tickets/107981/me-keinemusik-pacha-icons",
-      "source": "Platinumlist"
+      "source": "Platinumlist",
+      "genre": "Electronic / house"
     },
     {
       "id": "pacha-dean-20261211",
@@ -41,7 +43,8 @@
       "venue": "Playa Pacha, FIVE LUXE JBR",
       "price": "Check ticket price",
       "url": "https://playapachadubai.com/events",
-      "source": "Playa Pacha"
+      "source": "Playa Pacha",
+      "genre": "House"
     },
     {
       "id": "coca-rashed-20261204",
@@ -53,9 +56,10 @@
       "expires": "2026-12-05T00:00:00+04:00",
       "dateLabel": "4 Dec 2026 / Check start time",
       "venue": "Coca-Cola Arena",
-      "price": "Check ticket price",
-      "url": "https://coca-cola-arena.com/?type=music",
-      "source": "Coca-Cola Arena"
+      "price": "From AED 395 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/109907/rashed-al-majed-live-in-dubai",
+      "source": "Platinumlist",
+      "genre": "Arabic pop"
     },
     {
       "id": "dubai-opera-tsar-20261202",
@@ -69,7 +73,143 @@
       "venue": "Dubai Opera",
       "price": "Check ticket price",
       "url": "https://www.dubaiopera.com/en/events/opera/the-tsars-bride",
-      "source": "Dubai Opera"
+      "source": "Dubai Opera",
+      "genre": "Opera"
+    },
+    {
+      "id": "artbat-20261128",
+      "title": "ARTBAT present Upperground",
+      "category": "EVENT_DJ",
+      "lat": 25.091312499999997,
+      "lon": 55.1279375,
+      "start": "2026-11-28T20:00:00+04:00",
+      "expires": "2026-11-29T06:00:00+04:00",
+      "dateLabel": "2026-11-28 / Doors 20:00",
+      "venue": "Ushuaïa Dubai Harbour Experience",
+      "price": "From AED 400 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/108298/artbat-present-upperground-at-ushuaia-dubai-harbour-experience",
+      "source": "Platinumlist",
+      "genre": "Melodic techno / electronic"
+    },
+    {
+      "id": "landry-20261128",
+      "title": "Sara Landry",
+      "category": "EVENT_DJ",
+      "lat": 25.157937499999996,
+      "lon": 55.2999375,
+      "start": "2026-11-28T00:00:00+04:00",
+      "expires": "2026-11-29T06:00:00+04:00",
+      "dateLabel": "2026-11-28 / Check start time",
+      "venue": "HIVE, Soho Garden Meydan",
+      "price": "From AED 150 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/109362/sara-landry-at-hive-soho-garden-meydan-dubai",
+      "source": "Platinumlist",
+      "genre": "Techno"
+    },
+    {
+      "id": "mita-20261128",
+      "title": "Bohemia presents Mita Gami",
+      "category": "EVENT_DJ",
+      "lat": 25.1043296,
+      "lon": 55.1487691,
+      "start": "2026-11-28T00:00:00+04:00",
+      "expires": "2026-11-29T06:00:00+04:00",
+      "dateLabel": "2026-11-28 / Check start time",
+      "venue": "Bohemia, FIVE Palm Jumeirah",
+      "price": "From AED 125 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/109563/bohemia-presents-mita-gami",
+      "source": "Platinumlist",
+      "genre": "Electronic / house"
+    },
+    {
+      "id": "tola-20261201",
+      "title": "Global Groove: DJ Tola",
+      "category": "EVENT_DJ",
+      "lat": 25.1879119,
+      "lon": 55.2820472,
+      "start": "2026-12-01T00:00:00+04:00",
+      "expires": "2026-12-02T06:00:00+04:00",
+      "dateLabel": "2026-12-01 / Check start time",
+      "venue": "Cavo, Business Bay",
+      "price": "From AED 100 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/109807/cavos-global-groove-presents-dj-tola-in-dubai",
+      "source": "Platinumlist",
+      "genre": "Dance / electronic"
+    },
+    {
+      "id": "witte-20261204",
+      "title": "Charlotte de Witte",
+      "category": "EVENT_DJ",
+      "lat": 25.157937499999996,
+      "lon": 55.2999375,
+      "start": "2026-12-04T22:00:00+04:00",
+      "expires": "2026-12-05T06:00:00+04:00",
+      "dateLabel": "2026-12-04 / Doors 22:00",
+      "venue": "HIVE, Soho Garden Meydan",
+      "price": "From AED 150 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/104693/charlotte-de-witte-at-hive-soho-garden-in-dubai",
+      "source": "Platinumlist",
+      "genre": "Techno"
+    },
+    {
+      "id": "camelphat-20261204",
+      "title": "CamelPhat",
+      "category": "EVENT_DJ",
+      "lat": 25.0909375,
+      "lon": 55.1276875,
+      "start": "2026-12-04T19:30:00+04:00",
+      "expires": "2026-12-05T06:00:00+04:00",
+      "dateLabel": "2026-12-04 / Doors 19:30",
+      "venue": "Be Beach, Dubai Harbour",
+      "price": "From AED 150 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/110079/camelphat-at-be-beach-dubai",
+      "source": "Platinumlist",
+      "genre": "Melodic house / deep house"
+    },
+    {
+      "id": "kususa-20261204",
+      "title": "Eden presents Kususa",
+      "category": "EVENT_DJ",
+      "lat": 25.1879119,
+      "lon": 55.2820472,
+      "start": "2026-12-04T00:00:00+04:00",
+      "expires": "2026-12-05T06:00:00+04:00",
+      "dateLabel": "2026-12-04 / Check start time",
+      "venue": "Cavo, Business Bay",
+      "price": "From AED 150 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/eden-presents-kususa-live-in-dubai",
+      "source": "Platinumlist",
+      "genre": "Electronic / house"
+    },
+    {
+      "id": "arabic-toda-20261204",
+      "title": "Arabic Music Night",
+      "category": "EVENT_CONCERT",
+      "lat": 25.1339407,
+      "lon": 55.1852096,
+      "start": "2026-12-04T00:00:00+04:00",
+      "expires": "2026-12-05T00:00:00+04:00",
+      "dateLabel": "2026-12-04 / Check start time",
+      "venue": "TODA, Souk Madinat Jumeirah",
+      "price": "From AED 180 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/110032/arabic-music-night-at-toda-in-dubai",
+      "source": "Platinumlist",
+      "genre": "Arabic music"
+    },
+    {
+      "id": "mohanlal-20261202",
+      "title": "Hala Mohanlal",
+      "category": "EVENT_CONCERT",
+      "lat": 25.204315,
+      "lon": 55.2628019,
+      "start": "2026-12-02T00:00:00+04:00",
+      "expires": "2026-12-03T00:00:00+04:00",
+      "dateLabel": "2026-12-02 / Check start time",
+      "venue": "Coca-Cola Arena",
+      "price": "From AED 125 · check current price",
+      "url": "https://dubai.platinumlist.net/event-tickets/108978/hala-mohanlal-the-complete-lalettan-show",
+      "source": "Platinumlist",
+      "genre": "Music / entertainment"
     }
   ]
 }

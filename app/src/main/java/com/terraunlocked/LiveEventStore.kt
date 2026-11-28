@@ -11,7 +11,8 @@ import java.time.format.DateTimeFormatter
 
 internal data class TerraEvent(val id:String,val title:String,val category:String,
     val lat:Double,val lon:Double,val start:Long,val end:Long,val dateLabel:String,
-    val venue:String,val price:String,val url:String,val source:String="Ticketmaster")
+    val venue:String,val price:String,val url:String,val source:String="Ticketmaster",
+    val genre:String="Not announced")
 
 internal object EventPolicy {
     val categories=setOf("EVENT_DJ","EVENT_CONCERT","EVENT_OTHER")
@@ -28,7 +29,9 @@ internal object EventPolicy {
             else->"EVENT_OTHER"
         }
     }
-    fun upcoming(e:TerraEvent,now:Long)=e.end>now && e.start<=now+30L*86400000L
+    const val WINDOW_MS=7L*86400000L
+    fun upcoming(e:TerraEvent,now:Long)=e.end>now && e.start<=now+WINDOW_MS
+    fun imminent(e:TerraEvent,now:Long)=upcoming(e,now) && e.start<=now+86400000L
     fun geoHash(lat:Double,lon:Double):String {
         val alphabet="0123456789bcdefghjkmnpqrstuvwxyz"
         var a=-90.0;var b=90.0;var c=-180.0;var d=180.0
@@ -64,7 +67,7 @@ internal class LiveEventStore(context:Context) {
         val iso=DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneId.of("UTC"))
         val params=mapOf("apikey" to key,"geoPoint" to region,"radius" to "40","unit" to "km",
             "size" to "100","sort" to "date,asc","includeTBA" to "no","includeTBD" to "no",
-            "endDateTime" to iso.format(Instant.ofEpochMilli(now+30L*86400000L)))
+            "endDateTime" to iso.format(Instant.ofEpochMilli(now+EventPolicy.WINDOW_MS)))
         val query=params.entries.joinToString("&"){it.key+"="+URLEncoder.encode(it.value,"UTF-8")}
         val conn=URL("https://app.ticketmaster.com/discovery/v2/events.json?"+query).openConnection() as HttpURLConnection
         val json=try{
@@ -102,7 +105,8 @@ internal class LiveEventStore(context:Context) {
             val date=st.optString("localDate")+
                 (if(st.optString("localTime").isNotBlank())" "+st.optString("localTime").take(5) else " / Time not announced")
             val e=TerraEvent(event.optString("id"),title,EventPolicy.classify(title,segment,genre),
-                lat,lon,start,end,date,venue.optString("name"),priceLabel,event.optString("url"))
+                lat,lon,start,end,date,venue.optString("name"),priceLabel,event.optString("url"),
+                genre=genre.takeUnless{it.isBlank() || it.equals("Undefined",true)}?:"Not announced")
             if(EventPolicy.upcoming(e,now))found.add(e)
         }
         val result=found.distinctBy{it.id}
