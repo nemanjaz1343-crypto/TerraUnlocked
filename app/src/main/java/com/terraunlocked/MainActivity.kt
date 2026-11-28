@@ -134,7 +134,10 @@ class MainActivity : Activity(), SensorEventListener {
         regionalObjectives=GlobalObjectivePolicy.distinct(
             legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
                 globalObjectiveStore.savedForZoom(zoom))
-        if(regionalObjectives.map{it.id}!=oldIds)map.invalidate()
+        if(regionalObjectives.map{it.id}!=oldIds) {
+            map.invalidate()
+            refreshOpenObjectives?.invoke()
+        }
         if(offline || globalObjectiveLoading ||
             System.currentTimeMillis()<globalRetryAfter)return
         // Visible geographic cells, not just the centre cell. Keep results
@@ -707,6 +710,9 @@ class MainActivity : Activity(), SensorEventListener {
     private val taxiRefreshTask=Runnable { maybeRefreshTaxiStands() }
     private var stationLoading=false
     private var objectivesPopup:PopupWindow?=null
+    // Refresh the visible missions list when a new international OSM cell
+    // arrives; do not require dismiss/reopen just to see fresh places.
+    private var refreshOpenObjectives:(()->Unit)?=null
     private var objectiveBubble:PopupWindow?=null
     private var objectiveBubblePlace:ReconObjective?=null
     private var objectiveBubbleTail:ObjectiveBubbleTail?=null
@@ -3256,6 +3262,21 @@ class MainActivity : Activity(), SensorEventListener {
             setTextColor(sand);setHintTextColor(sage);textSize=13f
         }
         panel.addView(search)
+        val lookup=action("↻ REFRESH PLACES NEAR MAP CENTER").apply {
+            applyExpeditionStyle(this)
+            setOnClickListener {
+                if(map.zoomLevelDouble<7.0) {
+                    map.controller.setZoom(10.0)
+                    status.text="WORLD PLACES / ZOOMED TO REGIONAL DETAIL"
+                }
+                scheduleGlobalObjectiveRefresh(0L)
+                status.text="WORLD PLACES / CHECKING NEARBY OPENSTREETMAP"
+            }
+        }
+        panel.addView(lookup,LinearLayout.LayoutParams(-1,dp(40)).apply {
+            topMargin=dp(4)
+            bottomMargin=dp(4)
+        })
         val list=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val scroll=android.widget.ScrollView(this).apply {addView(list)}
         panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -3267,10 +3288,32 @@ class MainActivity : Activity(), SensorEventListener {
                     " COMPLETE / "+(if(journeyStore.enabled)"ACTIVE" else "PAUSED")
             val journeyIndices=if(journeyStore.enabled)journeyStore.ids()
                 .withIndex().associate{it.value to it.index} else emptyMap()
-            allObjectives()
-                .filterNot {objectiveStore.isHidden(it.id)}
+            val center=map.mapCenter
+            val radius=GlobalObjectivePolicy.nearbyRadiusMetres(map.zoomLevelDouble)
+            val nearby=allObjectives().filter { goal ->
+                GlobalObjectivePolicy.distanceMetres(center.latitude,center.longitude,
+                    goal.latitude,goal.longitude)<radius ||
+                    goal.id in journeyStore.ids() || goal.id==objectiveStore.active
+            }
+            val candidates=if(query.isNotBlank())knownObjectives() else nearby
+            val visible=candidates.filterNot {objectiveStore.isHidden(it.id)}
                 .filter {it.name.contains(query,true)||it.category.contains(query,true)}
-                .sortedWith(compareBy<ReconObjective> {
+            if(visible.isEmpty()) {
+                val detail=if(query.isNotBlank())
+                    "NO MATCHING PLACES. TRY A DIFFERENT SEARCH."
+                    else if(map.zoomLevelDouble<7.0)
+                    "ZOOM INTO A CITY FOR LIVE INTEREST LOCATIONS."
+                    else if(offline)
+                    "OFFLINE / NO CACHED PLACES IN THIS AREA."
+                    else if(globalObjectiveLoading)
+                    "SEARCHING OPENSTREETMAP FOR LOCAL PLACES…"
+                    else "NO LOCAL PLACES YET. TAP REFRESH OR ZOOM IN."
+                list.addView(label(detail,12,sage).apply{
+                    setPadding(dp(10),dp(14),dp(8),dp(14))
+                    maxLines=3
+                })
+            }
+            visible.sortedWith(compareBy<ReconObjective> {
                     if(it.id in journeyIndices)0
                     else if(objectiveStore.completed(it.id))3
                     else if(objectiveStore.active==it.id)1 else 2
@@ -3297,6 +3340,11 @@ class MainActivity : Activity(), SensorEventListener {
             override fun afterTextChanged(s:android.text.Editable?) {}
         })
         populate("")
+        refreshOpenObjectives={
+            if(objectivesPopup?.isShowing==true &&
+                objectivesPopup?.contentView===panel)populate(search.text.toString())
+        }
+        if(!offline)scheduleGlobalObjectiveRefresh(0L)
         val objectivesWidth=dp(310).coerceAtMost(
             resources.displayMetrics.widthPixels-dp(16))
         val objectivesHeight=dp(480).coerceAtMost(
@@ -3305,6 +3353,12 @@ class MainActivity : Activity(), SensorEventListener {
             isOutsideTouchable=true
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation=dp(8).toFloat()
+            setOnDismissListener {
+                if(objectivesPopup?.contentView===panel) {
+                    objectivesPopup=null
+                    refreshOpenObjectives=null
+                }
+            }
             showAtLocation(map,Gravity.TOP or Gravity.START,dp(8),dp(84))
         }
     }
