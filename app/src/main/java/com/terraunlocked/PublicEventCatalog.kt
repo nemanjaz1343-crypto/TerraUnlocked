@@ -12,8 +12,9 @@ internal class PublicEventCatalog(private val context:Context) {
     private val bundled=context.assets.open("dubai-events.json").bufferedReader().use{it.readText()}
     private val cached=prefs.getString("catalog",null)
     private val bundledRevision=revision(bundled)
-    private val initial=if(cached!=null && revision(cached)>=bundledRevision &&
-        runCatching{parse(cached)}.isSuccess)cached else bundled
+    private val initial:String=cached?.takeIf{raw->
+        revision(raw)>=bundledRevision && runCatching{parse(raw)}.isSuccess
+    } ?: bundled
     @Volatile private var currentRevision=revision(initial)
     @Volatile private var items:List<TerraEvent> = parse(initial)
     fun current(now:Long=System.currentTimeMillis())=items.filter{EventPolicy.upcoming(it,now)}
