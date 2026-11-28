@@ -4402,6 +4402,13 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showMallPlace(mall:MallPlace) {
         val point=GeoPoint(mall.latitude,mall.longitude)
+        val mallLinkObjective=ReconObjective(
+            if(mall.id.matches(Regex("^(node|way|relation)_[0-9]+$")))
+                "osm_"+mall.id else "mall_"+mall.id,
+            mall.name,"ARCH",mall.latitude,mall.longitude,
+            "Mapped shopping destination",mall.website)
+        val initialLinks=objectiveLinkResolver.cached(mallLinkObjective)
+        var liveMallWebsite=initialLinks.website
         val signature=MallCatalog.signature(mall.name)
         val panel=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
@@ -4480,10 +4487,24 @@ class MainActivity : Activity(), SensorEventListener {
             runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}
                 .onFailure{status.text="MALL / NO EXTERNAL MAP APP"}
         }
-        if(mall.website.isNotEmpty())option("↗  MALL WEBSITE") {
-            runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(mall.website)))}
-                .onFailure{status.text="MALL / CANNOT OPEN WEBSITE"}
+        option("⌖  SOURCE MAP / PERMANENT LINK") {
+            startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse(initialLinks.source)))
         }
+        val mallWebsiteButton=action(
+            if(liveMallWebsite!=null)"↗  OFFICIAL WEBSITE" else
+                "WEBSITE NOT LISTED").apply {
+            applyExpeditionStyle(this)
+            isEnabled=liveMallWebsite!=null
+            setOnClickListener {
+                val link=liveMallWebsite ?: return@setOnClickListener
+                runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link)))}
+                    .onFailure{status.text="MALL / CANNOT OPEN WEBSITE"}
+            }
+        }
+        panel.addView(mallWebsiteButton,LinearLayout.LayoutParams(-1,dp(44)).apply{
+            topMargin=dp(5)
+        })
         panel.addView(label("Place geometry from © OpenStreetMap contributors. "+
             "A map point may represent the centre of a complex, not its entrance.",
             9,sage).apply{setPadding(0,dp(7),0,0)})
@@ -4493,6 +4514,26 @@ class MainActivity : Activity(), SensorEventListener {
         dialog.window?.setBackgroundDrawable(
             android.graphics.drawable.ColorDrawable(
                 ExpeditionThemes.current.surface))
+        if(objectiveLinkResolver.needsRefresh(mallLinkObjective)) {
+            if(liveMallWebsite==null)mallWebsiteButton.text="↻ CHECKING WEBSITE"
+            Thread {
+                val fetched=runCatching{objectiveLinkResolver.refresh(mallLinkObjective)}
+                runOnUiThread {
+                    if(!isFinishing && !isDestroyed && dialog.isShowing) {
+                        fetched.onSuccess {
+                            liveMallWebsite=it.website
+                            mallWebsiteButton.text=if(liveMallWebsite!=null)
+                                "↗ OFFICIAL WEBSITE" else "WEBSITE NOT LISTED"
+                            mallWebsiteButton.isEnabled=liveMallWebsite!=null
+                        }.onFailure {
+                            mallWebsiteButton.text=if(liveMallWebsite!=null)
+                                "↗ CACHED WEBSITE" else "WEBSITE UNAVAILABLE"
+                            mallWebsiteButton.isEnabled=liveMallWebsite!=null
+                        }
+                    }
+                }
+            }.start()
+        }
     }
 
     private fun scheduleTaxiStandsRefresh() {
@@ -4580,6 +4621,14 @@ class MainActivity : Activity(), SensorEventListener {
         }
         panel.addView(label("Mapped taxi rank, not live vehicle availability.",10,sage))
         panel.addView(label("© OpenStreetMap contributors",9,sage))
+        panel.addView(action("⌖ VIEW ON OPENSTREETMAP").apply {
+            applyExpeditionStyle(this)
+            setOnClickListener {
+                val url="https://www.openstreetmap.org/?mlat="+
+                    stand.latitude+"&mlon="+stand.longitude
+                startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
+            }
+        })
         android.app.AlertDialog.Builder(this).setView(panel)
             .setNegativeButton("CLOSE",null).show()
     }
@@ -4594,6 +4643,13 @@ class MainActivity : Activity(), SensorEventListener {
             panel.addView(label(if(d[0]>=1000)"%.1f km".format(d[0]/1000f) else "%.0f m".format(d[0]),12,sage))
         }
         panel.addView(label("NEXT 3 ARRIVALS / NOT AVAILABLE WITHOUT RTA LIVE FEED",11,sage))
+        panel.addView(action("⌖ VIEW ON OPENSTREETMAP").apply{
+            setOnClickListener {
+                val url="https://www.openstreetmap.org/?mlat="+
+                    station.lat+"&mlon="+station.lon
+                startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
+            }
+        })
         panel.addView(action("CHECK RTA S’HAIL").apply {setOnClickListener {
             startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rta.ae/wps/portal/rta/ae/home/smart-apps/app-details/shail/shail-app?lang=en")))
         }})
