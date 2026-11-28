@@ -1468,9 +1468,26 @@ class MainActivity : Activity(), SensorEventListener {
                 val user=fogOverlay.currentPosition
                 val width=canvas.width.toFloat()
                 val height=canvas.height.toFloat()
-                val all=allObjectives().filter{objectiveVisible(it)}
                 val journeyIds=if(mode=="JOURNEY_PLAN")
                     journeyDraft.toList() else journeyStore.ids()
+                // Compass rotation redraws the entire map. Reject far-away
+                // world/Dubai pins by cheap geographic bounds before expensive
+                // projection, Paint and canvas operations.
+                val camera=mapView.mapCenter
+                val radius=GlobalObjectivePolicy.nearbyRadiusMetres(
+                    mapView.zoomLevelDouble)*1.4
+                val latRange=(radius/111195.0).coerceAtMost(180.0)
+                val lonRange=(latRange/
+                    kotlin.math.cos(Math.toRadians(camera.latitude))
+                        .coerceAtLeast(.12)).coerceAtMost(180.0)
+                val activeId=objectiveStore.active
+                val pendingId=pendingObjective?.id
+                val all=allObjectives().filter{it.id==activeId ||
+                    it.id==pendingId || it.id in journeyIds || (
+                        kotlin.math.abs(it.latitude-camera.latitude)<=latRange &&
+                        kotlin.math.abs(((it.longitude-camera.longitude+540)%360)-180)
+                            <=lonRange)
+                }.filter{objectiveVisible(it)}
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
