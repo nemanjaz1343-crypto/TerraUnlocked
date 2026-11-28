@@ -9,9 +9,9 @@ import kotlin.math.hypot
 internal object GlobalObjectivePolicy {
     fun visibleTier(zoom:Double):Int=when {
         zoom<5.5->1
-        zoom<9.0->2
-        zoom<12.5->3
-        zoom<15.0->4
+        zoom<8.0->2
+        zoom<11.0->3
+        zoom<13.5->4
         else->5
     }
 
@@ -174,7 +174,8 @@ internal object GlobalWorldLandmarks {
         "world_golden_gate","world_everest"
     )
     fun visible(zoom:Double):List<ReconObjective> =
-        if(zoom<6.0)all.filter{it.id in worldwideCoreIds} else all
+        all // Every seeded country stays discoverable even at world zoom.
+
 
     val all:List<ReconObjective> = listOf(
         ReconObjective("world_eiffel","Eiffel Tower","ARCH",48.8584,2.2945,
