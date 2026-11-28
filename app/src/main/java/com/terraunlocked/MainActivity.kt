@@ -5562,15 +5562,17 @@ class MainActivity : Activity(), SensorEventListener {
         appliedMapLight=key
         if(::fogOverlay.isInitialized)fogOverlay.setAtmosphere(night)
         val filter=if(!night && weather==0)null else if(!night)android.graphics.ColorMatrixColorFilter(floatArrayOf(.94f,0f,0f,0f,0f,0f,.96f,0f,0f,0f,0f,0f,1f,0f,3f,0f,0f,0f,1f,0f)) else if(theme=="VICE_CITY")viceCityMapFilter() else {
+            // Invert luminance while retaining source chroma: blue water, green parks,
+            // warm roads and neutral labels instead of a monochrome tint.
             val offsets=when(theme){
-                "EXPLORER"->floatArrayOf(174f,194f,199f)
-                "CIVIL"->floatArrayOf(188f,190f,208f)
-                else->floatArrayOf(178f,193f,177f)
+                "EXPLORER"->floatArrayOf(224f,237f,245f)
+                "CIVIL"->floatArrayOf(230f,236f,250f)
+                else->floatArrayOf(232f,239f,248f)
             }
             android.graphics.ColorMatrixColorFilter(floatArrayOf(
-                -.19f,-.48f,-.08f,0f,offsets[0]-weather*5f,
-                -.19f,-.48f,-.08f,0f,offsets[1]-weather*3f,
-                -.19f,-.48f,-.08f,0f,offsets[2]+weather*5f,
+                .18f,-.78f,-.27f,0f,offsets[0]-weather*5f,
+                -.31f,-.30f,-.26f,0f,offsets[1]-weather*3f,
+                -.31f,-.78f,.22f,0f,offsets[2]+weather*5f,
                 0f,0f,0f,1f,0f))
         }
         map.overlayManager.tilesOverlay.setColorFilter(filter)

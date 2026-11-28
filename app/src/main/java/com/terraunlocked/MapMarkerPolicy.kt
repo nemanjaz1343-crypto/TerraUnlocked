@@ -12,9 +12,9 @@ internal object MapMarkerPolicy {
     var lightsEnabled=true
     fun priority(kind:String):Float {
         val evening=kind.startsWith("EVENT_") || kind.startsWith("FOOD") && kind!="FOOD_FAST"
-        val daytime=kind in setOf("NATURE","SPORT","CAFE","HERITAGE","ART")
-        val time=if(!pulseEnabled)1f else if(night && daytime || !night && evening).72f else 1f
-        return time*(if(focusEnabled && moving && kind!="TRANSIT" && kind!="HOME" && kind!="OFFICE").65f else 1f)
+        val daytime=kind=="NATURE" || kind=="SPORT" || kind=="CAFE" || kind=="HERITAGE" || kind=="ART"
+        val time=if(!pulseEnabled)1f else if(night && daytime || !night && evening).88f else 1f
+        return time*(if(focusEnabled && moving && kind!="TRANSIT" && kind!="HOME" && kind!="OFFICE").84f else 1f)
     }
     fun passive(color:Int,baseline:Float=.82f):Int =
         fade(color,(baseline/.82f*iconOpacity/100f).coerceIn(0f,1f))

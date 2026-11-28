@@ -158,7 +158,7 @@ class ObjectiveMarkerArt(context:Context) {
         paint.style=Paint.Style.FILL
         paint.clearShadowLayer()
         paint.color=if(military)
-            (if(transit)Color.argb(242,15,32,43) else Color.argb(240,20,32,27))
+            (if(transit)Color.argb(242,15,32,43) else Color.argb(245,17,23,30))
             else theme.dark
 
         // Rounded/chamfered diamond: geometry is drawn as a rounded square
@@ -186,15 +186,15 @@ class ObjectiveMarkerArt(context:Context) {
         } else {
             paint.style=Paint.Style.STROKE
             paint.strokeWidth=d(2.8f)
-            paint.color=Color.argb(41,200,181,138)
+            paint.color=Color.argb(20,200,181,138)
             badge(radius+d(.8f))
         }
-        stroke(visibleColor,if(active)2.0f else 1.55f)
+        stroke(visibleColor,if(active)2.0f else 1.85f)
         badge(radius-d(1.4f))
 
         if(vice || MapMarkerPolicy.night && MapMarkerPolicy.lightsEnabled) {
             stroke(visibleColor,3f)
-            paint.alpha=if(vice)65 else 35
+            paint.alpha=if(vice)65 else 17
             badge(radius+d(3f))
             paint.alpha=255
         }
