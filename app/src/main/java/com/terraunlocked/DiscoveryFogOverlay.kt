@@ -161,6 +161,13 @@ class DiscoveryFogOverlay(
         colorFilter=android.graphics.PorterDuffColorFilter(
             ExpeditionThemes.current.dark,android.graphics.PorterDuff.Mode.SRC_IN)
     }
+    fun setAtmosphere(night:Boolean) {
+        val base=ExpeditionThemes.current.dark
+        val color=if(night) Color.rgb(Color.red(base)/2,Color.green(base)/2,Color.blue(base)/2)
+            else Color.rgb((Color.red(base)+45).coerceAtMost(255),(Color.green(base)+45).coerceAtMost(255),(Color.blue(base)+45).coerceAtMost(255))
+        fogPaint.color=color
+        maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
+    }
     private val bitmapRoutePaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply{
         colorFilter=android.graphics.PorterDuffColorFilter(
             ExpeditionThemes.current.gold,android.graphics.PorterDuff.Mode.SRC_IN)
