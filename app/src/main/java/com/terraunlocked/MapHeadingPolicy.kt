@@ -21,7 +21,7 @@ internal object MapHeadingPolicy {
         normalize(from+shortestTurn(from,to)*weight.coerceIn(0f,1f))
 
     fun shouldUpdate(from:Float,to:Float,deltaMs:Long):Boolean =
-        deltaMs>=120L && abs(shortestTurn(from,to))>=3f
+        deltaMs>=120L && abs(shortestTurn(from,to))>=4f
 
     /** Time-based low-pass filter. A frame animation keeps the camera smooth
      * while short-turn arithmetic stops the 359°→0° full-circle spin.

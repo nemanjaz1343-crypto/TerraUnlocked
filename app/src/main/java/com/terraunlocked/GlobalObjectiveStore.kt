@@ -122,14 +122,7 @@ internal class GlobalObjectiveStore(context:Context) {
     /** Cached + pinned map facts only; no network, safe for the UI thread. */
     @Synchronized fun nearby(lat:Double,lon:Double,zoom:Double):List<ReconObjective> {
         val tier=GlobalObjectivePolicy.visibleTier(zoom)
-        val range=when {
-            zoom<7.0->21000000.0
-            zoom<9.5->750000.0
-            zoom<11.5->125000.0
-            zoom<13.5->26000.0
-            zoom<15.5->8000.0
-            else->2900.0
-        }
+        val range=GlobalObjectivePolicy.nearbyRadiusMetres(zoom)
         val seed=GlobalWorldLandmarks.visible(zoom).filter{
             GlobalObjectivePolicy.distanceMetres(lat,lon,
                 it.latitude,it.longitude)<range

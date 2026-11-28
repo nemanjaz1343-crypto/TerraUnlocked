@@ -31,7 +31,7 @@ class DiscoveryFogOverlay(
     }
     var fogVisible = true
     var opacity = 205
-    var showRoute = true
+    var showRoute = false
     var showCheckpoints = true
     var backtrack = false
     var currentPosition: GeoPoint? = null

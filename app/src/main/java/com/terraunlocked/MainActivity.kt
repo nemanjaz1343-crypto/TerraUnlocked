@@ -134,7 +134,10 @@ class MainActivity : Activity(), SensorEventListener {
         regionalObjectives=GlobalObjectivePolicy.distinct(
             legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
                 globalObjectiveStore.savedForZoom(zoom))
-        if(regionalObjectives.map{it.id}!=oldIds)map.invalidate()
+        if(regionalObjectives.map{it.id}!=oldIds) {
+            map.invalidate()
+            refreshOpenObjectives?.invoke()
+        }
         if(offline || globalObjectiveLoading ||
             System.currentTimeMillis()<globalRetryAfter)return
         // Visible geographic cells, not just the centre cell. Keep results
@@ -596,31 +599,10 @@ class MainActivity : Activity(), SensorEventListener {
     private var headingButton:Button?=null
     private var trueNorthDeclination=0f
     private var lastDeclinationLookup=0L
+    // osmdroid redraws all tiles, fog and map markers on each orientation
+    // update. Rotate on meaningful sensor changes only, not on every
+    // vsync frame: the former animation saturated slower phones.
     private var lastHeadingRotationAt=0L
-    private var headingTarget=0f
-    private var headingFramePosted=false
-    private val headingFrame=object:Runnable {
-        override fun run() {
-            headingFramePosted=false
-            if(!headingUp || !::map.isInitialized || isFinishing || isDestroyed)return
-            val now=android.os.SystemClock.uptimeMillis()
-            val delta=if(lastHeadingRotationAt==0L)16L
-                else (now-lastHeadingRotationAt).coerceIn(1L,80L)
-            lastHeadingRotationAt=now
-            val before=map.mapOrientation
-            val next=MapHeadingPolicy.frameAngle(before,headingTarget,delta)
-            if(kotlin.math.abs(MapHeadingPolicy.shortestTurn(before,next))>=0.04f)
-                map.setMapOrientation(next,false)
-            if(MapHeadingPolicy.needsFrame(next,headingTarget))
-                postHeadingFrame()
-        }
-    }
-    private fun postHeadingFrame() {
-        if(!headingFramePosted && headingUp && ::map.isInitialized) {
-            headingFramePosted=true
-            map.postOnAnimation(headingFrame)
-        }
-    }
     private val correctedRotation=FloatArray(9)
     private lateinit var followButton:Button
     private var paintPopup:PopupWindow?=null
@@ -728,6 +710,9 @@ class MainActivity : Activity(), SensorEventListener {
     private val taxiRefreshTask=Runnable { maybeRefreshTaxiStands() }
     private var stationLoading=false
     private var objectivesPopup:PopupWindow?=null
+    // Refresh the visible missions list when a new international OSM cell
+    // arrives; do not require dismiss/reopen just to see fresh places.
+    private var refreshOpenObjectives:(()->Unit)?=null
     private var objectiveBubble:PopupWindow?=null
     private var objectiveBubblePlace:ReconObjective?=null
     private var objectiveBubbleTail:ObjectiveBubbleTail?=null
@@ -1053,6 +1038,11 @@ class MainActivity : Activity(), SensorEventListener {
             {if(historyCutoff==null)segments else emptyList()},
             {if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!}}
         )
+        // First install: hide GPS route line, keep map reveal. A user who
+        // explicitly enables ROUTE retains their choice after restart.
+        fogOverlay.showRoute=getSharedPreferences(
+            "terra_display_options_v1",Context.MODE_PRIVATE)
+            .getBoolean("route_enabled",false)
         map.overlays.add(fogOverlay)
         val hasInitialPosition=restoreLastKnownFix()
         if(hasInitialPosition &&
@@ -1478,9 +1468,26 @@ class MainActivity : Activity(), SensorEventListener {
                 val user=fogOverlay.currentPosition
                 val width=canvas.width.toFloat()
                 val height=canvas.height.toFloat()
-                val all=allObjectives().filter{objectiveVisible(it)}
                 val journeyIds=if(mode=="JOURNEY_PLAN")
                     journeyDraft.toList() else journeyStore.ids()
+                // Compass rotation redraws the entire map. Reject far-away
+                // world/Dubai pins by cheap geographic bounds before expensive
+                // projection, Paint and canvas operations.
+                val camera=mapView.mapCenter
+                val radius=GlobalObjectivePolicy.nearbyRadiusMetres(
+                    mapView.zoomLevelDouble)*1.4
+                val latRange=(radius/111195.0).coerceAtMost(180.0)
+                val lonRange=(latRange/
+                    kotlin.math.cos(Math.toRadians(camera.latitude))
+                        .coerceAtLeast(.12)).coerceAtMost(180.0)
+                val activeId=objectiveStore.active
+                val pendingId=pendingObjective?.id
+                val all=allObjectives().filter{it.id==activeId ||
+                    it.id==pendingId || it.id in journeyIds || (
+                        kotlin.math.abs(it.latitude-camera.latitude)<=latRange &&
+                        kotlin.math.abs(((it.longitude-camera.longitude+540)%360)-180)
+                            <=lonRange)
+                }.filter{objectiveVisible(it)}
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
@@ -3272,6 +3279,21 @@ class MainActivity : Activity(), SensorEventListener {
             setTextColor(sand);setHintTextColor(sage);textSize=13f
         }
         panel.addView(search)
+        val lookup=action("↻ REFRESH PLACES NEAR MAP CENTER").apply {
+            applyExpeditionStyle(this)
+            setOnClickListener {
+                if(map.zoomLevelDouble<7.0) {
+                    map.controller.setZoom(10.0)
+                    status.text="WORLD PLACES / ZOOMED TO REGIONAL DETAIL"
+                }
+                scheduleGlobalObjectiveRefresh(0L)
+                status.text="WORLD PLACES / CHECKING NEARBY OPENSTREETMAP"
+            }
+        }
+        panel.addView(lookup,LinearLayout.LayoutParams(-1,dp(40)).apply {
+            topMargin=dp(4)
+            bottomMargin=dp(4)
+        })
         val list=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val scroll=android.widget.ScrollView(this).apply {addView(list)}
         panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -3283,10 +3305,32 @@ class MainActivity : Activity(), SensorEventListener {
                     " COMPLETE / "+(if(journeyStore.enabled)"ACTIVE" else "PAUSED")
             val journeyIndices=if(journeyStore.enabled)journeyStore.ids()
                 .withIndex().associate{it.value to it.index} else emptyMap()
-            allObjectives()
-                .filterNot {objectiveStore.isHidden(it.id)}
+            val center=map.mapCenter
+            val radius=GlobalObjectivePolicy.nearbyRadiusMetres(map.zoomLevelDouble)
+            val nearby=allObjectives().filter { goal ->
+                GlobalObjectivePolicy.distanceMetres(center.latitude,center.longitude,
+                    goal.latitude,goal.longitude)<radius ||
+                    goal.id in journeyStore.ids() || goal.id==objectiveStore.active
+            }
+            val candidates=if(query.isNotBlank())knownObjectives() else nearby
+            val visible=candidates.filterNot {objectiveStore.isHidden(it.id)}
                 .filter {it.name.contains(query,true)||it.category.contains(query,true)}
-                .sortedWith(compareBy<ReconObjective> {
+            if(visible.isEmpty()) {
+                val detail=if(query.isNotBlank())
+                    "NO MATCHING PLACES. TRY A DIFFERENT SEARCH."
+                    else if(map.zoomLevelDouble<7.0)
+                    "ZOOM INTO A CITY FOR LIVE INTEREST LOCATIONS."
+                    else if(offline)
+                    "OFFLINE / NO CACHED PLACES IN THIS AREA."
+                    else if(globalObjectiveLoading)
+                    "SEARCHING OPENSTREETMAP FOR LOCAL PLACES…"
+                    else "NO LOCAL PLACES YET. TAP REFRESH OR ZOOM IN."
+                list.addView(label(detail,12,sage).apply{
+                    setPadding(dp(10),dp(14),dp(8),dp(14))
+                    maxLines=3
+                })
+            }
+            visible.sortedWith(compareBy<ReconObjective> {
                     if(it.id in journeyIndices)0
                     else if(objectiveStore.completed(it.id))3
                     else if(objectiveStore.active==it.id)1 else 2
@@ -3313,6 +3357,11 @@ class MainActivity : Activity(), SensorEventListener {
             override fun afterTextChanged(s:android.text.Editable?) {}
         })
         populate("")
+        refreshOpenObjectives={
+            if(objectivesPopup?.isShowing==true &&
+                objectivesPopup?.contentView===panel)populate(search.text.toString())
+        }
+        if(!offline)scheduleGlobalObjectiveRefresh(0L)
         val objectivesWidth=dp(310).coerceAtMost(
             resources.displayMetrics.widthPixels-dp(16))
         val objectivesHeight=dp(480).coerceAtMost(
@@ -3321,6 +3370,12 @@ class MainActivity : Activity(), SensorEventListener {
             isOutsideTouchable=true
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation=dp(8).toFloat()
+            setOnDismissListener {
+                if(objectivesPopup?.contentView===panel) {
+                    objectivesPopup=null
+                    refreshOpenObjectives=null
+                }
+            }
             showAtLocation(map,Gravity.TOP or Gravity.START,dp(8),dp(84))
         }
     }
@@ -5242,7 +5297,10 @@ class MainActivity : Activity(), SensorEventListener {
                         fogOverlay.backtrack=!fogOverlay.backtrack;refresh()
                     },
                     "ROUTE  ${if(fogOverlay.showRoute) "ON" else "OFF"}" to {
-                        fogOverlay.showRoute=!fogOverlay.showRoute;refresh()
+                        fogOverlay.showRoute=!fogOverlay.showRoute
+                        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                            .edit().putBoolean("route_enabled",fogOverlay.showRoute).apply()
+                        refresh()
                     },
                     "MALLS  ${if(layerVisible("MALLS"))"ON" else "OFF"}" to {
                         setLayerVisible("MALLS",!layerVisible("MALLS"))
@@ -5687,14 +5745,10 @@ class MainActivity : Activity(), SensorEventListener {
             followUser=true
             fogOverlay.currentPosition?.let{map.controller.setCenter(it)}
             lastHeadingRotationAt=0L
-            headingTarget=map.mapOrientation
-            postHeadingFrame()
             status.text=if(fogOverlay.currentPosition==null)
                 "HEADING-UP / WAITING FOR GPS FIX"
                 else "HEADING-UP / MAP FOLLOWS YOUR DIRECTION"
         } else {
-            map.removeCallbacks(headingFrame)
-            headingFramePosted=false
             map.mapOrientation=0f
             status.text="NORTH-UP / FIXED COMPASS"
         }
@@ -5748,11 +5802,19 @@ class MainActivity : Activity(), SensorEventListener {
         expeditionHeader?.bearing=degrees
         fogOverlay.northAzimuth=current
         if(headingUp) {
-            headingTarget=MapHeadingPolicy.headingUpOrientation(current)
-            postHeadingFrame()
+            val target=MapHeadingPolicy.headingUpOrientation(current)
+            if(MapHeadingPolicy.shouldUpdate(map.mapOrientation,target,
+                    now-lastHeadingRotationAt)) {
+                lastHeadingRotationAt=now
+                // One bounded rotation per meaningful compass sample; this
+                // avoids drawing every expensive fog/map layer at 60 fps.
+                map.setMapOrientation(
+                    MapHeadingPolicy.easeTowards(map.mapOrientation,target,.78f),false)
+            }
         }
-        // Map repaint is paced by animation frames rather than sensor spikes.
-        if(!headingUp && !map.isInLayout)map.postInvalidateOnAnimation()
+        // A stationary compass label does not require full tile redraw.
+        if(!headingUp && !map.isInLayout && change>=3)
+            map.postInvalidateOnAnimation()
     }
     override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int) {}
     private fun startTracking() {
@@ -5867,10 +5929,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onResume()
         if(!::map.isInitialized)return
         map.onResume()
-        if(headingUp) {
-            lastHeadingRotationAt=0L
-            postHeadingFrame()
-        }
+        lastHeadingRotationAt=0L
         lastVerifiedGpsElapsed=android.os.SystemClock.elapsedRealtime()
         handler.removeCallbacks(gpsStatusTick)
         handler.postDelayed(gpsStatusTick,15000L)
@@ -5927,8 +5986,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     override fun onPause() {
-        if(::map.isInitialized)map.removeCallbacks(headingFrame)
-        headingFramePosted=false
         lastHeadingRotationAt=0L
         handler.removeCallbacks(gpsStatusTick)
         if(::map.isInitialized) {
@@ -5951,8 +6008,6 @@ class MainActivity : Activity(), SensorEventListener {
         if(receiverRegistered) {unregisterReceiver(trackingReceiver);receiverRegistered=false}
     }
     override fun onDestroy() {
-        if(::map.isInitialized)map.removeCallbacks(headingFrame)
-        headingFramePosted=false
         restoreProgressDialog?.dismiss()
         restoreProgressDialog=null
         handler.removeCallbacks(gpsStatusTick)
