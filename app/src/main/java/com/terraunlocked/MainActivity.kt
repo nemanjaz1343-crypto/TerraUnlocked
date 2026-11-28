@@ -2095,9 +2095,9 @@ class MainActivity : Activity(), SensorEventListener {
                 setMargins(dp(2),0,dp(2),0)
             })
         }
-        plannerButton("↕ ORDER"){showJourneyReorder()}
-        plannerButton("× CLEAR"){clearJourneyPlan()}
         plannerButton("✓ SAVE"){saveJourneyPlan()}
+        plannerButton("× CLEAR"){clearJourneyPlan()}
+        plannerButton("↕ ORDER"){showJourneyReorder()}
         plannerButton("EXIT"){finishJourneyPlan(false)}
         planBar.addView(planButtons)
         mapArea.addView(planBar,FrameLayout.LayoutParams(-1,dp(85),Gravity.BOTTOM).apply{
@@ -3167,13 +3167,14 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showJourneyPlanner() {
         objectivesPopup?.dismiss()
         radialMenu?.dismiss()
+        objectiveBubble?.dismiss()
+        if(mode=="JOURNEY_PLAN")return
         if(mode=="SNAP_PICK") {
             status.text="PLACE OR DISCARD YOUR SNAP FIRST"
             return
         }
         if(mode=="MOVE")cancelPinMove()
         journeyDraft.clear()
-        val valid=validObjectiveIds()
         journeyDraft.addAll(journeyStore.ids())
         mode="JOURNEY_PLAN"
         followUser=false
@@ -3187,8 +3188,9 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun updateJourneyPlanBar() {
         val done=journeyDraft.count{objectiveStore.completed(it)}
-        journeyPlanSummary?.text=terms.journey+" / "+journeyDraft.size+
-            " STOPS / "+done+" DONE  •  TAP ICONS / ORDER"
+        journeyPlanSummary?.text=if(journeyDraft.isEmpty())
+            terms.journey+" · TAP MAP ICONS IN ORDER"
+            else journeyDraft.size.toString()+" STOPS · "+done+" DONE · TAP TO ADD / REMOVE"
     }
 
     private fun toggleJourneyStopOnMap(x:Float,y:Float,mapView:MapView) {
@@ -3230,6 +3232,19 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun saveJourneyPlan() {
+        if(journeyDraft.isEmpty() && journeyStore.ids().isNotEmpty()) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("REMOVE SAVED "+terms.journey+"?")
+                .setMessage("Only the stop list will be removed. Completed missions and exploration are kept.")
+                .setNegativeButton("KEEP",null)
+                .setPositiveButton("REMOVE"){_,_->
+                    if(objectiveStore.active in journeyStore.ids())objectiveStore.active=null
+                    journeyStore.clear()
+                    finishJourneyPlan(true)
+                    status.text=terms.journey+" / CLEARED"
+                }.show()
+            return
+        }
         if(journeyDraft.size<2) {
             status.text=terms.journey+" / SELECT AT LEAST TWO STOPS"
             journeyPlanSummary?.text="CHOOSE 2+ DESTINATIONS / CURRENT: "+journeyDraft.size
@@ -3245,19 +3260,12 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun clearJourneyPlan() {
-        if(journeyDraft.isEmpty() && journeyStore.ids().isEmpty())return
-        android.app.AlertDialog.Builder(this)
-            .setTitle("CLEAR "+terms.journey+"?")
-            .setMessage("Remove the planned stop list? Completed missions, "+
-                terms.journal+" and revealed map areas will be kept.")
-            .setNegativeButton("KEEP",null)
-            .setPositiveButton("CLEAR") {_,_->
-                journeyDraft.clear()
-                journeyStore.clear()
-                updateJourneyPlanBar()
-                status.text=terms.journey+" / STOPS CLEARED"
-                refresh()
-            }.show()
+        if(journeyDraft.isEmpty())return
+        // Reset only the draft: EXIT leaves the saved operation unchanged.
+        journeyDraft.clear()
+        updateJourneyPlanBar()
+        status.text=terms.journey+" / TAP ICONS IN NEW ORDER / SAVE TO APPLY"
+        refresh()
     }
 
     private fun showJourneyReorder() {
@@ -3392,95 +3400,10 @@ class MainActivity : Activity(), SensorEventListener {
         status.text=terms.journey+" / NEXT: "+o.name.take(26)
     }
 
-    /** Separate entry point; the existing single ordered plan and mission IDs remain intact. */
+    /** Operations opens the map editor directly; no intermediate menu. */
     private fun showOperations() {
-        objectivesPopup?.dismiss()
-        val panel=LinearLayout(this).apply{
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(10),dp(10),dp(10),dp(10))
-            background=tacticalPanel()
-        }
-        val ids=journeyStore.ids()
-        val known=knownObjectives().associateBy{it.id}
-        val (done,total)=journeyStore.progress{objectiveStore.completed(it)}
-        panel.addView(label(terms.journeyHeading,15,sand).apply{
-            setTypeface(Typeface.SERIF,Typeface.BOLD)
-        })
-        panel.addView(label("Connect destinations into an ordered exploration.",11,sage))
-        val columns=LinearLayout(this).apply{
-            orientation=LinearLayout.HORIZONTAL
-            setBaselineAligned(false)
-        }
-        val actions=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        val info=LinearLayout(this).apply{
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(8),0,0,0)
-        }
-        columns.addView(actions,LinearLayout.LayoutParams(0,-2,1f))
-        columns.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-        panel.addView(columns,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
-        actions.addView(label("ACTION",9,ExpeditionThemes.current.gold))
-        info.addView(label("INFO",9,sage))
-        info.addView(label(if(total==0)"No planned stops" else "$done / $total COMPLETE",13,sand))
-        info.addView(label(if(total==0)"Select two or more missions." else
-            if(done==total)"COMPLETED" else if(journeyStore.enabled)"ACTIVE" else "PAUSED",10,sage))
-        val next=journeyStore.next{objectiveStore.completed(it)}
-        if(next!=null)info.addView(label("NEXT / "+(known[next]?.name?:"Saved stop"),11,sand))
-        fun operationAction(caption:String,primary:Boolean=false,click:()->Unit) {
-            actions.addView(action(caption).apply{
-                applyExpeditionStyle(this,primary)
-                gravity=Gravity.START or Gravity.CENTER_VERTICAL
-                setOnClickListener{click()}
-            },LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(3)})
-        }
-        operationAction(if(total==0)"＋ PLAN" else "↕ EDIT PLAN",true){showJourneyPlanner()}
-        if(total>0) {
-            operationAction("↕ STOP ORDER"){objectivesPopup?.dismiss();showJourneyReorder()}
-            if(done<total) {
-                operationAction(if(journeyStore.enabled)"⌖ NEXT STOP" else "▶ START / RESUME"){
-                    journeyStore.enabled=true
-                    objectiveStore.enabled=true
-                    focusNextJourneyStop()
-                }
-                if(journeyStore.enabled)operationAction("Ⅱ PAUSE"){
-                    journeyStore.enabled=false
-                    if(objectiveStore.active in ids)objectiveStore.active=null
-                    refresh();showOperations()
-                }
-            }
-        }
-        if(ids.isNotEmpty()) {
-            val stops=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-            stops.addView(label("STOP ORDER",10,sage).apply{setPadding(0,dp(9),0,dp(4))})
-            ids.forEachIndexed{index,id->
-                val place=known[id]
-                val row=LinearLayout(this).apply{
-                    orientation=LinearLayout.HORIZONTAL
-                    gravity=Gravity.CENTER_VERTICAL
-                    setPadding(dp(6),dp(5),dp(6),dp(5))
-                }
-                row.addView(label("${index+1}. "+(place?.name?:"Saved stop"),12,sand),
-                    LinearLayout.LayoutParams(0,-2,1f))
-                row.addView(label(if(objectiveStore.completed(id))"✓ DONE" else
-                    if(id==next)"NEXT" else "PENDING",9,sage))
-                if(place!=null)row.setOnClickListener{objectivesPopup?.dismiss();focusObjective(place,true)}
-                stops.addView(row,LinearLayout.LayoutParams(-1,-2))
-            }
-            panel.addView(android.widget.ScrollView(this).apply{addView(stops)},
-                LinearLayout.LayoutParams(-1,0,1f))
-        }
-        val width=dp(310).coerceAtMost(resources.displayMetrics.widthPixels-dp(16))
-        val height=if(ids.isEmpty())-2 else dp(420).coerceAtMost(
-            (resources.displayMetrics.heightPixels-dp(150)).coerceAtLeast(dp(220)))
-        objectivesPopup=PopupWindow(panel,width,height,true).apply{
-            isOutsideTouchable=true
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            elevation=dp(5).toFloat()
-            setOnDismissListener{
-                if(objectivesPopup?.contentView===panel)objectivesPopup=null
-            }
-            showAtLocation(map,Gravity.TOP or Gravity.START,dp(8),dp(84))
-        }
+        if(mode=="JOURNEY_PLAN")return
+        showJourneyPlanner()
     }
 
     private fun showObjectives() {
