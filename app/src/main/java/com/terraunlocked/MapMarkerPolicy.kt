@@ -5,6 +5,17 @@ internal object MapMarkerPolicy {
         set(value){field=value.coerceIn(10,100)}
     var iconScale:Int=100
         set(value){field=value.coerceIn(50,150)}
+    var night=false
+    var moving=false
+    var focusEnabled=true
+    var pulseEnabled=true
+    var lightsEnabled=true
+    fun priority(kind:String):Float {
+        val evening=kind.startsWith("EVENT_") || kind.startsWith("FOOD") && kind!="FOOD_FAST"
+        val daytime=kind in setOf("NATURE","SPORT","CAFE","HERITAGE","ART")
+        val time=if(!pulseEnabled)1f else if(night && daytime || !night && evening).72f else 1f
+        return time*(if(focusEnabled && moving && kind!="TRANSIT" && kind!="HOME" && kind!="OFFICE").65f else 1f)
+    }
     fun passive(color:Int,baseline:Float=.82f):Int =
         fade(color,(baseline/.82f*iconOpacity/100f).coerceIn(0f,1f))
     fun foodVisible(zoom:Double)=zoom>=13.5
