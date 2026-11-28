@@ -17,7 +17,8 @@ internal class PublicEventCatalog(private val context:Context) {
     } ?: bundled
     @Volatile private var currentRevision=revision(initial)
     @Volatile private var items:List<TerraEvent> = parse(initial)
-    fun current(now:Long=System.currentTimeMillis())=items.filter{EventPolicy.upcoming(it,now)}
+    @Volatile private var globalItems=runCatching{parse(prefs.getString("global_catalog","").orEmpty())}.getOrDefault(emptyList())
+    fun current(now:Long=System.currentTimeMillis())=(items+globalItems).filter{EventPolicy.upcoming(it,now)}
     fun needsRefresh(now:Long)=revision(prefs.getString("catalog","").orEmpty())<bundledRevision ||
         now-prefs.getLong("checked",0L)>30L*60000L
     fun requestRefresh(){prefs.edit().remove("checked").apply()}
@@ -40,6 +41,12 @@ internal class PublicEventCatalog(private val context:Context) {
                 prefs.edit().putString("catalog",initial).apply()
             prefs.edit().putLong("checked",System.currentTimeMillis()).apply()
         }
+        runCatching {
+            val global=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/feeds/global-events.json").openConnection() as HttpURLConnection
+            val body=try { global.connectTimeout=6000;global.readTimeout=10000; if(global.responseCode!=200)throw java.io.IOException("Global feed unavailable");global.inputStream.bufferedReader().use{it.readText()} } finally {global.disconnect()}
+            globalItems=parse(body)
+            prefs.edit().putString("global_catalog",body).apply()
+        }
         return current()
     }
     companion object {
@@ -48,7 +55,7 @@ internal class PublicEventCatalog(private val context:Context) {
             val json=JSONObject(raw)
             require(json.optInt("schema")==1)
             val arr=json.getJSONArray("events")
-            return (0 until arr.length().coerceAtMost(1000)).mapNotNull{i->
+            return (0 until arr.length().coerceAtMost(2000)).mapNotNull{i->
                 val j=arr.optJSONObject(i)?:return@mapNotNull null
                 runCatching{
                     val start=OffsetDateTime.parse(j.getString("start")).toInstant().toEpochMilli()
