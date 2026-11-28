@@ -2269,40 +2269,6 @@ class MainActivity : Activity(), SensorEventListener {
                 return true
             }
         })
-        // Event-based activity proxy, never a measured crowd or head count.
-        map.overlays.add(object:Overlay(){
-            private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
-            private val pixel=Point()
-            override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean){
-                if(shadow || !layerVisible("URBAN_PULSE") || mapView.zoomLevelDouble<12.0)return
-                val now=System.currentTimeMillis()
-                val phase=(android.os.SystemClock.uptimeMillis()%3600L)/3600f
-                val zones=eventPlaces.asSequence().filter{it.start in (now-7200000L)..(now+7200000L)}
-                    .groupBy{(it.lat*200).toInt() to (it.lon*200).toInt()}
-                    .values.sortedByDescending{it.size}.take(18)
-                var visible=false
-                for(zone in zones){
-                    val pos=GeoPoint(zone.map{it.lat}.average(),zone.map{it.lon}.average())
-                    mapView.projection.toPixels(pos,pixel)
-                    if(pixel.x !in 0..mapView.width || pixel.y !in 0..mapView.height)continue
-                    visible=true
-                    val radius=dp(36+zone.size.coerceAtMost(6)*5).toFloat()
-                    ink.style=Paint.Style.FILL
-                    ink.color=Color.argb(19,230,168,100)
-                    canvas.drawCircle(pixel.x.toFloat(),pixel.y.toFloat(),radius,ink)
-                    ink.style=Paint.Style.STROKE
-                    ink.strokeWidth=dp(1).toFloat()
-                    ink.color=Color.argb((45*(1f-phase)).toInt(),230,168,100)
-                    canvas.drawCircle(pixel.x.toFloat(),pixel.y.toFloat(),radius*(.65f+.35f*phase),ink)
-                    ink.style=Paint.Style.FILL
-                    ink.color=Color.argb(180,230,190,140)
-                    ink.textSize=dp(9).toFloat()
-                    ink.textAlign=Paint.Align.CENTER
-                    canvas.drawText("EVENT ACTIVITY · EST.",pixel.x.toFloat(),pixel.y+radius+dp(12),ink)
-                }
-                if(visible && mapView.isShown && hasWindowFocus())mapView.postInvalidateDelayed(300L)
-            }
-        })
         // Time-limited events are informational overlays, not completion missions.
         map.overlays.add(object:Overlay(){
             private val pulsePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
@@ -6082,7 +6048,6 @@ class MainActivity : Activity(), SensorEventListener {
                     "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
                     "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
-                    "URBAN PULSE / ${if(layerVisible("URBAN_PULSE")) "ON" else "OFF"}" to {setLayerVisible("URBAN_PULSE",!layerVisible("URBAN_PULSE"))},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
