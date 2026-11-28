@@ -150,7 +150,7 @@ class ObjectiveMarkerArt(context:Context) {
             else -> gold
         }
         val baseColor=if(muted)Color.argb(145,200,200,195) else color
-        val visibleColor=if(active)baseColor else MapMarkerPolicy.passive(baseColor)
+        val visibleColor=if(active)baseColor else MapMarkerPolicy.fade(MapMarkerPolicy.passive(baseColor),if(done)1f else MapMarkerPolicy.priority(kind))
         c.save()
         val scale=if(FoodPricePolicy.isFood(kind) && !active).68f else .84f
         c.scale(scale*MapMarkerPolicy.iconScale/100f,scale*MapMarkerPolicy.iconScale/100f,x,y)
@@ -192,13 +192,13 @@ class ObjectiveMarkerArt(context:Context) {
         stroke(visibleColor,if(active)2.0f else 1.55f)
         badge(radius-d(1.4f))
 
-        if(vice) {
+        if(vice || MapMarkerPolicy.night && MapMarkerPolicy.lightsEnabled) {
             stroke(visibleColor,3f)
-            paint.alpha=65
+            paint.alpha=if(vice)65 else 35
             badge(radius+d(3f))
             paint.alpha=255
         }
-        if(kind.startsWith("EVENT_") && !done) {
+        if(kind.startsWith("EVENT_") && !done && distance=="WITHIN 24H") {
             val phase=(android.os.SystemClock.uptimeMillis()%2400L)/2400f
             for(i in 0..1) {
                 val wave=(phase+i*.5f)%1f
