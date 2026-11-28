@@ -165,7 +165,7 @@ class DiscoveryFogOverlay(
     fun setAtmosphere(night:Boolean) {
         nightMist=night
         val base=ExpeditionThemes.current.dark
-        val color=if(night && ExpeditionThemes.current.id!="VICE_CITY") Color.rgb(12,18,25)
+        val color=if(night && ExpeditionThemes.current.id!="VICE_CITY") Color.rgb(4,7,11)
             else if(night) Color.rgb(Color.red(base)/2,Color.green(base)/2,Color.blue(base)/2)
             else Color.rgb((Color.red(base)+45).coerceAtMost(255),(Color.green(base)+45).coerceAtMost(255),(Color.blue(base)+45).coerceAtMost(255))
         fogPaint.color=color
@@ -367,8 +367,8 @@ class DiscoveryFogOverlay(
         val dx=((ca*w+sa*h-w)*.5f).coerceAtLeast(0f)+8f
         val dy=((ca*h+sa*w-h)*.5f).coerceAtLeast(0f)+8f
         val extent=android.graphics.RectF(-dx,-dy,w+dx,h+dy)
-        fogPaint.alpha=(opacity.coerceIn(0,255)*(if(nightMist && ExpeditionThemes.current.id!="VICE_CITY") .64f else 1f)).toInt()
-        maskPaint.alpha=(opacity.coerceIn(0,255)*(if(nightMist && ExpeditionThemes.current.id!="VICE_CITY") .64f else 1f)).toInt()
+        fogPaint.alpha=opacity.coerceIn(0,255)
+        maskPaint.alpha=opacity.coerceIn(0,255)
         val fog=organicMask
         val shader=fogShader
         if(fog==null || shader==null || fog.isRecycled) {

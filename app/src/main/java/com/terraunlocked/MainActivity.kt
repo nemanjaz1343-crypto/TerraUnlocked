@@ -5554,9 +5554,9 @@ class MainActivity : Activity(), SensorEventListener {
         val options=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         MapMarkerPolicy.focusEnabled=options.getBoolean("focus_mode",true)
         MapMarkerPolicy.pulseEnabled=options.getBoolean("city_pulse",true)
-        MapMarkerPolicy.lightsEnabled=options.getBoolean("city_lights",true)
+        MapMarkerPolicy.lightsEnabled=false
         val theme=ExpeditionThemes.current.id
-        val weather=if(options.getBoolean("weather_atmosphere",true))atmosphereWeather else 0
+        val weather=0
         val key=theme+night+weather
         if(!force && appliedMapLight==key)return
         appliedMapLight=key
@@ -6040,8 +6040,6 @@ class MainActivity : Activity(), SensorEventListener {
                     "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
                     "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
-                    "CITY LIGHTS" to {toggleAtmosphereOption("city_lights")},
-                    "WEATHER ATMOSPHERE" to {toggleAtmosphereOption("weather_atmosphere")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },

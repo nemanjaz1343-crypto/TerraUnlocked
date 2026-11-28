@@ -9,7 +9,7 @@ internal object MapMarkerPolicy {
     var moving=false
     var focusEnabled=true
     var pulseEnabled=true
-    var lightsEnabled=true
+    var lightsEnabled=false
     fun priority(kind:String):Float {
         val evening=kind.startsWith("EVENT_") || kind.startsWith("FOOD") && kind!="FOOD_FAST"
         val daytime=kind=="NATURE" || kind=="SPORT" || kind=="CAFE" || kind=="HERITAGE" || kind=="ART"
