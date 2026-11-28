@@ -33,7 +33,11 @@ internal object ExpeditionThemes {
         rgb(0x302B27),rgb(0xD9BC94),rgb(0xF5EBDE),
         rgb(0x494039),rgb(0xA69889),rgb(0x3C342E),
         rgb(0x655444),rgb(0xD1BEA9),rgb(0x352F29),rgb(0xE0B890))
-    private val all=listOf(military,explorer,civil)
+    val viceCity=Palette("VICE_CITY","Vice City",
+        rgb(0x120D20),rgb(0xFF56B8),rgb(0xFFE4F6),
+        rgb(0x30213F),rgb(0xA68CB8),rgb(0x21172F),
+        rgb(0x43264E),rgb(0x38E8D5),rgb(0x160F25),rgb(0xFF56B8))
+    private val all=listOf(military,explorer,civil,viceCity)
     var current:Palette=military
         private set
     fun byId(id:String?):Palette=all.firstOrNull{it.id==id}?:military
