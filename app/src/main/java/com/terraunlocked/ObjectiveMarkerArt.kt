@@ -136,7 +136,7 @@ class ObjectiveMarkerArt(context:Context) {
                 "FOOD_CLASSIC" -> Color.rgb(255,173,65)
                 else -> Color.rgb(56,232,213)
             }
-            done -> Color.rgb(144,206,151)
+            done -> if(vice) theme.secondary else Color.rgb(144,206,151)
             transit -> Color.rgb(126,205,235)
             active -> if(military)Color.rgb(249,216,145) else theme.light
             kind=="EVENT_DJ" -> Color.rgb(202,163,231)
@@ -199,17 +199,20 @@ class ObjectiveMarkerArt(context:Context) {
             paint.alpha=255
         }
         if(kind.startsWith("EVENT_") && !done) {
-            val phase=(android.os.SystemClock.uptimeMillis()%2800L)/2800f
-            stroke(visibleColor,1.5f)
-            paint.alpha=((1f-phase)*70f*Color.alpha(visibleColor)/255f).toInt()
-            badge(radius+d(2f+phase*8f))
+            val phase=(android.os.SystemClock.uptimeMillis()%2400L)/2400f
+            for(i in 0..1) {
+                val wave=(phase+i*.5f)%1f
+                stroke(visibleColor,if(vice)2f else 1.5f)
+                paint.alpha=((1f-wave)*180f*Color.alpha(visibleColor)/255f).toInt()
+                badge(radius+d(2f+wave*15f))
+            }
         }
         glyph(c,x,y,type,visibleColor)
         if(done) {
             val tickX=x+d(14f)
             val tickY=y-d(15f)
             paint.style=Paint.Style.FILL
-            paint.color=if(active)Color.rgb(144,206,151) else MapMarkerPolicy.passive(Color.rgb(144,206,151))
+            paint.color=if(vice)theme.secondary else if(active)Color.rgb(144,206,151) else MapMarkerPolicy.passive(Color.rgb(144,206,151))
             c.drawCircle(tickX,tickY,d(6f),paint)
             stroke(Color.rgb(22,38,27),1.8f)
             line(c,tickX,tickY,-3f,0f,-1f,2f)
