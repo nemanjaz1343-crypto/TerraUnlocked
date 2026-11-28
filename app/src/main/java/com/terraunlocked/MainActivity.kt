@@ -6453,7 +6453,29 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun updateHeadingLockUi() {
         headingButton?.apply {
-            setImageResource(rotationIconResource(mapRotationMode))
+            if(ExpeditionThemes.current.id=="VICE_CITY") {
+                val mode=mapRotationMode
+                setImageDrawable(object:android.graphics.drawable.Drawable(){
+                    private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
+                    override fun draw(canvas:Canvas){
+                        val x=bounds.exactCenterX();val y=bounds.exactCenterY()
+                        val r=minOf(bounds.width(),bounds.height())*.43f
+                        ink.color=if(mode==MapRotationMode.FREE)Color.rgb(56,232,213) else Color.rgb(255,86,184)
+                        ink.style=Paint.Style.STROKE;ink.strokeWidth=r*.065f
+                        canvas.drawCircle(x,y,r,ink)
+                        val arrow=android.graphics.Path().apply{
+                            moveTo(x,y-r*.68f);lineTo(x-r*.35f,y+r*.45f)
+                            lineTo(x,y+r*.18f);lineTo(x+r*.35f,y+r*.45f);close()
+                        }
+                        canvas.drawPath(arrow,ink)
+                    }
+                    override fun setAlpha(alpha:Int){ink.alpha=alpha}
+                    override fun setColorFilter(filter:android.graphics.ColorFilter?){ink.colorFilter=filter}
+                    override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
+                    override fun getIntrinsicWidth()=48
+                    override fun getIntrinsicHeight()=48
+                })
+            } else setImageResource(rotationIconResource(mapRotationMode))
             contentDescription=when(mapRotationMode) {
                 MapRotationMode.NORTH -> "North up. Tap for next rotation mode."
                 MapRotationMode.COMPASS -> "Compass follow. Tap for free rotation."
