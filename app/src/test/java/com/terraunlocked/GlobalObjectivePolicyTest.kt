@@ -6,9 +6,9 @@ import org.junit.Test
 class GlobalObjectivePolicyTest {
     @Test fun fiveImportanceLevelsFollowZoom() {
         assertEquals(1,GlobalObjectivePolicy.visibleTier(2.0))
-        assertEquals(2,GlobalObjectivePolicy.visibleTier(8.0))
-        assertEquals(3,GlobalObjectivePolicy.visibleTier(11.0))
-        assertEquals(4,GlobalObjectivePolicy.visibleTier(14.0))
+        assertEquals(3,GlobalObjectivePolicy.visibleTier(8.0))
+        assertEquals(4,GlobalObjectivePolicy.visibleTier(11.0))
+        assertEquals(5,GlobalObjectivePolicy.visibleTier(14.0))
         assertEquals(5,GlobalObjectivePolicy.visibleTier(17.0))
         assertEquals(0,GlobalObjectivePolicy.fetchBand(6.0))
     }
@@ -73,7 +73,15 @@ class GlobalObjectivePolicyTest {
         assertTrue(world.any{it.name=="Sagrada Família"})
         assertTrue(world.any{it.name=="Central Park"})
         assertTrue(world.any{it.name=="Petronas Towers"})
-        assertTrue(GlobalWorldLandmarks.visible(4.0).size <
-            GlobalWorldLandmarks.visible(8.0).size)
+        assertEquals(GlobalWorldLandmarks.all.size,GlobalWorldLandmarks.visible(4.0).size)
+        assertTrue("Serbia should have discoverable offline missions",
+            world.any{it.name=="Belgrade Fortress"})
+        assertTrue("Netherlands should have discoverable offline missions",
+            world.any{it.name=="Rijksmuseum"})
+        assertEquals(2,GlobalObjectivePolicy.visibleTier(6.0))
+        assertEquals(3,GlobalObjectivePolicy.visibleTier(7.0))
+        assertEquals(2,GlobalObjectivePolicy.fetchBand(7.0))
+        assertTrue(GlobalObjectivePolicy.nearbyRadiusMetres(8.0)>
+            GlobalObjectivePolicy.nearbyRadiusMetres(16.0))
     }
 }
