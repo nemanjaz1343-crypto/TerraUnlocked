@@ -287,11 +287,14 @@ class TrackingService:Service(),SensorEventListener {
             shown.latitude=previous.latitude*.65+loc.latitude*.35
             shown.longitude=previous.longitude*.65+loc.longitude*.35
         }
+        val measuredAt=(System.currentTimeMillis()-
+            ((SystemClock.elapsedRealtimeNanos()-loc.elapsedRealtimeNanos)/1000000L)
+                .coerceAtLeast(0L))
         if(!weak) {
             lastVisual=shown
             // Cache display position independently of Activity lifecycle.
             getSharedPreferences("terra_last_fix",MODE_PRIVATE).edit()
-                .putLong("time",System.currentTimeMillis())
+                .putLong("time",measuredAt)
                 .putLong("latBits",java.lang.Double.doubleToRawLongBits(shown.latitude))
                 .putLong("lonBits",java.lang.Double.doubleToRawLongBits(shown.longitude))
                 .putFloat("accuracy",loc.accuracy)
@@ -308,6 +311,7 @@ class TrackingService:Service(),SensorEventListener {
             putExtra("motionProfile",motionProfile)
             putExtra("source",source)
             putExtra("timestamp",sampleTime)
+            putExtra("fixTime",measuredAt)
             putExtra("speed",if(loc.hasSpeed())loc.speed else -1f)
         })
     }
@@ -413,9 +417,8 @@ class TrackingService:Service(),SensorEventListener {
             // inaccurate callbacks must not reset the watchdog cooldown.
             val prev=previous
             val seconds=if(prev!=null)(loc.elapsedRealtimeNanos-prev.elapsedRealtimeNanos)/1e9 else 0.0
-            val jump=prev!=null && seconds>0.5 &&
-                prev.distanceTo(loc)>maxOf(45f,2f*maxOf(prev.accuracy,loc.accuracy)) &&
-                prev.distanceTo(loc)/seconds>55.0
+            val jump=prev!=null && GpsDisplayPolicy.impossibleJump(
+                prev.distanceTo(loc),seconds,prev.accuracy,loc.accuracy)
             // Low-confidence Fused location is only a wake signal; it never
             // grants discovery while resting.
             if(ecoMode &&
@@ -515,9 +518,7 @@ class TrackingService:Service(),SensorEventListener {
                 smooth.latitude=priorStable.latitude*(1.0-weight)+loc.latitude*weight
                 smooth.longitude=priorStable.longitude*(1.0-weight)+loc.longitude*weight
             }
-            lastSmoothed=smooth
             lastMeasurementNanos=loc.elapsedRealtimeNanos
-            previous=loc
 
             val saved=lastSaved
             val step=saved?.distanceTo(smooth) ?: Float.MAX_VALUE
@@ -553,6 +554,8 @@ class TrackingService:Service(),SensorEventListener {
                     else -> 6.0
                 }
             if(plausible) {
+                lastSmoothed=smooth
+                previous=loc
                 val change=adaptiveMotion.onVerifiedFix(
                     smooth.latitude,smooth.longitude,loc.accuracy,
                     if(loc.hasSpeed())loc.speed else Float.NaN,nowElapsed)
@@ -611,7 +614,8 @@ class TrackingService:Service(),SensorEventListener {
                     if(ecoMode)"REST_JITTER" else "BELOW_SPACING")
                 if(now-lastBroadcast>=15000L) {
                 lastBroadcast=now
-                broadcastFix(loc,false,ecoMode,sampleTime=now,source=source)
+                broadcastFix(loc,false,ecoMode,weak=!plausible,
+                    sampleTime=now,source=source)
                 }
             }
 

@@ -484,8 +484,12 @@ class MainActivity : Activity(), SensorEventListener {
         val lon=java.lang.Double.longBitsToDouble(prefs.getLong("lonBits",0L))
         if(!lat.isFinite() || !lon.isFinite() ||
             lat !in -90.0..90.0 || lon !in -180.0..180.0)return false
+        val accuracy=prefs.getFloat("accuracy",Float.NaN)
+        if(!GpsDisplayPolicy.validCoordinate(lat,lon) ||
+            !GpsDisplayPolicy.validAccuracy(accuracy) || time<lastKnownFixTime)
+            return fogOverlay.currentPosition!=null && lastKnownFixTime>0L
         fogOverlay.currentPosition=GeoPoint(lat,lon)
-        fogOverlay.positionAccuracy=prefs.getFloat("accuracy",0f)
+        fogOverlay.positionAccuracy=accuracy
         lastKnownFixTime=time
         return true
     }
@@ -548,24 +552,29 @@ class MainActivity : Activity(), SensorEventListener {
             if(intent.action!=TrackingService.ACTION_FIX)return
             val lat=intent.getDoubleExtra("lat",Double.NaN)
             val lon=intent.getDoubleExtra("lon",Double.NaN)
-            if(!lat.isFinite() || !lon.isFinite())return
+            if(!GpsDisplayPolicy.validCoordinate(lat,lon))return
             val point=GeoPoint(lat,lon)
-            val weak=intent.getBooleanExtra("weak",false)
-            // A weak fix updates the uncertainty label, not a trusted map position.
-            // Suppress tiny recentering jumps to avoid repeated expensive tile/fog redraws.
-            if(!weak || fogOverlay.currentPosition==null)fogOverlay.currentPosition=point
-            fogOverlay.positionAccuracy=intent.getFloatExtra("accuracy",0f)
-            if(followUser && !weak && !MapTouchPolicy.drawsWithRawTouch(mode)) {
+            val accuracy=intent.getFloatExtra("accuracy",Float.NaN)
+            val observationTime=System.currentTimeMillis()
+            val fixTime=intent.getLongExtra("fixTime",0L)
+            val weak=!GpsDisplayPolicy.accepts(
+                intent.getBooleanExtra("weak",false),accuracy,fixTime,
+                observationTime,lastKnownFixTime)
+            // A rejected estimate never replaces the trusted marker or its accuracy.
+            if(!weak) {
+                fogOverlay.currentPosition=point
+                fogOverlay.positionAccuracy=accuracy
+                lastKnownFixTime=fixTime
+            }
+            if(followUser && !weak && mode=="VIEW") {
                 val viewCenter=map.mapCenter
                 val distance=FloatArray(1)
                 android.location.Location.distanceBetween(viewCenter.latitude,viewCenter.longitude,
                     lat,lon,distance)
                 if(distance[0]>maxOf(11f,fogOverlay.positionAccuracy*.85f))
-                    map.controller.animateTo(point)
+                    map.controller.setCenter(point)
             }
             val confidence=intent.getIntExtra("confidence",0)
-            val accuracy=intent.getFloatExtra("accuracy",99f)
-            val observationTime=System.currentTimeMillis()
             if(weak && confidence in 35..64 && accuracy<=65f) {
                 uncertainGps.add(point to observationTime)
                 uncertainGps.removeAll{observationTime-it.second>90000L}
@@ -588,7 +597,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
             if(!weak) {
                 lastVerifiedGpsElapsed=android.os.SystemClock.elapsedRealtime()
-                lastKnownFixTime=System.currentTimeMillis()
                 expeditionBottom?.gpsSearching=false
             }
             status.text=(if(weak)"GPS ESTIMATE" else
@@ -596,7 +604,7 @@ class MainActivity : Activity(), SensorEventListener {
                 " / "+(intent.getStringExtra("motionProfile") ?: "WALK")+
                 " / "+(intent.getStringExtra("source") ?: "FUSED")+
                 " / C "+confidence+"/100"+
-                " / ±"+fogOverlay.positionAccuracy.toInt()+"m"
+                " / ±"+(if(accuracy.isFinite())accuracy.toInt().toString() else "?")+"m"
             val now=System.currentTimeMillis()
             if(now-lastGpsUiRefresh>=3500L) {
                 lastGpsUiRefresh=now
@@ -1266,10 +1274,11 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 // A tiny hand wobble while tapping the map must not disable
                 // position lock. Only a real drag releases the follow mode.
-                if(event.actionMasked==MotionEvent.ACTION_MOVE &&
-                    event.pointerCount==1 && followUser &&
+                if(followUser && (event.actionMasked==MotionEvent.ACTION_POINTER_DOWN ||
+                    (event.actionMasked==MotionEvent.ACTION_MOVE &&
+                    event.pointerCount==1 &&
                     kotlin.math.hypot((event.x-touchStartX).toDouble(),
-                        (event.y-touchStartY).toDouble())>dp(22)) {
+                        (event.y-touchStartY).toDouble())>dp(22)))) {
                     followUser=false
                     // Panning pauses auto-centering, not the compass lock:
                     // a small accidental drag should not reset orientation.
@@ -4333,12 +4342,21 @@ class MainActivity : Activity(), SensorEventListener {
                     val age=if(fix!=null)
                         (android.os.SystemClock.elapsedRealtimeNanos()-
                             fix.elapsedRealtimeNanos)/1000000L else Long.MAX_VALUE
-                    if(fix!=null && fix.latitude.isFinite() && fix.longitude.isFinite() &&
-                        age in 0..120000L) {
+                    val now=System.currentTimeMillis()
+                    val measuredAt=now-age.coerceIn(0L,120000L)
+                    if(fix!=null && fix.hasAccuracy() &&
+                        GpsDisplayPolicy.validCoordinate(fix.latitude,fix.longitude) &&
+                        age in 0..25000L && GpsDisplayPolicy.accepts(false,fix.accuracy,
+                            measuredAt,now,lastKnownFixTime)) {
                         fogOverlay.currentPosition=GeoPoint(fix.latitude,fix.longitude)
-                        fogOverlay.positionAccuracy=if(fix.hasAccuracy())fix.accuracy else 0f
+                        fogOverlay.positionAccuracy=fix.accuracy
                         followUser=true
-                        lastKnownFixTime=System.currentTimeMillis()
+                        lastKnownFixTime=measuredAt
+                        getSharedPreferences("terra_last_fix",Context.MODE_PRIVATE).edit()
+                            .putLong("time",measuredAt)
+                            .putLong("latBits",java.lang.Double.doubleToRawLongBits(fix.latitude))
+                            .putLong("lonBits",java.lang.Double.doubleToRawLongBits(fix.longitude))
+                            .putFloat("accuracy",fix.accuracy).apply()
                         val next=LocateZoomPolicy.next(map.zoomLevelDouble,
                             map.maxZoomLevel.toDouble())
                         map.controller.setZoom(next)

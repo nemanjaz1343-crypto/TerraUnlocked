@@ -1,6 +1,11 @@
-name: Terra Android restore & data integrity QA
+name: Terra Android GPS & data integrity QA
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "app/src/androidTest/**"
+      - ".github/workflows/android-instrumentation.yml"
   pull_request:
     branches: [main]
     paths:
