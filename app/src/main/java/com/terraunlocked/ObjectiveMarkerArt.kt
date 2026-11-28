@@ -198,6 +198,12 @@ class ObjectiveMarkerArt(context:Context) {
             badge(radius+d(3f))
             paint.alpha=255
         }
+        if(kind.startsWith("EVENT_") && !done) {
+            val phase=(android.os.SystemClock.uptimeMillis()%2800L)/2800f
+            stroke(visibleColor,1.5f)
+            paint.alpha=((1f-phase)*70f*Color.alpha(visibleColor)/255f).toInt()
+            badge(radius+d(2f+phase*8f))
+        }
         glyph(c,x,y,type,visibleColor)
         if(done) {
             val tickX=x+d(14f)
