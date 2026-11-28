@@ -16,10 +16,9 @@ class MapOverlayPolicyTest {
         assertTrue(EventPolicy.upcoming(e,1500L))
         assertFalse(EventPolicy.upcoming(e,2000L))
         assertTrue(EventPolicy.imminent(e,1500L))
-        assertTrue(EventPolicy.upcoming(e.copy(start=1500L+EventPolicy.WINDOW_MS,
-            end=1600L+EventPolicy.WINDOW_MS),1500L))
-        assertFalse(EventPolicy.upcoming(e.copy(start=1501L+EventPolicy.WINDOW_MS,
-            end=1600L+EventPolicy.WINDOW_MS),1500L))
+        val end=EventPolicy.windowEnd(1500L)
+        assertTrue(EventPolicy.upcoming(e.copy(start=end,end=end+1000L),1500L))
+        assertFalse(EventPolicy.upcoming(e.copy(start=end+1L,end=end+1000L),1500L))
         assertEquals("s0000",EventPolicy.geoHash(0.0,0.0))
     }
 }

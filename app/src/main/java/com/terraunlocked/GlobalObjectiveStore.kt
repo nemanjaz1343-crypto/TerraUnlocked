@@ -152,7 +152,8 @@ internal class GlobalObjectiveStore(context:Context) {
             collected.sortedWith(compareBy<GlobalObjectiveItem>{it.tier}
                 .thenBy{it.objective.name}).map{it.objective})
         val landmarks=distinct.filterNot{FoodPricePolicy.isFood(it.category)}
-        val food=distinct.filter{FoodPricePolicy.isFood(it.category)}
+        val food=GlobalObjectivePolicy.distinct(emptyList(),
+            distinct.filter{FoodPricePolicy.isFood(it.category)}+DubaiDiningSeed.nearby(lat,lon,zoom))
             .sortedBy{GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)}
         return (seed+landmarks).take(300)+food.take(180)
     }
@@ -162,7 +163,8 @@ internal class GlobalObjectiveStore(context:Context) {
         if(GlobalObjectivePolicy.fetchBand(zoom)==0)return false
         val key=(if(foodOnly)"food_" else "")+GlobalObjectivePolicy.cellKey(lat,lon,zoom)
         val previous=cells[key]?:return true
-        return now-previous.updated>6L*60L*60L*1000L
+        val ttl=if(foodOnly && previous.items.isEmpty())5L*60000L else 6L*60L*60L*1000L
+        return now-previous.updated>ttl
     }
 
     /**

@@ -91,6 +91,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var status: TextView
     private var overlayFiltersPopup:PopupWindow?=null
     private val layerFilters=mutableMapOf<String,Boolean>()
+    private var tacticalGrid:TacticalGridView?=null
     private val objectiveLayerCategories=setOf("NATURE","HERITAGE","ARCH","ART","SPORT","SAVED")+FoodPricePolicy.categories
     private var discoveryProfile=DiscoveryPreferences.Profile()
     private fun setProfileEnabled(enabled:Boolean) {
@@ -135,12 +136,19 @@ class MainActivity : Activity(), SensorEventListener {
     private var eventsLoading=false
     private var eventRetryAfter=0L
     private var eventPlaces:List<TerraEvent> = emptyList()
+    private var eventRefreshQueued=false
     private var eventMarkers:List<Pair<GeoPoint,List<TerraEvent>>> = emptyList()
-    private val eventRefreshTask=Runnable{refreshEvents()}
+    private val eventRefreshTask=Runnable{eventRefreshQueued=false;refreshEvents()}
     private fun scheduleEventRefresh(delay:Long=700L) {
-        handler.removeCallbacks(eventRefreshTask)
-        if(::map.isInitialized && !isFinishing && !isDestroyed)
+        if(!::map.isInitialized || isFinishing || isDestroyed)return
+        if(delay==0L){
+            handler.removeCallbacks(eventRefreshTask)
+            eventRefreshQueued=false
+        }
+        if(!eventRefreshQueued){
+            eventRefreshQueued=true
             handler.postDelayed(eventRefreshTask,delay)
+        }
     }
     private fun updateEventPlaces() {
         eventPlaces=(publicEvents.current()+liveEventPlaces)
@@ -148,8 +156,8 @@ class MainActivity : Activity(), SensorEventListener {
         refresh()
     }
     private fun refreshEvents() {
-        if(map.zoomLevelDouble<10.0 || EventPolicy.categories.none{layerVisible(it)})return
         updateEventPlaces()
+        if(map.zoomLevelDouble<10.0 || EventPolicy.categories.none{layerVisible(it)})return
         if(offline || eventsLoading)return
         val center=map.mapCenter
         val now=System.currentTimeMillis()
@@ -298,6 +306,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun showUpcomingEvents() {
         val now=System.currentTimeMillis()
+        updateEventPlaces()
         val all=eventPlaces.filter{EventPolicy.upcoming(it,now) && layerVisible(it.category)}
             .sortedBy{it.start}
         if(all.isEmpty()){
@@ -322,7 +331,8 @@ class MainActivity : Activity(), SensorEventListener {
      * must remain resolvable across regions, zoom bands and offline relaunch. */
     private fun allObjectives():List<ReconObjective> =
         (ReconObjectives.all + objectiveStore.customPlaces() +
-            regionalObjectives + globalObjectiveStore.savedObjectives()
+            regionalObjectives + DubaiDiningSeed.nearby(map.mapCenter.latitude,map.mapCenter.longitude,map.zoomLevelDouble) +
+            globalObjectiveStore.savedObjectives()
                 .filter{it.id in journeyStore.ids()}).distinctBy{it.id}
 
     private fun visibleJournalNotes():List<FieldNote> {
@@ -492,6 +502,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         refresh()
+        if(category=="GRID")tacticalGrid?.visibility=if(show)View.VISIBLE else View.GONE
         if(FoodPricePolicy.isFood(category) && show)scheduleGlobalObjectiveRefresh(0L)
         if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
     }
@@ -550,6 +561,8 @@ class MainActivity : Activity(), SensorEventListener {
             "TRANSPORT" to listOf(
                 "METRO" to "Ⓜ  METRO",
                 "TAXI" to "▣  TAXI (${taxiStands.size})"),
+            "MAP REFERENCE" to listOf(
+                "GRID" to "GRID / A-H · 1-6"),
             "PATH INTELLIGENCE" to listOf(
                 "ESTIMATES" to "⌁  PATH ESTIMATES"),
             "PERSONAL" to listOf(
@@ -633,6 +646,7 @@ class MainActivity : Activity(), SensorEventListener {
             applyExpeditionStyle(this)
             setOnClickListener{overlayFiltersPopup?.dismiss();showEventSource()}
         },LinearLayout.LayoutParams(-1,dp(40)))
+        updateEventPlaces()
         panel.addView(action("EVENTS / NEXT 7 DAYS ("+eventPlaces.count{
             EventPolicy.upcoming(it,System.currentTimeMillis()) && layerVisible(it.category)
         }+")").apply{
@@ -1323,7 +1337,7 @@ class MainActivity : Activity(), SensorEventListener {
         malls.addAll(mallStore.load())
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
-            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES"))
+            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","GRID"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
         }
         notes.addAll(fieldNotes.load())
@@ -1966,7 +1980,7 @@ class MainActivity : Activity(), SensorEventListener {
                         val spacing=dp(MapMarkerPolicy.spacing(mapView.zoomLevelDouble,
                             FoodPricePolicy.isFood(o.category)))
                         if(occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<
-                                if(selected || inJourney)dp(28) else spacing})
+                                if(selected || inJourney)dp(28) else if(FoodPricePolicy.isFood(o.category))dp(19) else spacing})
                             return@forEach
                         val distance=user?.let {
                             val m=FloatArray(1)
@@ -2339,6 +2353,10 @@ class MainActivity : Activity(), SensorEventListener {
         })
         val mapArea=FrameLayout(this)
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
+        tacticalGrid=TacticalGridView(this).apply{
+            visibility=if(layerVisible("GRID"))View.VISIBLE else View.GONE
+        }
+        mapArea.addView(tacticalGrid,FrameLayout.LayoutParams(-1,-1))
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
         val measureBar=LinearLayout(this).apply {
@@ -2741,6 +2759,7 @@ class MainActivity : Activity(), SensorEventListener {
                 scheduleTaxiStandsRefresh()
                 scheduleMallRefresh()
                 scheduleGlobalObjectiveRefresh()
+                scheduleEventRefresh()
                 return false
             }
             override fun onZoom(event:org.osmdroid.events.ZoomEvent?):Boolean {
@@ -2750,6 +2769,7 @@ class MainActivity : Activity(), SensorEventListener {
                 scheduleTaxiStandsRefresh()
                 scheduleMallRefresh()
                 scheduleGlobalObjectiveRefresh()
+                scheduleEventRefresh()
                 return false
             }
         })
@@ -2757,6 +2777,8 @@ class MainActivity : Activity(), SensorEventListener {
         scheduleGlobalObjectiveRefresh(180L)
         loadDubaiTemperature()
         applyMapSource(getSharedPreferences("terra_map_source",Context.MODE_PRIVATE).getInt("selected",0))
+        updateEventPlaces()
+        scheduleEventRefresh(0L)
         handler.post{if(!isFinishing && !isDestroyed)showFirstRunGuide()}
     }
 
@@ -6660,6 +6682,7 @@ class MainActivity : Activity(), SensorEventListener {
         scheduleTaxiStandsRefresh()
         scheduleMallRefresh()
         scheduleGlobalObjectiveRefresh(180L)
+        scheduleEventRefresh(0L)
         handler.postDelayed(solarTick,60000L)
         tracking=TrackingService.running
         val interrupted=!tracking &&
@@ -6723,6 +6746,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         handler.removeCallbacks(globalRefreshTask)
         handler.removeCallbacks(eventRefreshTask)
+        eventRefreshQueued=false
         handler.removeCallbacks(mallRefreshTask)
         handler.removeCallbacks(taxiRefreshTask)
         handler.removeCallbacks(repositionBubbleAfterPan)

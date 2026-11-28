@@ -9,10 +9,16 @@ import java.time.OffsetDateTime
  * No scraping of login-protected sites and no embedded provider credentials. */
 internal class PublicEventCatalog(private val context:Context) {
     private val prefs=context.getSharedPreferences("terra_public_events_v1",Context.MODE_PRIVATE)
-    @Volatile private var items:List<TerraEvent> = parse(
-        prefs.getString("catalog",null)?:context.assets.open("dubai-events.json").bufferedReader().use{it.readText()})
+    private val bundled=context.assets.open("dubai-events.json").bufferedReader().use{it.readText()}
+    private val cached=prefs.getString("catalog",null)
+    private val bundledRevision=revision(bundled)
+    private val initial=if(cached!=null && revision(cached)>=bundledRevision &&
+        runCatching{parse(cached)}.isSuccess)cached else bundled
+    @Volatile private var currentRevision=revision(initial)
+    @Volatile private var items:List<TerraEvent> = parse(initial)
     fun current(now:Long=System.currentTimeMillis())=items.filter{EventPolicy.upcoming(it,now)}
-    fun needsRefresh(now:Long)=now-prefs.getLong("checked",0L)>30L*60000L
+    fun needsRefresh(now:Long)=revision(prefs.getString("catalog","").orEmpty())<bundledRevision ||
+        now-prefs.getLong("checked",0L)>30L*60000L
     fun requestRefresh(){prefs.edit().remove("checked").apply()}
     fun refresh():List<TerraEvent> {
         val conn=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/app/src/main/assets/dubai-events.json").openConnection() as HttpURLConnection
@@ -22,11 +28,21 @@ internal class PublicEventCatalog(private val context:Context) {
             conn.inputStream.bufferedReader().use{it.readText()}
         }finally{conn.disconnect()}
         val data=parse(raw)
-        items=data
-        prefs.edit().putString("catalog",raw).putLong("checked",System.currentTimeMillis()).apply()
+        val rev=revision(raw)
+        if(rev>=currentRevision) {
+            items=data
+            currentRevision=rev
+            prefs.edit().putString("catalog",raw).putLong("checked",System.currentTimeMillis()).apply()
+        } else {
+            val saved=prefs.getString("catalog",null)
+            if(saved==null || revision(saved)<currentRevision)
+                prefs.edit().putString("catalog",initial).apply()
+            prefs.edit().putLong("checked",System.currentTimeMillis()).apply()
+        }
         return current()
     }
     companion object {
+        fun revision(raw:String):Long=runCatching{JSONObject(raw).optLong("revision",0L)}.getOrDefault(-1L)
         fun parse(raw:String):List<TerraEvent> {
             val json=JSONObject(raw)
             require(json.optInt("schema")==1)

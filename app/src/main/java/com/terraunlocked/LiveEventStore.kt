@@ -30,7 +30,11 @@ internal object EventPolicy {
         }
     }
     const val WINDOW_MS=7L*86400000L
-    fun upcoming(e:TerraEvent,now:Long)=e.end>now && e.start<=now+WINDOW_MS
+    fun windowEnd(now:Long,zone:ZoneId=ZoneId.systemDefault()):Long=
+        Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(8)
+            .atStartOfDay(zone).toInstant().toEpochMilli()-1L
+    fun upcoming(e:TerraEvent,now:Long)=e.end>now &&
+        e.start<=windowEnd(now,if(e.source=="Ticketmaster")ZoneId.systemDefault() else ZoneId.of("Asia/Dubai"))
     fun imminent(e:TerraEvent,now:Long)=upcoming(e,now) && e.start<=now+86400000L
     fun geoHash(lat:Double,lon:Double):String {
         val alphabet="0123456789bcdefghjkmnpqrstuvwxyz"
@@ -67,7 +71,7 @@ internal class LiveEventStore(context:Context) {
         val iso=DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneId.of("UTC"))
         val params=mapOf("apikey" to key,"geoPoint" to region,"radius" to "40","unit" to "km",
             "size" to "100","sort" to "date,asc","includeTBA" to "no","includeTBD" to "no",
-            "endDateTime" to iso.format(Instant.ofEpochMilli(now+EventPolicy.WINDOW_MS)))
+            "endDateTime" to iso.format(Instant.ofEpochMilli(EventPolicy.windowEnd(now))))
         val query=params.entries.joinToString("&"){it.key+"="+URLEncoder.encode(it.value,"UTF-8")}
         val conn=URL("https://app.ticketmaster.com/discovery/v2/events.json?"+query).openConnection() as HttpURLConnection
         val json=try{
