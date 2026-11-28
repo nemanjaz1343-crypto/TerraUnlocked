@@ -91,7 +91,19 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var status: TextView
     private var overlayFiltersPopup:PopupWindow?=null
     private val layerFilters=mutableMapOf<String,Boolean>()
-    private val objectiveLayerCategories=setOf("NATURE","HERITAGE","ARCH","ART","SAVED")
+    private val objectiveLayerCategories=setOf("NATURE","HERITAGE","ARCH","ART","SPORT","SAVED")+FoodPricePolicy.categories
+    private var discoveryProfile=DiscoveryPreferences.Profile()
+    private fun setProfileEnabled(enabled:Boolean) {
+        discoveryProfile=discoveryProfile.copy(enabled=enabled)
+        DiscoveryPreferences.save(this,discoveryProfile)
+        refresh()
+        refreshOpenObjectives?.invoke()
+    }
+    private fun profileVisible(o:ReconObjective):Boolean =
+        discoveryProfile.matches(o) || o.id==objectiveStore.active ||
+            o.id==pendingObjective?.id || o.id in journeyStore.ids() ||
+            (mode=="JOURNEY_PLAN" && o.id in journeyDraft)
+
     // Last rendered markers; touch targets must match the exact visible set.
     private var drawnObjectiveTargets:List<ReconObjective> = emptyList()
 
@@ -209,7 +221,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun objectiveVisible(o:ReconObjective):Boolean {
         if(objectiveStore.isHidden(o.id))return false
         val category=o.category.uppercase(java.util.Locale.US)
-        return layerVisible(if(category in objectiveLayerCategories)category else "OTHER")
+        return layerVisible(if(category in objectiveLayerCategories)category else "OTHER") &&
+            profileVisible(o)
     }
 
     private fun setLayerVisible(category:String,show:Boolean) {
@@ -257,6 +270,16 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(label("Choose what appears on your map",10,sage),
             LinearLayout.LayoutParams(-1,dp(22)))
         val contents=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val profileToggle=action("").apply {
+            setOnClickListener{
+                setProfileEnabled(!discoveryProfile.enabled)
+                text=if(discoveryProfile.enabled)"MY PROFILE / ON" else "ALL PLACES / PROFILE OFF"
+                applyExpeditionStyle(this,discoveryProfile.enabled)
+            }
+            text=if(discoveryProfile.enabled)"MY PROFILE / ON" else "ALL PLACES / PROFILE OFF"
+            applyExpeditionStyle(this,discoveryProfile.enabled)
+        }
+        panel.addView(profileToggle,LinearLayout.LayoutParams(-1,dp(40)))
         panel.addView(contents)
         val sets=listOf(
             "OBJECTIVES" to listOf(
@@ -264,8 +287,14 @@ class MainActivity : Activity(), SensorEventListener {
                 "HERITAGE" to "⌂  HERITAGE",
                 "ARCH" to "⌗  ARCH",
                 "ART" to "✧  ART",
+                "SPORT" to "SPORT",
                 "SAVED" to "◆  SAVED",
                 "OTHER" to "◇  OTHER"),
+            "FOOD / PRICE FILTER" to listOf(
+                "FOOD_FAST" to "FAST FOOD",
+                "FOOD_CLASSIC" to "CLASSIC",
+                "FOOD_PREMIUM" to "PREMIUM",
+                "FOOD_UNKNOWN" to "PRICE UNKNOWN"),
             "PLACES" to listOf(
                 "MALLS" to "▤  MALLS (${malls.size})"),
             "TRANSPORT" to listOf(
@@ -315,6 +344,11 @@ class MainActivity : Activity(), SensorEventListener {
             controls.addView(action(name).apply{
                 applyExpeditionStyle(this)
                 setOnClickListener{
+                    if(visible) {
+                        setProfileEnabled(false)
+                        profileToggle.text="ALL PLACES / PROFILE OFF"
+                        applyExpeditionStyle(profileToggle,false)
+                    }
                     sets.forEach{(_,entries)->
                         entries.forEach{(key,_)->setLayerVisible(key,visible)}
                     }
@@ -926,6 +960,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ExpeditionThemes.load(this)
+        discoveryProfile=DiscoveryPreferences.load(this)
         // Avoid main-thread wait on a previous Activity's active import.
         if(TerraArchive.importInProgress) {
             android.widget.Toast.makeText(this,
@@ -997,7 +1032,7 @@ class MainActivity : Activity(), SensorEventListener {
         malls.addAll(mallStore.load())
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
-            listOf("NATURE","HERITAGE","ARCH","ART","SAVED","OTHER","METRO","MALLS","ANCHORS","ESTIMATES")
+            (objectiveLayerCategories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
         }
         notes.addAll(fieldNotes.load())
@@ -1558,6 +1593,9 @@ class MainActivity : Activity(), SensorEventListener {
                     it.id==activeId || it.id==pendingId
                 }.thenByDescending{it.id in journeyIds}
                     .thenByDescending{objectiveStore.completed(it.id)}
+                    .thenBy{FoodPricePolicy.isFood(it.category)}
+                    .thenBy{discoveryProfile.rank(it,GlobalObjectivePolicy.distanceMetres(
+                        camera.latitude,camera.longitude,it.latitude,it.longitude))}
                     .thenBy{it.id.startsWith("osm_")})
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
                 // Plan line is a straight visual sequence, NOT a navigable road.
@@ -3421,6 +3459,14 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         panel.addView(label("◎ "+terms.plural+" / "+ExpeditionThemes.current.label.uppercase(),14,sand))
+        panel.addView(action(if(discoveryProfile.enabled)"MY PROFILE · SHOW ALL" else "ALL PLACES · USE PROFILE").apply{
+            applyExpeditionStyle(this,discoveryProfile.enabled)
+            setOnClickListener{
+                setProfileEnabled(!discoveryProfile.enabled)
+                text=if(discoveryProfile.enabled)"MY PROFILE · SHOW ALL" else "ALL PLACES · USE PROFILE"
+                applyExpeditionStyle(this,discoveryProfile.enabled)
+            }
+        },LinearLayout.LayoutParams(-1,dp(37)))
         val search=EditText(this).apply {
             hint="⌕ Search "+terms.plural.lowercase(java.util.Locale.US);setSingleLine(true)
             setTextColor(sand);setHintTextColor(sage);textSize=13f
@@ -3455,7 +3501,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
             val candidates=if(query.isNotBlank())knownObjectives() else nearby
             val visible=candidates.filterNot {objectiveStore.isHidden(it.id)}
+                .filter{query.isNotBlank() || profileVisible(it)}
                 .filter {it.name.contains(query,true)||it.category.contains(query,true)||
+                    FoodPricePolicy.label(it.category).contains(query,true)||
                     ObjectiveTeasers.forObjective(it).contains(query,true)}
             if(visible.isEmpty()) {
                 val detail=if(query.isNotBlank())
@@ -3475,8 +3523,8 @@ class MainActivity : Activity(), SensorEventListener {
             visible.sortedWith(compareBy<ReconObjective> {
                     if(objectiveStore.completed(it.id))2
                     else if(objectiveStore.active==it.id)0 else 1
-                }.thenBy{GlobalObjectivePolicy.distanceMetres(center.latitude,
-                    center.longitude,it.latitude,it.longitude)}.thenBy{it.name})
+                }.thenBy{discoveryProfile.rank(it,GlobalObjectivePolicy.distanceMetres(center.latitude,
+                    center.longitude,it.latitude,it.longitude))}.thenBy{it.name})
                 .forEach {o ->
                     val state=when {
                         objectiveStore.completed(o.id)->"✓ DONE"
@@ -3510,7 +3558,7 @@ class MainActivity : Activity(), SensorEventListener {
                         setPadding(dp(5),0,0,0)
                     })
                     card.addView(line)
-                    card.addView(label(o.category,9,sage))
+                    card.addView(label(FoodPricePolicy.label(o.category),9,sage))
                     card.addView(label(ObjectiveTeasers.forObjective(o),11,sand).apply{
                         maxLines=2
                         ellipsize=android.text.TextUtils.TruncateAt.END
@@ -3652,8 +3700,8 @@ class MainActivity : Activity(), SensorEventListener {
             else journeyStore.ids()).indexOf(o.id)
         body.addView(label(if(stopIndex>=0)
             "◈ STOP "+(stopIndex+1)+" / "+terms.journey+
-                "   •   "+o.category
-            else terms.single+" / "+o.category,11,
+                "   •   "+FoodPricePolicy.label(o.category)
+            else terms.single+" / "+FoodPricePolicy.label(o.category),11,
             if(stopIndex>=0)ExpeditionThemes.current.gold else sage).apply {
                 setTypeface(Typeface.DEFAULT,Typeface.BOLD)
             })
@@ -3682,6 +3730,10 @@ class MainActivity : Activity(), SensorEventListener {
             maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
             setPadding(0,dp(3),0,dp(3))
         })
+        if(FoodPricePolicy.isFood(o.category))info.addView(label(
+            if(o.category=="FOOD_UNKNOWN" || o.category=="FOOD_FAST")
+                "PRICE NOT VERIFIED / CHECK MENU" else "SOURCE PRICE TIER / CHECK MENU",
+            9,sage).apply{maxLines=2})
         info.addView(label("CHECK-IN · 100m + PHOTO",9,sage).apply{
             maxLines=2;setPadding(0,0,0,dp(3))
         })
@@ -4396,25 +4448,82 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    private fun showDiscoveryProfile(firstRun:Boolean=false) {
+        val root=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(14),dp(6),dp(14),dp(6))
+        }
+        fun heading(text:String) {
+            root.addView(label(text,13,sand).apply{
+                setTypeface(Typeface.DEFAULT,Typeface.BOLD)
+                setPadding(0,dp(10),0,dp(4))
+            })
+        }
+        fun choices(values:List<String>,selected:String):android.widget.Spinner {
+            val spinner=android.widget.Spinner(this)
+            spinner.adapter=android.widget.ArrayAdapter(this,
+                android.R.layout.simple_spinner_dropdown_item,values)
+            spinner.setSelection(values.indexOf(selected).coerceAtLeast(0))
+            root.addView(spinner,LinearLayout.LayoutParams(-1,dp(46)))
+            return spinner
+        }
+        heading("1 / YOUR STYLE")
+        val styleIds=listOf("MILITARY","EXPLORER","CIVIL")
+        val style=choices(listOf("TACTICAL","EXPLORER","CIVIL"),when(ExpeditionThemes.current.id){
+            "EXPLORER"->"EXPLORER";"CIVIL"->"CIVIL";else->"TACTICAL"
+        })
+        heading("2 / WHAT INTERESTS YOU?")
+        val checks=DiscoveryPreferences.interests.map{(id,name)->
+            id to android.widget.CheckBox(this).apply{
+                text=name
+                isChecked=id in discoveryProfile.interests
+                root.addView(this)
+            }
+        }
+        heading("3 / HOW DO YOU EXPLORE?")
+        val travel=choices(DiscoveryPreferences.travelModes,discoveryProfile.travel)
+        heading("4 / WHAT MOTIVATES YOU?")
+        val motivation=choices(DiscoveryPreferences.motivations,discoveryProfile.motivation)
+        val enabled=android.widget.CheckBox(this).apply {
+            text="Personalize map / recommendations"
+            isChecked=firstRun || discoveryProfile.enabled
+        }
+        root.addView(enabled)
+        root.addView(label("Optional. Change or disable anytime. Profile is stored locally; tracking is independent.",11,sage))
+        val scroll=android.widget.ScrollView(this).apply{addView(root)}
+        fun markSeen(){
+            if(firstRun)getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
+                .edit().putBoolean("seen",true).apply()
+        }
+        val dialog=android.app.AlertDialog.Builder(this)
+            .setTitle("YOUR TERRA PROFILE")
+            .setView(scroll)
+            .setPositiveButton("SAVE"){_,_->
+                markSeen()
+                discoveryProfile=DiscoveryPreferences.Profile(enabled.isChecked,
+                    checks.filter{it.second.isChecked}.map{it.first}.toSet(),
+                    travel.selectedItem.toString(),motivation.selectedItem.toString())
+                DiscoveryPreferences.save(this,discoveryProfile)
+                val theme=styleIds[style.selectedItemPosition]
+                if(theme!=ExpeditionThemes.current.id) {
+                    ExpeditionThemes.select(this,theme)
+                    recreate()
+                } else {
+                    refresh()
+                    refreshOpenObjectives?.invoke()
+                }
+            }
+            .setNegativeButton(if(firstRun)"SKIP / SHOW ALL" else "CANCEL"){_,_->
+                if(firstRun){markSeen();setProfileEnabled(false)}
+            }
+            .create()
+        if(firstRun)dialog.setOnCancelListener{markSeen();setProfileEnabled(false)}
+        dialog.show()
+    }
+
     private fun showFirstRunGuide() {
         val prefs=getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
-        if(prefs.getBoolean("seen",false))return
-        prefs.edit().putBoolean("seen",true).apply()
-        android.app.AlertDialog.Builder(this)
-            .setTitle("WELCOME TO TERRA")
-            .setMessage("Discover the world by walking.\n\n"+
-                "1. START TRACKING to reveal the map as you move.\n"+
-                "2. Use LOCATE to return to your position.\n"+
-                "3. Open MISSIONS to discover places nearby.\n\n"+
-                "GPS tracking is optional and starts only when you tap TRACK. "+
-                "You can explore the map without recording.")
-            .setPositiveButton("START TRACKING"){_,_->
-                trackButton.performClick()
-            }
-            .setNeutralButton("FIND MY LOCATION"){_,_->locateOnce()}
-            .setNegativeButton("EXPLORE FIRST"){_,_->
-                status.text="EXPLORE / TAP TRACK WHEN READY"
-            }.show()
+        if(!prefs.getBoolean("seen",false))showDiscoveryProfile(true)
     }
 
     private fun showLocationPermissionHelp() {
@@ -5480,6 +5589,10 @@ class MainActivity : Activity(), SensorEventListener {
             optionGrid.removeAllViews()
             val operations:List<Pair<String,()->Unit>> = when(tab) {
                 "FIELD"->listOf(
+                    "PROFILE / EDIT" to {showDiscoveryProfile()},
+                    (if(discoveryProfile.enabled)"PROFILE ON / SHOW ALL" else "PROFILE OFF / ENABLE") to {
+                        setProfileEnabled(!discoveryProfile.enabled)
+                    },
                     "⌁  RECOVER GPS" to {scanSmartPaths()},
                     "×  CLEAR PREVIEW" to {inferredPaths=emptyList();refresh()},
                     "◈  STATISTICS" to {showExplorationStats()},

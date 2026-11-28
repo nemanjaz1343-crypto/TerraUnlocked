@@ -29,8 +29,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 121
-        versionName = "0.4.92"
+        versionCode = 122
+        versionName = "0.4.93"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

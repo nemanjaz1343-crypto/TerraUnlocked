@@ -28,6 +28,8 @@ internal class GlobalObjectiveStore(context:Context) {
     private val pinned=LinkedHashMap<String,GlobalObjectiveItem>()
 
     init {
+        if(!prefs.contains("food_schema_at"))prefs.edit()
+            .putLong("food_schema_at",System.currentTimeMillis()).apply()
         runCatching {
             val data=JSONArray(prefs.getString("cells","[]"))
             for(i in 0 until data.length().coerceAtMost(36)) {
@@ -45,7 +47,7 @@ internal class GlobalObjectiveStore(context:Context) {
     private fun decode(array:JSONArray?):List<GlobalObjectiveItem> {
         if(array==null)return emptyList()
         val out=ArrayList<GlobalObjectiveItem>()
-        for(i in 0 until array.length().coerceAtMost(260)) {
+        for(i in 0 until array.length().coerceAtMost(360)) {
             val j=array.optJSONObject(i)?:continue
             val id=j.optString("id")
             if(!id.startsWith("osm_") && !id.startsWith("world_"))continue
@@ -56,7 +58,8 @@ internal class GlobalObjectiveStore(context:Context) {
                 lat !in -90.0..90.0 || lon !in -180.0..180.0)continue
             val tier=j.optInt("tier",5).coerceIn(1,5)
             val category=j.optString("category","ARCH")
-            if(category !in listOf("ARCH","HERITAGE","NATURE","ART"))continue
+            if(category !in setOf("ARCH","HERITAGE","NATURE","ART","SPORT") &&
+                !FoodPricePolicy.isFood(category))continue
             val source=if(id.startsWith("osm_")) {
                 val parts=id.removePrefix("osm_").split("_")
                 if(parts.size!=2||parts[0] !in listOf("node","way","relation") ||
@@ -143,13 +146,18 @@ internal class GlobalObjectiveStore(context:Context) {
         val distinct=GlobalObjectivePolicy.distinct(seed,
             collected.sortedWith(compareBy<GlobalObjectiveItem>{it.tier}
                 .thenBy{it.objective.name}).map{it.objective})
-        return (seed+distinct).take(300)
+        val landmarks=distinct.filterNot{FoodPricePolicy.isFood(it.category)}
+        val food=distinct.filter{FoodPricePolicy.isFood(it.category)}
+            .sortedBy{GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)}
+        return (seed+landmarks).take(300)+food.take(120)
     }
 
     @Synchronized fun needsFetch(lat:Double,lon:Double,zoom:Double,now:Long):Boolean {
         if(GlobalObjectivePolicy.fetchBand(zoom)==0)return false
         val key=GlobalObjectivePolicy.cellKey(lat,lon,zoom)
         val previous=cells[key]?:return true
+        if(GlobalObjectivePolicy.fetchBand(zoom)==5 && previous.updated<
+            prefs.getLong("food_schema_at",0L))return true
         return now-previous.updated>6L*60L*60L*1000L
     }
 
@@ -182,8 +190,11 @@ internal class GlobalObjectiveStore(context:Context) {
                 nwr["tourism"~"^(attraction|museum|gallery|viewpoint|artwork)$"]["name"]($box);
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
-                nwr["leisure"~"^(nature_reserve|park)$"]["name"]($box);
-            );out center 240;""".trimIndent()
+                nwr["leisure"~"^(nature_reserve|park|sports_centre|stadium)$"]["name"]($box);
+            );out center 240;
+            (
+                nwr["amenity"~"^(restaurant|fast_food|cafe|food_court)$"]["name"]($box);
+            );out center 120;""".trimIndent()
         }
         val payload="data="+URLEncoder.encode(query,"UTF-8")
         var body:String?=null
@@ -213,7 +224,7 @@ internal class GlobalObjectiveStore(context:Context) {
         val response=body?:throw java.io.IOException("OSM objectives unavailable",last)
         val elements=JSONObject(response).optJSONArray("elements")?:JSONArray()
         val found=ArrayList<GlobalObjectiveItem>()
-        for(i in 0 until elements.length().coerceAtMost(300)) {
+        for(i in 0 until elements.length().coerceAtMost(360)) {
             val item=elements.optJSONObject(i)?:continue
             val tags=item.optJSONObject("tags")?:continue
             val type=item.optString("type")
@@ -231,14 +242,15 @@ internal class GlobalObjectiveStore(context:Context) {
                 x !in -180.0..180.0 || y !in -90.0..90.0)continue
             val labels=mutableMapOf<String,String>()
             for(key in listOf("historic","heritage","heritage:operator","tourism",
-                "natural","leisure","wikidata","wikipedia")) {
+                "natural","leisure","wikidata","wikipedia","amenity","price:range","price")) {
                 val value=tags.optString(key)
                 if(value.isNotBlank())labels[key]=value
             }
             val tier=GlobalObjectivePolicy.tier(labels)
             val category=GlobalObjectivePolicy.category(labels)
             val id=GlobalObjectivePolicy.stableId(type,osmId)
-            val brief="OpenStreetMap • "+(tags.optString("historic")
+            val brief="OpenStreetMap • "+(tags.optString("amenity")
+                .ifBlank{tags.optString("historic")}
                 .ifBlank{tags.optString("tourism")}
                 .ifBlank{tags.optString("natural")}
                 .ifBlank{tags.optString("leisure")}
@@ -253,7 +265,7 @@ internal class GlobalObjectiveStore(context:Context) {
     @Synchronized fun put(lat:Double,lon:Double,zoom:Double,items:List<GlobalObjectiveItem>) {
         val key=GlobalObjectivePolicy.cellKey(lat,lon,zoom)
         cells.remove(key) // keep most recently used cells at end
-        cells[key]=GlobalObjectiveCell(key,System.currentTimeMillis(),items.take(240))
+        cells[key]=GlobalObjectiveCell(key,System.currentTimeMillis(),items.take(360))
         trim()
         persist()
     }

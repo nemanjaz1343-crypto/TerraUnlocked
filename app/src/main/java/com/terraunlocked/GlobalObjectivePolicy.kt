@@ -113,7 +113,8 @@ internal object GlobalObjectivePolicy {
     /** Stable user IDs survive OSM tag edits and disappear/reappear cycles. */
     fun stableId(type:String,id:Long):String="osm_${type}_${id}"
 
-    fun category(tags:Map<String,String>):String=when {
+    fun category(tags:Map<String,String>):String=FoodPricePolicy.category(tags)?:when {
+        tags["leisure"] in setOf("sports_centre","stadium")->"SPORT"
         tags["natural"]!=null || tags["leisure"]=="nature_reserve" ||
             tags["leisure"]=="park"->"NATURE"
         tags["historic"]!=null || tags["heritage"]!=null->"HERITAGE"
@@ -122,6 +123,7 @@ internal object GlobalObjectivePolicy {
     }
 
     fun tier(tags:Map<String,String>):Int {
+        if(FoodPricePolicy.category(tags)!=null)return 5
         val hasWiki=!tags["wikidata"].isNullOrBlank()||
             !tags["wikipedia"].isNullOrBlank()
         val tourism=tags["tourism"].orEmpty()

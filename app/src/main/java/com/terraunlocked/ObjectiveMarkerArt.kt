@@ -77,13 +77,18 @@ class ObjectiveMarkerArt(context:Context) {
                 line(c,x,y,-5f,9f,-2f,5f)
                 line(c,x,y,5f,9f,2f,5f)
             }
-            "FOOD" -> {
+            "FOOD","FOOD_FAST","FOOD_CLASSIC","FOOD_PREMIUM","FOOD_UNKNOWN" -> {
                 line(c,x,y,-5f,-9f,-5f,9f)
                 line(c,x,y,-8f,-9f,-8f,-2f)
                 line(c,x,y,-2f,-9f,-2f,-2f)
                 line(c,x,y,-8f,-2f,-2f,-2f)
                 line(c,x,y,5f,-9f,5f,9f)
                 poly(5f,-9f,9f,-4f,9f,2f,5f,2f)
+            }
+            "SPORT" -> {
+                c.drawCircle(x,y,d(8f),paint)
+                poly(-5f,-6f,0f,0f,5f,-6f)
+                poly(-5f,6f,0f,0f,5f,6f)
             }
             "CAFE" -> {
                 poly(-9f,-4f,5f,-4f,5f,4f,1f,8f,-5f,8f,-9f,4f,-9f,-4f)
@@ -121,6 +126,10 @@ class ObjectiveMarkerArt(context:Context) {
         val color=when {
             done -> Color.rgb(144,206,151)
             transit -> Color.rgb(126,205,235)
+            kind=="FOOD_FAST" -> Color.rgb(151,194,139)
+            kind=="FOOD_CLASSIC" -> Color.rgb(222,184,125)
+            kind=="FOOD_PREMIUM" -> Color.rgb(201,166,225)
+            kind=="FOOD_UNKNOWN" -> Color.rgb(175,175,168)
             active -> if(military)Color.rgb(249,216,145) else theme.light
             anchor -> if(military)Color.rgb(225,202,157) else theme.secondary
             else -> gold

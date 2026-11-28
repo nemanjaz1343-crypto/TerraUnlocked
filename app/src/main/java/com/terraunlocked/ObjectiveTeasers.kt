@@ -31,6 +31,11 @@ internal object ObjectiveTeasers {
         if(!brief.startsWith("OpenStreetMap") && brief.isNotBlank() &&
             !brief.contains("Selected world landmark"))return brief.take(140)
         return when(o.category) {
+            "FOOD_FAST" -> "Find a quick stop for a bite along your exploration."
+            "FOOD_CLASSIC" -> "Take a break and discover a place to enjoy a meal."
+            "FOOD_PREMIUM" -> "Explore a higher-priced dining option; check its menu before visiting."
+            "FOOD_UNKNOWN" -> "Discover a local dining spot and check its menu for prices."
+            "SPORT" -> "Discover a place to move, train or enjoy an activity."
             "NATURE" -> "Take a closer look at this landscape and notice its natural details."
             "HERITAGE" -> "Explore this place and look for traces of its history."
             "ART" -> "Discover the creative details that make this place worth a closer look."
