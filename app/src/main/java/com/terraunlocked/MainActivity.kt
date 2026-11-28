@@ -5569,11 +5569,19 @@ class MainActivity : Activity(), SensorEventListener {
                 "CIVIL"->floatArrayOf(230f,236f,250f)
                 else->floatArrayOf(232f,239f,248f)
             }
-            android.graphics.ColorMatrixColorFilter(floatArrayOf(
+            val palette=android.graphics.ColorMatrix(floatArrayOf(
                 .18f,-.78f,-.27f,0f,offsets[0]-weather*5f,
                 -.31f,-.30f,-.26f,0f,offsets[1]-weather*3f,
                 -.31f,-.78f,.22f,0f,offsets[2]+weather*5f,
                 0f,0f,0f,1f,0f))
+            val saturation=android.graphics.ColorMatrix().apply{setSaturation(.75f)}
+            palette.postConcat(saturation)
+            palette.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                .75f,0f,0f,0f,12f,
+                0f,.75f,0f,0f,12f,
+                0f,0f,.75f,0f,12f,
+                0f,0f,0f,1f,0f)))
+            android.graphics.ColorMatrixColorFilter(palette)
         }
         map.overlayManager.tilesOverlay.setColorFilter(filter)
         map.invalidate()
