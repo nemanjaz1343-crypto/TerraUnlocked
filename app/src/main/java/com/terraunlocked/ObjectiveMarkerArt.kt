@@ -77,6 +77,11 @@ class ObjectiveMarkerArt(context:Context) {
                 line(c,x,y,-5f,9f,-2f,5f)
                 line(c,x,y,5f,9f,2f,5f)
             }
+            "EVENT_DJ","EVENT_CONCERT","EVENT_OTHER" -> {
+                poly(-4f,5f,-4f,-7f,8f,-10f,8f,2f)
+                c.drawCircle(x-d(7f),y+d(5f),d(3f),paint)
+                c.drawCircle(x+d(5f),y+d(2f),d(3f),paint)
+            }
             "FOOD","FOOD_FAST","FOOD_CLASSIC","FOOD_PREMIUM","FOOD_UNKNOWN" -> {
                 line(c,x,y,-5f,-9f,-5f,9f)
                 line(c,x,y,-8f,-9f,-8f,-2f)
@@ -126,17 +131,22 @@ class ObjectiveMarkerArt(context:Context) {
         val color=when {
             done -> Color.rgb(144,206,151)
             transit -> Color.rgb(126,205,235)
+            active -> if(military)Color.rgb(249,216,145) else theme.light
+            kind=="EVENT_DJ" -> Color.rgb(202,163,231)
+            kind=="EVENT_CONCERT" -> Color.rgb(234,173,145)
+            kind=="EVENT_OTHER" -> Color.rgb(174,196,221)
             kind=="FOOD_FAST" -> Color.rgb(151,194,139)
             kind=="FOOD_CLASSIC" -> Color.rgb(222,184,125)
             kind=="FOOD_PREMIUM" -> Color.rgb(201,166,225)
             kind=="FOOD_UNKNOWN" -> Color.rgb(175,175,168)
-            active -> if(military)Color.rgb(249,216,145) else theme.light
             anchor -> if(military)Color.rgb(225,202,157) else theme.secondary
             else -> gold
         }
-        val visibleColor=if(muted)Color.argb(145,200,200,195) else color
+        val visibleColor=MapMarkerPolicy.fade(if(muted)Color.argb(145,200,200,195) else color,
+            if(active)1f else .82f)
         c.save()
-        c.scale(0.84f,0.84f,x,y)
+        val scale=if(FoodPricePolicy.isFood(kind) && !active).68f else .84f
+        c.scale(scale,scale,x,y)
         val radius=d(if(active)21f else 19.5f)
         paint.style=Paint.Style.FILL
         paint.clearShadowLayer()
@@ -159,6 +169,7 @@ class ObjectiveMarkerArt(context:Context) {
                 c.restore()
             }
         }
+        if(!active)paint.color=MapMarkerPolicy.fade(paint.color,.72f)
         badge(radius)
         if(active) {
             paint.style=Paint.Style.STROKE
@@ -179,7 +190,7 @@ class ObjectiveMarkerArt(context:Context) {
             val tickX=x+d(14f)
             val tickY=y-d(15f)
             paint.style=Paint.Style.FILL
-            paint.color=Color.rgb(144,206,151)
+            paint.color=MapMarkerPolicy.fade(Color.rgb(144,206,151),if(active)1f else .82f)
             c.drawCircle(tickX,tickY,d(6f),paint)
             stroke(Color.rgb(22,38,27),1.8f)
             line(c,tickX,tickY,-3f,0f,-1f,2f)
@@ -192,10 +203,10 @@ class ObjectiveMarkerArt(context:Context) {
             paint.textAlign=Paint.Align.CENTER
             val labelWidth=paint.measureText(distance)+d(12f)
             val top=y+radius+d(3.5f)
-            paint.color=Color.argb(215,20,30,27)
+            paint.color=Color.argb(if(active)215 else 155,20,30,27)
             paint.style=Paint.Style.FILL
             c.drawRoundRect(x-labelWidth/2,top,x+labelWidth/2,top+d(17f),d(5f),d(5f),paint)
-            paint.color=if(muted)Color.LTGRAY else color
+            paint.color=visibleColor
             c.drawText(distance,x,top+d(12f),paint)
         }
         c.restore()

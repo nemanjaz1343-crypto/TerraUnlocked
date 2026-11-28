@@ -106,8 +106,10 @@ internal object GlobalObjectivePolicy {
             .replace(Regex("[^a-z0-9]+"),"").trim()
         val aName=folded(a.name)
         val bName=folded(b.name)
+        val food=FoodPricePolicy.isFood(a.category) || FoodPricePolicy.isFood(b.category)
+        if(food && FoodPricePolicy.isFood(a.category)!=FoodPricePolicy.isFood(b.category))return false
         return aName==bName && distanceMetres(
-            a.latitude,a.longitude,b.latitude,b.longitude)<400.0
+            a.latitude,a.longitude,b.latitude,b.longitude)<(if(food)35.0 else 400.0)
     }
 
     /** Stable user IDs survive OSM tag edits and disappear/reappear cycles. */

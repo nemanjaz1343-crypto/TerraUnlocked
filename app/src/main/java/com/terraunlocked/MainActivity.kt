@@ -98,6 +98,7 @@ class MainActivity : Activity(), SensorEventListener {
         DiscoveryPreferences.save(this,discoveryProfile)
         refresh()
         refreshOpenObjectives?.invoke()
+        scheduleGlobalObjectiveRefresh(0L)
     }
     private fun profileVisible(o:ReconObjective):Boolean =
         discoveryProfile.matches(o) || o.id==objectiveStore.active ||
@@ -118,6 +119,100 @@ class MainActivity : Activity(), SensorEventListener {
     private var globalObjectiveLoading=false
     private var globalRequestAt=0L
     private var globalRetryAfter=0L
+    private var foodRetryAfter=0L
+    private var lastGlobalWasFood=false
+    private val eventStore by lazy{LiveEventStore(applicationContext)}
+    private val eventWorker=java.util.concurrent.Executors.newSingleThreadExecutor{
+        job->Thread(job,"terra-events").apply{isDaemon=true}
+    }
+    private var eventsLoading=false
+    private var eventRetryAfter=0L
+    private var eventPlaces:List<TerraEvent> = emptyList()
+    private var eventMarkers:List<Pair<GeoPoint,List<TerraEvent>>> = emptyList()
+    private val eventRefreshTask=Runnable{refreshEvents()}
+    private fun scheduleEventRefresh(delay:Long=700L) {
+        handler.removeCallbacks(eventRefreshTask)
+        if(::map.isInitialized && !isFinishing && !isDestroyed)
+            handler.postDelayed(eventRefreshTask,delay)
+    }
+    private fun refreshEvents() {
+        if(offline || eventsLoading || map.zoomLevelDouble<10.0 ||
+            EventPolicy.categories.none{layerVisible(it)} || !eventStore.configured())return
+        val center=map.mapCenter
+        val now=System.currentTimeMillis()
+        if(now<eventRetryAfter)return
+        val key=EventPolicy.geoHash(center.latitude,center.longitude)
+        if(!eventStore.needsFetch(key,now)) {
+            eventPlaces=eventStore.cached(key)
+            refresh()
+            return
+        }
+        eventsLoading=true
+        eventWorker.execute {
+            val result=runCatching{eventStore.fetch(key)}
+            handler.post{
+                eventsLoading=false
+                if(isFinishing || isDestroyed)return@post
+                if(result.isSuccess) {
+                    eventPlaces=result.getOrThrow()
+                    eventRetryAfter=0L
+                    refresh()
+                } else {
+                    eventRetryAfter=System.currentTimeMillis()+120000L
+                    if(!tracking)status.text="EVENTS / PROVIDER UNAVAILABLE"
+                }
+            }
+        }
+    }
+    private fun showEventSource() {
+        val input=EditText(this).apply{
+            hint="Ticketmaster Discovery API key"
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("EVENTS / LIVE SOURCE")
+            .setMessage("Enable upcoming concerts, DJ events and other events near the visible map. A Ticketmaster developer API key is required. The map region, not your GPS history, is sent to the provider.")
+            .setView(input)
+            .setPositiveButton("CONNECT"){_,_->
+                val key=input.text.toString().trim()
+                if(key.isNotEmpty()){
+                    eventStore.configure(key)
+                    eventPlaces=emptyList()
+                    eventRetryAfter=0L
+                    EventPolicy.categories.forEach{setLayerVisible(it,true)}
+                    scheduleEventRefresh(0L)
+                    status.text="EVENTS / LOADING"
+                }
+            }
+            .setNeutralButton("DISCONNECT"){_,_->
+                eventStore.configure("")
+                eventPlaces=emptyList()
+                eventMarkers=emptyList()
+                refresh()
+            }
+            .setNegativeButton("CANCEL",null).show()
+    }
+    private fun showEventDetails(items:List<TerraEvent>) {
+        val active=items.filter{EventPolicy.upcoming(it,System.currentTimeMillis())}
+        if(active.isEmpty())return
+        if(active.size>1) {
+            android.app.AlertDialog.Builder(this).setTitle("EVENTS AT THIS LOCATION")
+                .setItems(active.map{it.title+" / "+it.dateLabel}.toTypedArray()){_,which->
+                    showEventDetails(listOf(active[which]))
+                }.setNegativeButton("CLOSE",null).show()
+            return
+        }
+        val e=active.single()
+        android.app.AlertDialog.Builder(this).setTitle(e.title)
+            .setMessage(EventPolicy.label(e.category)+"\n"+e.dateLabel+"\n"+e.venue+
+                "\n"+e.price+"\nSource: Ticketmaster")
+            .setPositiveButton("EVENT / TICKETS"){_,_->
+                if(e.url.startsWith("https://"))runCatching{
+                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(e.url)))
+                }
+            }.setNegativeButton("CLOSE",null).show()
+    }
     private val globalRefreshTask=Runnable{refreshGlobalObjectiveRegion()}
 
     /** Only displayed goals should be used in draw; saved Journey metadata
@@ -161,8 +256,8 @@ class MainActivity : Activity(), SensorEventListener {
             map.invalidate()
             refreshOpenObjectives?.invoke()
         }
-        if(offline || globalObjectiveLoading ||
-            System.currentTimeMillis()<globalRetryAfter)return
+        scheduleEventRefresh()
+        if(offline || globalObjectiveLoading)return
         // Visible geographic cells, not just the centre cell. Keep results
         // already on screen while the worker fills missing cells one by one.
         val w=map.width.coerceAtLeast(1)
@@ -183,29 +278,47 @@ class MainActivity : Activity(), SensorEventListener {
             corners.maxOf{it.latitude},corners.maxOf{lonNearCamera(it.longitude)},
             lat,lon,zoom)
         val now=System.currentTimeMillis()
-        val target=candidates.firstOrNull{
-            globalObjectiveStore.needsFetch(it.first,it.second,zoom,now)
-        }?:return
+        val landmarkTarget=candidates.firstOrNull{
+            now>=globalRetryAfter && globalObjectiveStore.needsFetch(it.first,it.second,zoom,now)
+        }
+        val foodZoom=16.0
+        val foodTarget=if(MapMarkerPolicy.foodVisible(zoom) &&
+            now>=foodRetryAfter && FoodPricePolicy.categories.any{layerVisible(it)} &&
+            (!discoveryProfile.enabled || discoveryProfile.interests.isEmpty() ||
+                "FOOD" in discoveryProfile.interests)) {
+            GlobalObjectivePolicy.viewportCells(
+                corners.minOf{it.latitude},corners.minOf{lonNearCamera(it.longitude)},
+                corners.maxOf{it.latitude},corners.maxOf{lonNearCamera(it.longitude)},
+                lat,lon,foodZoom).firstOrNull{
+                    globalObjectiveStore.needsFetch(it.first,it.second,foodZoom,now,true)
+                }
+        } else null
+        val foodOnly=foodTarget!=null && (!lastGlobalWasFood || landmarkTarget==null)
+        val target=(if(foodOnly)foodTarget else landmarkTarget)?:return
+        val requestZoom=if(foodOnly)foodZoom else zoom
         if(now-globalRequestAt<9000L) {
             scheduleGlobalObjectiveRefresh(9000L-(now-globalRequestAt))
             return
         }
         globalRequestAt=now
+        lastGlobalWasFood=foodOnly
         globalObjectiveLoading=true
         val executor=globalObjectiveWorker
         executor.execute {
             val fetched=runCatching {
-                val found=globalObjectiveStore.fetchCell(target.first,target.second,zoom)
-                globalObjectiveStore.put(target.first,target.second,zoom,found)
+                val found=globalObjectiveStore.fetchCell(target.first,target.second,requestZoom,foodOnly)
+                globalObjectiveStore.put(target.first,target.second,requestZoom,found,foodOnly)
             }
             handler.post {
                 globalObjectiveLoading=false
                 if(fetched.isFailure) {
-                    globalRetryAfter=System.currentTimeMillis()+120000L
+                    if(foodOnly)foodRetryAfter=System.currentTimeMillis()+120000L
+                    else globalRetryAfter=System.currentTimeMillis()+120000L
                     if(!tracking && !isFinishing)
-                        status.text="WORLD OBJECTIVES / NETWORK UNAVAILABLE / CACHED MAP"
-                } else globalRetryAfter=0L
-                if(!isFinishing && !isDestroyed && fetched.isSuccess)
+                        status.text=if(foodOnly)"FOOD / NETWORK UNAVAILABLE / CACHED MAP"
+                            else "WORLD OBJECTIVES / NETWORK UNAVAILABLE / CACHED MAP"
+                } else if(foodOnly)foodRetryAfter=0L else globalRetryAfter=0L
+                if(!isFinishing && !isDestroyed)
                     scheduleGlobalObjectiveRefresh(320L)
             }
         }
@@ -248,6 +361,8 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         refresh()
+        if(FoodPricePolicy.isFood(category) && show)scheduleGlobalObjectiveRefresh(0L)
+        if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
     }
 
     private fun showOverlayFilters() {
@@ -295,6 +410,10 @@ class MainActivity : Activity(), SensorEventListener {
                 "FOOD_CLASSIC" to "CLASSIC",
                 "FOOD_PREMIUM" to "PREMIUM",
                 "FOOD_UNKNOWN" to "PRICE UNKNOWN"),
+            "EVENTS / UPCOMING" to listOf(
+                "EVENT_DJ" to "DJ / NIGHTLIFE",
+                "EVENT_CONCERT" to "CONCERTS",
+                "EVENT_OTHER" to "OTHER EVENTS"),
             "PLACES" to listOf(
                 "MALLS" to "▤  MALLS (${malls.size})"),
             "TRANSPORT" to listOf(
@@ -361,12 +480,17 @@ class MainActivity : Activity(), SensorEventListener {
         quickAction("SHOW ALL",true)
         quickAction("HIDE ALL",false)
         panel.addView(controls)
+        panel.addView(action(if(eventStore.configured())"EVENT SOURCE / CONNECTED" else "CONNECT EVENT SOURCE").apply{
+            applyExpeditionStyle(this)
+            setOnClickListener{overlayFiltersPopup?.dismiss();showEventSource()}
+        },LinearLayout.LayoutParams(-1,dp(40)))
         panel.addView(action("↻  RETRY WORLD OBJECTIVES").apply {
             applyExpeditionStyle(this)
             textSize=11f
             setOnClickListener {
                 overlayFiltersPopup?.dismiss()
                 globalRetryAfter=0L
+                foodRetryAfter=0L
                 globalRequestAt=0L
                 scheduleGlobalObjectiveRefresh(0L)
                 status.text="WORLD OBJECTIVES / CHECKING VISIBLE AREA"
@@ -1032,7 +1156,7 @@ class MainActivity : Activity(), SensorEventListener {
         malls.addAll(mallStore.load())
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
-            (objectiveLayerCategories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES"))
+            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
         }
         notes.addAll(fieldNotes.load())
@@ -1671,7 +1795,8 @@ class MainActivity : Activity(), SensorEventListener {
                         if(mapView.zoomLevelDouble<12.0 && !selected && !inJourney &&
                             !o.id.startsWith("world_") && !o.id.startsWith("osm_"))
                             return@forEach
-                        val spacing=if(mapView.zoomLevelDouble<15.0)dp(66) else dp(43)
+                        val spacing=dp(MapMarkerPolicy.spacing(mapView.zoomLevelDouble,
+                            FoodPricePolicy.isFood(o.category)))
                         if(occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<
                                 if(selected || inJourney)dp(28) else spacing})
                             return@forEach
@@ -1681,7 +1806,8 @@ class MainActivity : Activity(), SensorEventListener {
                             if(m[0]<1000f)"${m[0].toInt()} m" else "%.1f km".format(java.util.Locale.US,m[0]/1000f)
                         }
                         val overlap=occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<dp(43)}
-                        val showDistance=!overlap && (selected || (distance!=null && mapView.zoomLevelDouble>=15.5))
+                        val showDistance=!overlap && (selected ||
+                            (!FoodPricePolicy.isFood(o.category) && distance!=null && mapView.zoomLevelDouble>=16.5))
                         painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),false,if(showDistance)distance else null)
                         rendered.add(o)
                         if(inJourney) {
@@ -1794,9 +1920,9 @@ class MainActivity : Activity(), SensorEventListener {
                     val featured=MallCatalog.featured(mall.name)
                     val size=(if(featured)17f else 14f)*density
                     val border=if(featured)3f*density else 2.4f*density
-                    val fill=ExpeditionThemes.current.dark
-                    val outline=if(featured)ExpeditionThemes.current.gold
-                        else ExpeditionThemes.current.light
+                    val fill=MapMarkerPolicy.fade(ExpeditionThemes.current.dark,.72f)
+                    val outline=MapMarkerPolicy.fade(if(featured)ExpeditionThemes.current.gold
+                        else ExpeditionThemes.current.light,.82f)
                     // Diamond marker, high contrast on both bright map tiles
                     // and dark fog. Full fill prevents icons disappearing
                     // against satellite imagery.
@@ -1832,11 +1958,11 @@ class MainActivity : Activity(), SensorEventListener {
                         ink.typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
                         ink.textAlign=Paint.Align.CENTER
                         val half=ink.measureText(title)/2f+6f*density
-                        ink.color=ExpeditionThemes.current.dark
+                        ink.color=MapMarkerPolicy.fade(ExpeditionThemes.current.dark,.72f)
                         canvas.drawRoundRect(x-half,y+size+4f*density,
                             x+half,y+size+20f*density,
                             4f*density,4f*density,ink)
-                        ink.color=ExpeditionThemes.current.light
+                        ink.color=MapMarkerPolicy.fade(ExpeditionThemes.current.light,.82f)
                         canvas.drawText(title,x,y+size+15f*density,ink)
                     }
                 }
@@ -1870,12 +1996,12 @@ class MainActivity : Activity(), SensorEventListener {
                     // Square amber taxi-sign marker: distinct from blue Metro
                     // circles and gold objective diamonds.
                     ink.style=Paint.Style.FILL
-                    ink.color=Color.rgb(28,33,25)
+                    ink.color=MapMarkerPolicy.fade(Color.rgb(28,33,25),.72f)
                     val w=14f*scale
                     canvas.drawRoundRect(x-w,y-w,x+w,y+w,5f*scale,5f*scale,ink)
                     ink.style=Paint.Style.STROKE
                     ink.strokeWidth=1.6f*scale
-                    ink.color=Color.rgb(238,193,94)
+                    ink.color=MapMarkerPolicy.fade(Color.rgb(238,193,94),.82f)
                     canvas.drawRoundRect(x-w,y-w,x+w,y+w,5f*scale,5f*scale,ink)
                     // A clean taxi roof sign and wheels, not an animated car.
                     ink.strokeWidth=1.7f*scale
@@ -1956,6 +2082,46 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                     MotionEvent.ACTION_CANCEL -> {dragging=false;return true}
                 }
+                return true
+            }
+        })
+        // Time-limited events are informational overlays, not completion missions.
+        map.overlays.add(object:Overlay(){
+            override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
+                if(shadow)return
+                if(mapView.zoomLevelDouble<10.0){eventMarkers=emptyList();return}
+                val now=System.currentTimeMillis()
+                val groups=mutableListOf<Pair<GeoPoint,MutableList<TerraEvent>>>()
+                for(e in eventPlaces.sortedBy{it.start}) {
+                    if(!layerVisible(e.category) || !EventPolicy.upcoming(e,now))continue
+                    val pos=GeoPoint(e.lat,e.lon)
+                    val px=mapView.projection.toPixels(pos,Point())
+                    if(px.x !in 0..mapView.width || px.y !in 0..mapView.height)continue
+                    val near=groups.firstOrNull{(point,_)->
+                        val other=mapView.projection.toPixels(point,Point())
+                        kotlin.math.hypot((other.x-px.x).toDouble(),
+                            (other.y-px.y).toDouble())<dp(34)
+                    }
+                    if(near!=null)near.second.add(e)
+                    else groups.add(pos to mutableListOf(e))
+                }
+                eventMarkers=groups.map{it.first to it.second.toList()}
+                for((pos,items) in eventMarkers) {
+                    val px=mapView.projection.toPixels(pos,Point())
+                    markerArt.draw(canvas,px.x.toFloat(),px.y.toFloat(),
+                        items.first().category,false,false,false,
+                        if(items.size>1)items.size.toString()+" events" else null)
+                }
+            }
+            override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
+                if(mode!="VIEW" || measure)return false
+                val match=eventMarkers.minByOrNull{(pos,_)->
+                    val p=mapView.projection.toPixels(pos,Point())
+                    kotlin.math.hypot((p.x-e.x).toDouble(),(p.y-e.y).toDouble())
+                }?:return false
+                val p=mapView.projection.toPixels(match.first,Point())
+                if(kotlin.math.hypot((p.x-e.x).toDouble(),(p.y-e.y).toDouble())>dp(23))return false
+                showEventDetails(match.second)
                 return true
             }
         })
@@ -6354,6 +6520,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         handler.removeCallbacks(globalRefreshTask)
+        handler.removeCallbacks(eventRefreshTask)
         handler.removeCallbacks(mallRefreshTask)
         handler.removeCallbacks(taxiRefreshTask)
         handler.removeCallbacks(repositionBubbleAfterPan)
@@ -6384,6 +6551,8 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(mallRefreshTask)
         handler.removeCallbacks(globalRefreshTask)
         globalObjectiveWorker.shutdown()
+        handler.removeCallbacks(eventRefreshTask)
+        eventWorker.shutdown()
         handler.removeCallbacks(solarTick)
         solarPopup?.dismiss()
         overlayFiltersPopup?.dismiss()
