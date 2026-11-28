@@ -1263,6 +1263,7 @@ class MainActivity : Activity(), SensorEventListener {
         ExpeditionThemes.load(this)
         MapMarkerPolicy.iconOpacity=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
+        MapMarkerPolicy.iconScale=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getInt("icon_scale",100)
         discoveryProfile=DiscoveryPreferences.load(this)
         // Avoid main-thread wait on a previous Activity's active import.
         if(TerraArchive.importInProgress) {
@@ -6058,6 +6059,24 @@ class MainActivity : Activity(), SensorEventListener {
                         override fun onStopTrackingTouch(bar:android.widget.SeekBar?){
                             getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
                                 .edit().putInt("icon_opacity",MapMarkerPolicy.iconOpacity).apply()
+                        }
+                    })
+                },LinearLayout.LayoutParams(-1,dp(42)))
+                val scaleLabel=label("ICON SCALE / "+MapMarkerPolicy.iconScale+"%",12,sand)
+                optionGrid.addView(scaleLabel)
+                optionGrid.addView(android.widget.SeekBar(this).apply {
+                    max=100
+                    progress=MapMarkerPolicy.iconScale-50
+                    setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean) {
+                            MapMarkerPolicy.iconScale=value+50
+                            scaleLabel.text="ICON SCALE / "+MapMarkerPolicy.iconScale+"%"
+                            map.invalidate()
+                        }
+                        override fun onStartTrackingTouch(bar:android.widget.SeekBar?){}
+                        override fun onStopTrackingTouch(bar:android.widget.SeekBar?){
+                            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                                .edit().putInt("icon_scale",MapMarkerPolicy.iconScale).apply()
                         }
                     })
                 },LinearLayout.LayoutParams(-1,dp(42)))
