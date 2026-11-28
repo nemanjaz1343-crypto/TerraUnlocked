@@ -1400,7 +1400,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(::followButton.isInitialized)followButton.text="LOCATE ○"
             }).apply {
             setTileSource(TileSourceFactory.MAPNIK)
-            if(ExpeditionThemes.current.id=="VICE_CITY") overlayManager.tilesOverlay.setColorFilter(viceCityMapFilter())
+            
             setMaxZoomLevel((TileSourceFactory.MAPNIK.maximumZoomLevel+2).coerceAtMost(22).toDouble())
             setMultiTouchControls(true)
             setBuiltInZoomControls(false)
@@ -5418,6 +5418,7 @@ class MainActivity : Activity(), SensorEventListener {
         val lat=position?.latitude ?: 25.2048
         val lon=position?.longitude ?: 55.2708
         expeditionHeader?.solarSnapshot=SolarCycle.snapshot(lat,lon)
+        applyAdaptiveMapStyle()
     }
 
     private fun showSolarDetails() {
@@ -5516,6 +5517,44 @@ class MainActivity : Activity(), SensorEventListener {
                 dialog.dismiss()
             }.setNegativeButton("CANCEL",null).show()
     }
+    private var appliedMapLight=""
+    private fun mapLightMode()=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getString("map_light","AUTO")?:"AUTO"
+    private fun chooseMapLightMode(){
+        val modes=arrayOf("AUTO","DAY","NIGHT")
+        android.app.AlertDialog.Builder(this).setTitle("MAP LIGHT")
+            .setSingleChoiceItems(modes,modes.indexOf(mapLightMode()).coerceAtLeast(0)){dialog,i->
+                getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit().putString("map_light",modes[i]).apply()
+                applyAdaptiveMapStyle(true);dialog.dismiss()
+            }.setNegativeButton("CANCEL",null).show()
+    }
+    private fun applyAdaptiveMapStyle(force:Boolean=false){
+        if(!::map.isInitialized)return
+        val pos=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
+        val night=when(mapLightMode()){
+            "DAY"->false
+            "NIGHT"->true
+            else->if(pos!=null)!SolarCycle.snapshot(pos.latitude,pos.longitude).isDay
+                else (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        val theme=ExpeditionThemes.current.id
+        val key=theme+night
+        if(!force && appliedMapLight==key)return
+        appliedMapLight=key
+        val filter=if(!night)null else if(theme=="VICE_CITY")viceCityMapFilter() else {
+            val offsets=when(theme){
+                "EXPLORER"->floatArrayOf(174f,194f,199f)
+                "CIVIL"->floatArrayOf(188f,190f,208f)
+                else->floatArrayOf(178f,193f,177f)
+            }
+            android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                -.19f,-.48f,-.08f,0f,offsets[0],
+                -.19f,-.48f,-.08f,0f,offsets[1],
+                -.19f,-.48f,-.08f,0f,offsets[2],
+                0f,0f,0f,1f,0f))
+        }
+        map.overlayManager.tilesOverlay.setColorFilter(filter)
+        map.invalidate()
+    }
     private fun viceCityMapFilter() = android.graphics.ColorMatrixColorFilter(floatArrayOf(
         -.15f,-.22f,-.20f,0f,155f,
         -.32f,-.35f,.28f,0f,120f,
@@ -5528,7 +5567,7 @@ class MainActivity : Activity(), SensorEventListener {
             else -> TileSourceFactory.MAPNIK
         }
         map.setTileSource(source)
-        if(ExpeditionThemes.current.id=="VICE_CITY") map.overlayManager.tilesOverlay.setColorFilter(viceCityMapFilter())
+        applyAdaptiveMapStyle(true)
         val maxZoom=(source.maximumZoomLevel+2).coerceAtMost(22).toDouble()
         map.setMaxZoomLevel(maxZoom)
         if(map.zoomLevelDouble>maxZoom)map.controller.setZoom(maxZoom)
@@ -5975,6 +6014,7 @@ class MainActivity : Activity(), SensorEventListener {
                     "◷  TIME MACHINE" to {showTimeMachine()}
                 )
                 "DISPLAY"->listOf(
+                    "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
