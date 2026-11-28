@@ -9,14 +9,14 @@ import kotlin.math.hypot
 internal object GlobalObjectivePolicy {
     fun visibleTier(zoom:Double):Int=when {
         zoom<5.5->1
-        zoom<8.0->2
+        zoom<7.0->2
         zoom<11.0->3
         zoom<13.5->4
         else->5
     }
 
     fun fetchBand(zoom:Double):Int=when {
-        zoom<7.5->0 // never query a whole country or the whole world
+        zoom<7.0->0 // zoom 7+ queries one bounded cell, not entire country
         zoom<10.5->2
         zoom<13.5->3
         zoom<15.5->4
@@ -270,6 +270,33 @@ internal object GlobalWorldLandmarks {
         Seed("world_sydney_bridge","Sydney Harbour Bridge","ARCH",-33.8523,151.2108,"Sydney"),
         Seed("world_uluru","Uluru","NATURE",-25.3444,131.0369,"Australia"),
         Seed("world_auckland_sky","Sky Tower Auckland","ARCH",-36.8485,174.7622,"Auckland"),
+        // Wider initial coverage, particularly in cities/countries without
+        // cached Overpass data. Approximate landmarks, not entrance points.
+        Seed("world_belgrade_fortress","Belgrade Fortress","HERITAGE",44.8246,20.4509,"Belgrade"),
+        Seed("world_saint_sava","Church of Saint Sava","HERITAGE",44.7981,20.4687,"Belgrade"),
+        Seed("world_petrovaradin","Petrovaradin Fortress","HERITAGE",45.2529,19.8624,"Novi Sad"),
+        Seed("world_nis_fortress","Niš Fortress","HERITAGE",43.3232,21.8949,"Niš"),
+        Seed("world_studenica","Studenica Monastery","HERITAGE",43.4865,20.5359,"Serbia"),
+        Seed("world_riijksmuseum","Rijksmuseum","ART",52.3600,4.8852,"Amsterdam"),
+        Seed("world_anne_frank_house","Anne Frank House","HERITAGE",52.3752,4.8840,"Amsterdam"),
+        Seed("world_van_gogh_museum","Van Gogh Museum","ART",52.3584,4.8811,"Amsterdam"),
+        Seed("world_erasmus_bridge","Erasmus Bridge","ARCH",51.9090,4.4871,"Rotterdam"),
+        Seed("world_vienna_schonbrunn","Schönbrunn Palace","HERITAGE",48.1845,16.3122,"Vienna"),
+        Seed("world_st_stephens","St. Stephen's Cathedral","HERITAGE",48.2085,16.3731,"Vienna"),
+        Seed("world_budapest_parliament","Hungarian Parliament","ARCH",47.5070,19.0450,"Budapest"),
+        Seed("world_ljubljana_castle","Ljubljana Castle","HERITAGE",46.0491,14.5084,"Ljubljana"),
+        Seed("world_sarajevo_latin_bridge","Latin Bridge","HERITAGE",43.8588,18.4284,"Sarajevo"),
+        Seed("world_edinburgh_castle","Edinburgh Castle","HERITAGE",55.9486,-3.1999,"Edinburgh"),
+        Seed("world_trinity_dublin","Trinity College Dublin","HERITAGE",53.3438,-6.2546,"Dublin"),
+        Seed("world_stockholm_vasa","Vasa Museum","HERITAGE",59.3280,18.0915,"Stockholm"),
+        Seed("world_oslo_opera","Oslo Opera House","ARCH",59.9075,10.7531,"Oslo"),
+        Seed("world_helsinki_cathedral","Helsinki Cathedral","HERITAGE",60.1700,24.9510,"Helsinki"),
+        Seed("world_mecca_grand_mosque","Masjid al-Haram","HERITAGE",21.4225,39.8262,"Mecca"),
+        Seed("world_riyadh_kingdom","Kingdom Centre","ARCH",24.7112,46.6741,"Riyadh"),
+        Seed("world_doha_mia","Museum of Islamic Art","ART",25.2956,51.5390,"Doha"),
+        Seed("world_muscat_opera","Royal Opera House Muscat","ARCH",23.6140,58.4670,"Muscat"),
+        Seed("world_louvre_abudhabi","Louvre Abu Dhabi","ART",24.5338,54.3981,"Abu Dhabi"),
+        Seed("world_cairo_egyptian_museum","Egyptian Museum","HERITAGE",30.0479,31.2336,"Cairo"),
         Seed("world_milford_sound","Milford Sound","NATURE",-44.6718,167.9256,"New Zealand")
     ).map{seed->
         ReconObjective(seed.id,seed.name,seed.category,seed.lat,seed.lon,
