@@ -1032,6 +1032,11 @@ class MainActivity : Activity(), SensorEventListener {
             {if(historyCutoff==null)segments else emptyList()},
             {if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!}}
         )
+        // First install: hide GPS route line, keep map reveal. A user who
+        // explicitly enables ROUTE retains their choice after restart.
+        fogOverlay.showRoute=getSharedPreferences(
+            "terra_display_options_v1",Context.MODE_PRIVATE)
+            .getBoolean("route_enabled",false)
         map.overlays.add(fogOverlay)
         val hasInitialPosition=restoreLastKnownFix()
         if(hasInitialPosition &&
@@ -5221,7 +5226,10 @@ class MainActivity : Activity(), SensorEventListener {
                         fogOverlay.backtrack=!fogOverlay.backtrack;refresh()
                     },
                     "ROUTE  ${if(fogOverlay.showRoute) "ON" else "OFF"}" to {
-                        fogOverlay.showRoute=!fogOverlay.showRoute;refresh()
+                        fogOverlay.showRoute=!fogOverlay.showRoute
+                        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                            .edit().putBoolean("route_enabled",fogOverlay.showRoute).apply()
+                        refresh()
                     },
                     "MALLS  ${if(layerVisible("MALLS"))"ON" else "OFF"}" to {
                         setLayerVisible("MALLS",!layerVisible("MALLS"))
