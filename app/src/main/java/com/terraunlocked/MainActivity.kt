@@ -595,13 +595,18 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private var followUser = true
-    private var headingUp=false
+    private var mapRotationMode=MapRotationMode.NORTH
+    private val headingUp get()=mapRotationMode==MapRotationMode.COMPASS
+    private var latestTrueHeading:Float?=null
+    private var filteredHeading:Float?=null
+    private var lastHeadingSampleAt=0L
+    private var lastPointerRedrawAt=0L
+    private var lastPointerHeading:Float?=null
     private var headingButton:Button?=null
     private var trueNorthDeclination=0f
     private var lastDeclinationLookup=0L
-    // osmdroid redraws all tiles, fog and map markers on each orientation
-    // update. Rotate on meaningful sensor changes only, not on every
-    // vsync frame: the former animation saturated slower phones.
+    // Coalesce sensor samples and explicitly invalidate without requesting
+    // layout. The map and its geographic overlays share one native projection.
     private var lastHeadingRotationAt=0L
     private val correctedRotation=FloatArray(9)
     private lateinit var followButton:Button
@@ -972,8 +977,9 @@ class MainActivity : Activity(), SensorEventListener {
         window.navigationBarColor=ExpeditionThemes.current.dark
         sensors=getSystemService(Context.SENSOR_SERVICE) as SensorManager
         compassEnabled=sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)!=null
-        headingUp=getSharedPreferences("terra_map_orientation_v1",Context.MODE_PRIVATE)
-            .getBoolean("heading_up",false) && compassEnabled
+        val rotationPrefs=getSharedPreferences("terra_map_orientation_v1",Context.MODE_PRIVATE)
+        mapRotationMode=MapRotationMode.restore(rotationPrefs.getString("rotation_mode",null),
+            rotationPrefs.getBoolean("heading_up",false),compassEnabled)
         compassView=label("N ---°",10,sand)
         weatherView=label("--°",10,sage)
         val cachedTemperature=weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
@@ -1012,10 +1018,16 @@ class MainActivity : Activity(), SensorEventListener {
             setMargins(dp(2),0,dp(8),0)
         })
         root.addView(statusRow,LinearLayout.LayoutParams(-1,dp(23)))
-        map = MapView(this).apply {
+        map = FreeRotationMapView(this,
+            canRotate={mapRotationMode==MapRotationMode.FREE && mode=="VIEW"},
+            onRotate={followUser=false
+                if(::followButton.isInitialized)followButton.text="LOCATE ○"
+            }).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             setBuiltInZoomControls(false)
+            if(mapRotationMode==MapRotationMode.FREE)
+                setMapOrientation(MapHeadingPolicy.normalize(rotationPrefs.getFloat("free_angle",0f)),false)
             // Reopen where the user was last exploring. A fresh install
             // starts on a neutral world view, not the developer's Dubai map.
             val viewPrefs=getSharedPreferences("terra_map_view_v1",Context.MODE_PRIVATE)
@@ -2104,13 +2116,12 @@ class MainActivity : Activity(), SensorEventListener {
         journalDrawer.translationX=journalWidth.toFloat()
         mapArea.addView(journalDrawer,FrameLayout.LayoutParams(
             journalWidth+journalTabWidth,dp(272),Gravity.END or Gravity.CENTER_VERTICAL))
-        // Always accessible on-map compass lock: N = north-up, arrow =
-        // follow the phone heading and keep the user centered.
+        // One control cycles North, Compass, Free; free mode supports twist gestures.
         val headingToggle=action("N").apply {
             gravity=Gravity.CENTER
             textSize=14f
             setSingleLine(false)
-            contentDescription="Toggle map orientation: north up or follow phone heading"
+            contentDescription="Cycle map orientation: north, compass, free"
             setOnClickListener{toggleHeadingLock()}
         }
         headingButton=headingToggle
@@ -5717,43 +5728,62 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun updateHeadingLockUi() {
         headingButton?.apply {
-            text=if(headingUp)"⇧\nUP" else "N"
-            contentDescription=if(headingUp)
-                "Map locked to phone direction. Tap to return north up"
-                else "Map north up. Tap to lock map to phone direction"
+            text=when(mapRotationMode) {
+                MapRotationMode.NORTH -> "N"
+                MapRotationMode.COMPASS -> "⇧\nUP"
+                MapRotationMode.FREE -> "FREE"
+            }
+            textSize=if(mapRotationMode==MapRotationMode.FREE)11f else 14f
+            contentDescription=when(mapRotationMode) {
+                MapRotationMode.NORTH -> "North up. Tap for next rotation mode."
+                MapRotationMode.COMPASS -> "Compass follow. Tap for free rotation."
+                MapRotationMode.FREE -> "Free rotation. Twist with two fingers. Tap for north up."
+            }
             setTextColor(ExpeditionThemes.current.light)
             background=GradientDrawable().apply{
                 cornerRadius=dp(10).toFloat()
                 setColor(ExpeditionThemes.current.surface)
-                setStroke(dp(if(headingUp)3 else 1),
-                    if(headingUp)ExpeditionThemes.current.gold
+                setStroke(dp(if(mapRotationMode!=MapRotationMode.NORTH)3 else 1),
+                    if(mapRotationMode!=MapRotationMode.NORTH)ExpeditionThemes.current.gold
                     else ExpeditionThemes.current.secondary)
             }
         }
-        expeditionHeader?.headingUp=headingUp
+        expeditionHeader?.rotationMode=mapRotationMode
+    }
+
+    private fun applyMapAngle(angle:Float) {
+        map.setMapOrientation(MapHeadingPolicy.normalize(angle),false)
+        // false suppresses BOTH layout and invalidation in osmdroid 6.1.20.
+        // Invalidate explicitly; a sensor tick must never request layout.
+        map.postInvalidateOnAnimation()
     }
 
     private fun toggleHeadingLock() {
-        if(!compassEnabled) {
-            status.text="HEADING-UP / COMPASS SENSOR NOT AVAILABLE"
-            return
-        }
-        headingUp=!headingUp
+        mapRotationMode=mapRotationMode.next(compassEnabled)
+        lastHeadingRotationAt=0L
         getSharedPreferences("terra_map_orientation_v1",Context.MODE_PRIVATE)
-            .edit().putBoolean("heading_up",headingUp).apply()
-        if(headingUp) {
-            followUser=true
-            fogOverlay.currentPosition?.let{map.controller.setCenter(it)}
-            lastHeadingRotationAt=0L
-            status.text=if(fogOverlay.currentPosition==null)
-                "HEADING-UP / WAITING FOR GPS FIX"
-                else "HEADING-UP / MAP FOLLOWS YOUR DIRECTION"
-        } else {
-            map.mapOrientation=0f
-            status.text="NORTH-UP / FIXED COMPASS"
+            .edit().putString("rotation_mode",mapRotationMode.name)
+            .putBoolean("heading_up",headingUp).apply()
+        when(mapRotationMode) {
+            MapRotationMode.NORTH -> {
+                applyMapAngle(0f)
+                status.text="NORTH-UP / FIXED COMPASS"
+            }
+            MapRotationMode.COMPASS -> {
+                followUser=true
+                if(::followButton.isInitialized)followButton.text="LOCATE ●"
+                fogOverlay.currentPosition?.let{map.controller.setCenter(it)}
+                filteredHeading=latestTrueHeading
+                latestTrueHeading?.let{applyMapAngle(MapHeadingPolicy.headingUpOrientation(it))}
+                status.text="COMPASS FOLLOW / MAP FOLLOWS YOUR DIRECTION"
+            }
+            MapRotationMode.FREE -> {
+                followUser=false
+                if(::followButton.isInitialized)followButton.text="LOCATE ○"
+                status.text="FREE ROTATION / TWIST WITH TWO FINGERS"
+            }
         }
         updateHeadingLockUi()
-        map.postInvalidateOnAnimation()
     }
 
     private fun trueHeading(magneticDegrees:Float,now:Long):Float {
@@ -5792,29 +5822,41 @@ class MainActivity : Activity(), SensorEventListener {
             Math.toDegrees(orientation[0].toDouble()).toFloat())
         val now=android.os.SystemClock.uptimeMillis()
         val current=trueHeading(magnetic,now)
-        val degrees=current.toInt()
+        latestTrueHeading=current
+        val previous=filteredHeading
+        val delta=if(lastHeadingSampleAt==0L)100L else now-lastHeadingSampleAt
+        lastHeadingSampleAt=now
+        val smooth=if(previous==null)current else
+            MapHeadingPolicy.filteredSample(previous,current,delta)
+        filteredHeading=smooth
+        val degrees=smooth.toInt()
         val change=if(lastCompassHeading<0)360
             else kotlin.math.abs((degrees-lastCompassHeading+540)%360-180)
-        if(change<2 && now-lastCompassPaintElapsed<240L)return
-        lastCompassHeading=degrees
-        lastCompassPaintElapsed=now
-        compassView.text="▲ N %03d°".format(degrees)
-        expeditionHeader?.bearing=degrees
-        fogOverlay.northAzimuth=current
+        // UI labels have their own slower cadence, never gate camera motion.
+        if(lastCompassHeading<0 || (change>=1 && now-lastCompassPaintElapsed>=150L)) {
+            lastCompassHeading=degrees
+            lastCompassPaintElapsed=now
+            compassView.text="▲ N %03d°".format(degrees)
+            expeditionHeader?.bearing=degrees
+        }
+        fogOverlay.northAzimuth=smooth
         if(headingUp) {
-            val target=MapHeadingPolicy.headingUpOrientation(current)
-            if(MapHeadingPolicy.shouldUpdate(map.mapOrientation,target,
-                    now-lastHeadingRotationAt)) {
+            val target=MapHeadingPolicy.headingUpOrientation(smooth)
+            if(MapHeadingPolicy.shouldRender(map.mapOrientation,target,now-lastHeadingRotationAt)) {
                 lastHeadingRotationAt=now
-                // One bounded rotation per meaningful compass sample; this
-                // avoids drawing every expensive fog/map layer at 60 fps.
-                map.setMapOrientation(
-                    MapHeadingPolicy.easeTowards(map.mapOrientation,target,.78f),false)
+                applyMapAngle(target)
+            }
+        } else {
+            // Update only the position arrow when necessary, not every sensor event.
+            val old=lastPointerHeading
+            if(fogOverlay.currentPosition!=null && (old==null ||
+                (now-lastPointerRedrawAt>=150L &&
+                 kotlin.math.abs(MapHeadingPolicy.shortestTurn(old,smooth))>=4f))) {
+                lastPointerRedrawAt=now
+                lastPointerHeading=smooth
+                map.postInvalidateOnAnimation()
             }
         }
-        // A stationary compass label does not require full tile redraw.
-        if(!headingUp && !map.isInLayout && change>=3)
-            map.postInvalidateOnAnimation()
     }
     override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int) {}
     private fun startTracking() {
@@ -5930,6 +5972,8 @@ class MainActivity : Activity(), SensorEventListener {
         if(!::map.isInitialized)return
         map.onResume()
         lastHeadingRotationAt=0L
+        lastHeadingSampleAt=0L
+        filteredHeading=null
         lastVerifiedGpsElapsed=android.os.SystemClock.elapsedRealtime()
         handler.removeCallbacks(gpsStatusTick)
         handler.postDelayed(gpsStatusTick,15000L)
@@ -5976,7 +6020,7 @@ class MainActivity : Activity(), SensorEventListener {
         else registerReceiver(trackingReceiver,filter)
         receiverRegistered=true
         sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
-            sensors.registerListener(this,it,SensorManager.SENSOR_DELAY_UI)
+            sensors.registerListener(this,it,SensorManager.SENSOR_DELAY_GAME)
         }
         val updatePrefs=getSharedPreferences("terra_updates",Context.MODE_PRIVATE)
         val now=System.currentTimeMillis()
@@ -5987,6 +6031,9 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onPause() {
         lastHeadingRotationAt=0L
+        if(::map.isInitialized && mapRotationMode==MapRotationMode.FREE)
+            getSharedPreferences("terra_map_orientation_v1",Context.MODE_PRIVATE)
+                .edit().putFloat("free_angle",map.mapOrientation).apply()
         handler.removeCallbacks(gpsStatusTick)
         if(::map.isInitialized) {
             val loc=map.mapCenter

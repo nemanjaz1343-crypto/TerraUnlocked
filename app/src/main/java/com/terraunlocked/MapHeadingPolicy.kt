@@ -20,6 +20,19 @@ internal object MapHeadingPolicy {
     fun easeTowards(from:Float,to:Float,weight:Float=.38f):Float =
         normalize(from+shortestTurn(from,to)*weight.coerceIn(0f,1f))
 
+    // A single time-based low pass absorbs sensor noise without retaining a
+    // long queue of obsolete camera angles. Large turns respond faster.
+    fun filteredSample(from:Float,to:Float,deltaMs:Long):Float {
+        val distance=shortestTurn(from,to)
+        val tau=if(abs(distance)>12f)45.0 else 90.0
+        val elapsed=deltaMs.coerceIn(1L,200L).toDouble()
+        val portion=(1.0-kotlin.math.exp(-elapsed/tau)).toFloat()
+        return normalize(from+distance*portion)
+    }
+
+    fun shouldRender(from:Float,to:Float,deltaMs:Long):Boolean =
+        deltaMs>=33L && abs(shortestTurn(from,to))>=.8f
+
     fun shouldUpdate(from:Float,to:Float,deltaMs:Long):Boolean =
         deltaMs>=120L && abs(shortestTurn(from,to))>=4f
 
@@ -37,4 +50,22 @@ internal object MapHeadingPolicy {
 
     fun needsFrame(from:Float,target:Float):Boolean =
         abs(shortestTurn(from,target))>=0.32f
+}
+
+internal enum class MapRotationMode {
+    NORTH, COMPASS, FREE;
+
+    fun next(compassAvailable:Boolean):MapRotationMode = when(this) {
+        NORTH -> if(compassAvailable)COMPASS else FREE
+        COMPASS -> FREE
+        FREE -> NORTH
+    }
+
+    companion object {
+        fun restore(saved:String?,legacyHeadingUp:Boolean,compassAvailable:Boolean):MapRotationMode {
+            val mode=values().firstOrNull{it.name==saved}
+                ?: if(legacyHeadingUp)COMPASS else NORTH
+            return if(mode==COMPASS && !compassAvailable)NORTH else mode
+        }
+    }
 }
