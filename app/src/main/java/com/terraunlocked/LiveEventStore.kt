@@ -34,7 +34,7 @@ internal object EventPolicy {
         Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(8)
             .atStartOfDay(zone).toInstant().toEpochMilli()-1L
     fun upcoming(e:TerraEvent,now:Long)=e.end>now &&
-        e.start<=windowEnd(now,if(e.source=="Ticketmaster")ZoneId.systemDefault() else ZoneId.of("Asia/Dubai"))
+        e.start<=now+WINDOW_MS
     fun imminent(e:TerraEvent,now:Long)=upcoming(e,now) && e.start<=now+86400000L
     fun geoHash(lat:Double,lon:Double):String {
         val alphabet="0123456789bcdefghjkmnpqrstuvwxyz"
@@ -56,14 +56,19 @@ internal class LiveEventStore(context:Context) {
     private val prefs=context.applicationContext.getSharedPreferences("terra_event_source_v1",Context.MODE_PRIVATE)
     private data class Region(val time:Long,val items:List<TerraEvent>)
     private val regions=LinkedHashMap<String,Region>()
+    private fun diskRegion(region:String):Region?=runCatching {
+        val raw=prefs.getString("region_"+region,null) ?: return null
+        val j=JSONObject(raw)
+        Region(j.getLong("time"),PublicEventCatalog.parse(j.getString("catalog")))
+    }.getOrNull()
     @Synchronized fun configured()=prefs.getString("key","").orEmpty().isNotBlank()
     @Synchronized fun configure(key:String){
         prefs.edit().putString("key",key).apply()
         regions.clear()
     }
     @Synchronized fun needsFetch(key:String,now:Long)=
-        now-(regions[key]?.time?:0L)>30L*60000L
-    @Synchronized fun cached(key:String)=regions[key]?.items.orEmpty()
+        now-((regions[key]?:diskRegion(key))?.time?:0L)>30L*60000L
+    @Synchronized fun cached(key:String)=(regions[key]?:diskRegion(key))?.items.orEmpty().filter{EventPolicy.upcoming(it,System.currentTimeMillis())}
     fun fetch(region:String):List<TerraEvent> {
         val key=prefs.getString("key","").orEmpty()
         require(key.isNotBlank())
@@ -71,7 +76,8 @@ internal class LiveEventStore(context:Context) {
         val iso=DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneId.of("UTC"))
         val params=mapOf("apikey" to key,"geoPoint" to region,"radius" to "40","unit" to "km",
             "size" to "100","sort" to "date,asc","includeTBA" to "no","includeTBD" to "no",
-            "endDateTime" to iso.format(Instant.ofEpochMilli(EventPolicy.windowEnd(now))))
+            "startDateTime" to iso.format(Instant.ofEpochMilli(now-86400000L)),
+            "endDateTime" to iso.format(Instant.ofEpochMilli(now+EventPolicy.WINDOW_MS)))
         val query=params.entries.joinToString("&"){it.key+"="+URLEncoder.encode(it.value,"UTF-8")}
         val conn=URL("https://app.ticketmaster.com/discovery/v2/events.json?"+query).openConnection() as HttpURLConnection
         val json=try{
@@ -117,6 +123,19 @@ internal class LiveEventStore(context:Context) {
         synchronized(this){
             if(prefs.getString("key","")==key){
                 regions[region]=Region(now,result)
+                val arr=org.json.JSONArray()
+                result.forEach { e -> arr.put(JSONObject().apply {
+                    put("id",e.id);put("title",e.title);put("category",e.category)
+                    put("lat",e.lat);put("lon",e.lon);put("start",Instant.ofEpochMilli(e.start).toString())
+                    put("expires",Instant.ofEpochMilli(e.end).toString());put("dateLabel",e.dateLabel)
+                    put("venue",e.venue);put("price",e.price);put("url",e.url);put("source",e.source);put("genre",e.genre)
+                }) }
+                val catalog=JSONObject().put("schema",1).put("events",arr)
+                val saved=JSONObject().put("time",now).put("catalog",catalog.toString())
+                val edit=prefs.edit().putString("region_"+region,saved.toString())
+                val keys=prefs.all.keys.filter{it.startsWith("region_") && it!="region_"+region}
+                keys.sortedByDescending{diskRegion(it.removePrefix("region_"))?.time?:0L}.drop(31).forEach{edit.remove(it)}
+                edit.apply()
                 while(regions.size>8)regions.remove(regions.keys.first())
                 return result
             }
