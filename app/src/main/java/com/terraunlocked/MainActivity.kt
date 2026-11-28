@@ -602,7 +602,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var lastHeadingSampleAt=0L
     private var lastPointerRedrawAt=0L
     private var lastPointerHeading:Float?=null
-    private var headingButton:Button?=null
+    private var headingButton:android.widget.ImageButton?=null
     private var trueNorthDeclination=0f
     private var lastDeclinationLookup=0L
     // Coalesce sensor samples and explicitly invalidate without requesting
@@ -2117,10 +2117,11 @@ class MainActivity : Activity(), SensorEventListener {
         mapArea.addView(journalDrawer,FrameLayout.LayoutParams(
             journalWidth+journalTabWidth,dp(272),Gravity.END or Gravity.CENTER_VERTICAL))
         // One control cycles North, Compass, Free; free mode supports twist gestures.
-        val headingToggle=action("N").apply {
-            gravity=Gravity.CENTER
-            textSize=14f
-            setSingleLine(false)
+        val headingToggle=android.widget.ImageButton(this).apply {
+            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(0,0,0,0)
+            background=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            imageTintList=null
             contentDescription="Cycle map orientation: north, compass, free"
             setOnClickListener{toggleHeadingLock()}
         }
@@ -5728,24 +5729,11 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun updateHeadingLockUi() {
         headingButton?.apply {
-            text=when(mapRotationMode) {
-                MapRotationMode.NORTH -> "N"
-                MapRotationMode.COMPASS -> "⇧\nUP"
-                MapRotationMode.FREE -> "FREE"
-            }
-            textSize=if(mapRotationMode==MapRotationMode.FREE)11f else 14f
+            setImageResource(rotationIconResource(mapRotationMode))
             contentDescription=when(mapRotationMode) {
                 MapRotationMode.NORTH -> "North up. Tap for next rotation mode."
                 MapRotationMode.COMPASS -> "Compass follow. Tap for free rotation."
                 MapRotationMode.FREE -> "Free rotation. Twist with two fingers. Tap for north up."
-            }
-            setTextColor(ExpeditionThemes.current.light)
-            background=GradientDrawable().apply{
-                cornerRadius=dp(10).toFloat()
-                setColor(ExpeditionThemes.current.surface)
-                setStroke(dp(if(mapRotationMode!=MapRotationMode.NORTH)3 else 1),
-                    if(mapRotationMode!=MapRotationMode.NORTH)ExpeditionThemes.current.gold
-                    else ExpeditionThemes.current.secondary)
             }
         }
         expeditionHeader?.rotationMode=mapRotationMode

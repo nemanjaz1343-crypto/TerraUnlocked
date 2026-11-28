@@ -195,6 +195,9 @@ internal class ExpeditionHeaderView(context:Context,
     val onMissions:()->Unit,val onMap:()->Unit,val onSolar:()->Unit,
     val onNorth:()->Unit):View(context) {
     var bearing:Int?=null;set(value){field=value;invalidate()}
+    private val rotationIcons by lazy {
+        MapRotationMode.values().associateWith { context.getDrawable(rotationIconResource(it)) }
+    }
     var rotationMode=MapRotationMode.NORTH;set(value){if(field!=value){field=value;invalidate()}}
     var temperature:Int?=null;set(value){field=value;invalidate()}
     var solarSnapshot:SolarCycle.Snapshot?=null;set(value){field=value;invalidate()}
@@ -218,8 +221,13 @@ internal class ExpeditionHeaderView(context:Context,
         ExpeditionArt.label(c,"T E R R A",213f,hh/2f+6f,19f,ExpeditionArt.light,true,.4f)
         ExpeditionArt.rule(c,182f,hh/2f+11f,247f,hh/2f+11f,ExpeditionArt.gold,.9f)
         ExpeditionArt.rule(c,265f,hh/2f,273f,hh/2f)
-        ExpeditionArt.icon(c,"compass",288f,hh/2f-7f,20f,
-            if(rotationMode!=MapRotationMode.NORTH)ExpeditionThemes.current.gold else ExpeditionArt.light)
+        rotationIcons[rotationMode]?.let { icon ->
+            c.save()
+            c.translate(274f,hh/2f-21f)
+            icon.setBounds(0,0,28,28)
+            icon.draw(c)
+            c.restore()
+        }
         ExpeditionArt.label(c,when(rotationMode) {
             MapRotationMode.COMPASS -> "⇧ UP"
             MapRotationMode.FREE -> "FREE"
