@@ -194,7 +194,8 @@ internal object ExpeditionArt {
 }
 
 internal class ExpeditionHeaderView(context:Context,
-    val onMissions:()->Unit,val onMap:()->Unit,val onSolar:()->Unit,
+    val onMissions:()->Unit,val onOperations:()->Unit,
+    val onMap:()->Unit,val onSolar:()->Unit,
     val onNorth:()->Unit):View(context) {
     var bearing:Int?=null;set(value){field=value;invalidate()}
     private val rotationIcons by lazy {
@@ -211,18 +212,17 @@ internal class ExpeditionHeaderView(context:Context,
         c.save();c.scale(scale,scale)
         val hh=h/scale
         ExpeditionArt.fill(c,0f,0f,393f,hh,ExpeditionArt.dark)
-        ExpeditionArt.panel(c,RectF(10f,6f,94f,hh-8f),false,9f)
-        val missionHeading=ExpeditionWording.current.heading
-        ExpeditionArt.label(c,missionHeading+" ›",52f,hh/2f+5f,
-            if(missionHeading.length>9)9.5f else 12f,
-            ExpeditionArt.light,true,.3f)
-        ExpeditionArt.rule(c,108f,hh/2f,130f,hh/2f)
-        // Original crest clipped outside its circular silhouette, supplied by the user.
-        c.drawBitmap(crest,null,RectF(128f,hh/2f-22f,168f,hh/2f+22f),
+        val missionHeading=ExpeditionWording.current.plural
+        val operationHeading=ExpeditionWording.current.journeyHeading
+        ExpeditionArt.label(c,missionHeading,37f,hh/2f+4f,
+            if(missionHeading.length>9)8.3f else 10.5f,ExpeditionArt.light,true)
+        ExpeditionArt.label(c,operationHeading,112f,hh/2f+4f,
+            if(operationHeading.length>10)8.2f else 9.5f,ExpeditionArt.light,true)
+        ExpeditionArt.rule(c,74f,hh/2f-10f,74f,hh/2f+10f,ExpeditionArt.muted,.45f)
+        c.drawBitmap(crest,null,RectF(153f,hh/2f-17f,187f,hh/2f+17f),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        ExpeditionArt.label(c,"T E R R A",213f,hh/2f+6f,19f,ExpeditionArt.light,true,.4f)
-        ExpeditionArt.rule(c,182f,hh/2f+11f,247f,hh/2f+11f,ExpeditionArt.gold,.9f)
-        ExpeditionArt.rule(c,265f,hh/2f,273f,hh/2f)
+        ExpeditionArt.label(c,"T E R R A",229f,hh/2f+5f,15f,ExpeditionArt.light,true,.3f)
+        ExpeditionArt.rule(c,199f,hh/2f+11f,259f,hh/2f+11f,ExpeditionArt.gold,.55f)
         rotationIcons[rotationMode]?.let { icon ->
             c.save()
             c.translate(274f,hh/2f-21f)
@@ -278,7 +278,8 @@ internal class ExpeditionHeaderView(context:Context,
             val frac=event.x/width
             if(abs(event.x-down)<60*d) {
                 when {
-                    frac<.25f->onMissions()
+                    frac<74f/393f->onMissions()
+                    frac<149f/393f->onOperations()
                     frac in .7f.. .805f->onNorth()
                     frac>=.895f->onMap()
                     frac in .805f.. .895f->onSolar()

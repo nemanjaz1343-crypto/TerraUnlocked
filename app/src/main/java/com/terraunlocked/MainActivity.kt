@@ -1017,6 +1017,7 @@ class MainActivity : Activity(), SensorEventListener {
         val cachedTemperature=weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
         expeditionHeader=ExpeditionHeaderView(this,
             onMissions={showObjectives()},
+            onOperations={showOperations()},
             onMap={chooseMapSource()},
             onSolar={showSolarDetails()},
             onNorth={status.text=when(mapRotationMode) {
@@ -3391,6 +3392,97 @@ class MainActivity : Activity(), SensorEventListener {
         status.text=terms.journey+" / NEXT: "+o.name.take(26)
     }
 
+    /** Separate entry point; the existing single ordered plan and mission IDs remain intact. */
+    private fun showOperations() {
+        objectivesPopup?.dismiss()
+        val panel=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            background=tacticalPanel()
+        }
+        val ids=journeyStore.ids()
+        val known=knownObjectives().associateBy{it.id}
+        val (done,total)=journeyStore.progress{objectiveStore.completed(it)}
+        panel.addView(label(terms.journeyHeading,15,sand).apply{
+            setTypeface(Typeface.SERIF,Typeface.BOLD)
+        })
+        panel.addView(label("Connect destinations into an ordered exploration.",11,sage))
+        val columns=LinearLayout(this).apply{
+            orientation=LinearLayout.HORIZONTAL
+            setBaselineAligned(false)
+        }
+        val actions=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val info=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(8),0,0,0)
+        }
+        columns.addView(actions,LinearLayout.LayoutParams(0,-2,1f))
+        columns.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+        panel.addView(columns,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+        actions.addView(label("ACTION",9,ExpeditionThemes.current.gold))
+        info.addView(label("INFO",9,sage))
+        info.addView(label(if(total==0)"No planned stops" else "$done / $total COMPLETE",13,sand))
+        info.addView(label(if(total==0)"Select two or more missions." else
+            if(done==total)"COMPLETED" else if(journeyStore.enabled)"ACTIVE" else "PAUSED",10,sage))
+        val next=journeyStore.next{objectiveStore.completed(it)}
+        if(next!=null)info.addView(label("NEXT / "+(known[next]?.name?:"Saved stop"),11,sand))
+        fun operationAction(caption:String,primary:Boolean=false,click:()->Unit) {
+            actions.addView(action(caption).apply{
+                applyExpeditionStyle(this,primary)
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener{click()}
+            },LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(3)})
+        }
+        operationAction(if(total==0)"＋ PLAN" else "↕ EDIT PLAN",true){showJourneyPlanner()}
+        if(total>0) {
+            operationAction("↕ STOP ORDER"){objectivesPopup?.dismiss();showJourneyReorder()}
+            if(done<total) {
+                operationAction(if(journeyStore.enabled)"⌖ NEXT STOP" else "▶ START / RESUME"){
+                    journeyStore.enabled=true
+                    objectiveStore.enabled=true
+                    focusNextJourneyStop()
+                }
+                if(journeyStore.enabled)operationAction("Ⅱ PAUSE"){
+                    journeyStore.enabled=false
+                    if(objectiveStore.active in ids)objectiveStore.active=null
+                    refresh();showOperations()
+                }
+            }
+        }
+        if(ids.isNotEmpty()) {
+            val stops=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+            stops.addView(label("STOP ORDER",10,sage).apply{setPadding(0,dp(9),0,dp(4))})
+            ids.forEachIndexed{index,id->
+                val place=known[id]
+                val row=LinearLayout(this).apply{
+                    orientation=LinearLayout.HORIZONTAL
+                    gravity=Gravity.CENTER_VERTICAL
+                    setPadding(dp(6),dp(5),dp(6),dp(5))
+                }
+                row.addView(label("${index+1}. "+(place?.name?:"Saved stop"),12,sand),
+                    LinearLayout.LayoutParams(0,-2,1f))
+                row.addView(label(if(objectiveStore.completed(id))"✓ DONE" else
+                    if(id==next)"NEXT" else "PENDING",9,sage))
+                if(place!=null)row.setOnClickListener{objectivesPopup?.dismiss();focusObjective(place,true)}
+                stops.addView(row,LinearLayout.LayoutParams(-1,-2))
+            }
+            panel.addView(android.widget.ScrollView(this).apply{addView(stops)},
+                LinearLayout.LayoutParams(-1,0,1f))
+        }
+        val width=dp(310).coerceAtMost(resources.displayMetrics.widthPixels-dp(16))
+        val height=if(ids.isEmpty())-2 else dp(420).coerceAtMost(
+            (resources.displayMetrics.heightPixels-dp(150)).coerceAtLeast(dp(220)))
+        objectivesPopup=PopupWindow(panel,width,height,true).apply{
+            isOutsideTouchable=true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation=dp(5).toFloat()
+            setOnDismissListener{
+                if(objectivesPopup?.contentView===panel)objectivesPopup=null
+            }
+            showAtLocation(map,Gravity.TOP or Gravity.START,dp(8),dp(84))
+        }
+    }
+
     private fun showObjectives() {
         objectivesPopup?.dismiss()
         val panel=LinearLayout(this).apply {
@@ -3403,22 +3495,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         panel.addView(label("◎ "+terms.plural+" / "+ExpeditionThemes.current.label.uppercase(),14,sand))
-        val journeyInfo=label("",11,sage)
-        panel.addView(journeyInfo)
-        val planActions=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
-        planActions.addView(action("◈ "+terms.journey).apply {
-            applyExpeditionStyle(this,journeyStore.enabled)
-            setOnClickListener {showJourneyPlanner()}
-        },LinearLayout.LayoutParams(0,dp(42),1f).apply{
-            setMargins(dp(1),dp(4),dp(2),dp(4))
-        })
-        planActions.addView(action("⌖ NEXT STOP").apply {
-            applyExpeditionStyle(this)
-            setOnClickListener {focusNextJourneyStop()}
-        },LinearLayout.LayoutParams(0,dp(42),1f).apply{
-            setMargins(dp(2),dp(4),dp(1),dp(4))
-        })
-        panel.addView(planActions)
         val search=EditText(this).apply {
             hint="⌕ Search "+terms.plural.lowercase(java.util.Locale.US);setSingleLine(true)
             setTextColor(sand);setHintTextColor(sage);textSize=13f
@@ -3444,12 +3520,6 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         fun populate(query:String) {
             list.removeAllViews()
-            val (completed,total)=journeyStore.progress{objectiveStore.completed(it)}
-            journeyInfo.text=if(total==0) "NO "+terms.journey+" / BUILD A MULTI-STOP PLAN"
-                else terms.journey+" / "+completed+"/"+total+
-                    " COMPLETE / "+(if(journeyStore.enabled)"ACTIVE" else "PAUSED")
-            val journeyIndices=if(journeyStore.enabled)journeyStore.ids()
-                .withIndex().associate{it.value to it.index} else emptyMap()
             val center=map.mapCenter
             val radius=GlobalObjectivePolicy.nearbyRadiusMetres(map.zoomLevelDouble)
             val nearby=allObjectives().filter { goal ->
@@ -3459,7 +3529,8 @@ class MainActivity : Activity(), SensorEventListener {
             }
             val candidates=if(query.isNotBlank())knownObjectives() else nearby
             val visible=candidates.filterNot {objectiveStore.isHidden(it.id)}
-                .filter {it.name.contains(query,true)||it.category.contains(query,true)}
+                .filter {it.name.contains(query,true)||it.category.contains(query,true)||
+                    ObjectiveTeasers.forObjective(it).contains(query,true)}
             if(visible.isEmpty()) {
                 val detail=if(query.isNotBlank())
                     "NO MATCHING PLACES. TRY A DIFFERENT SEARCH."
@@ -3476,24 +3547,49 @@ class MainActivity : Activity(), SensorEventListener {
                 })
             }
             visible.sortedWith(compareBy<ReconObjective> {
-                    if(it.id in journeyIndices)0
-                    else if(objectiveStore.completed(it.id))3
-                    else if(objectiveStore.active==it.id)1 else 2
-                }.thenBy{journeyIndices[it.id]?:Int.MAX_VALUE}.thenBy{it.name})
+                    if(objectiveStore.completed(it.id))2
+                    else if(objectiveStore.active==it.id)0 else 1
+                }.thenBy{GlobalObjectivePolicy.distanceMetres(center.latitude,
+                    center.longitude,it.latitude,it.longitude)}.thenBy{it.name})
                 .forEach {o ->
                     val state=when {
                         objectiveStore.completed(o.id)->"✓ DONE"
-                        o.id in journeyIndices->
-                            "◈ STOP "+(journeyIndices.getValue(o.id)+1)
                         objectiveStore.active==o.id->"● ACTIVE"
                         else->"◇ NEW"
                     }
-                    list.addView(action(state+"  "+o.name+" / "+o.category).apply {
-                        gravity=Gravity.CENTER_VERTICAL or Gravity.START
-                        setPadding(dp(8),0,dp(5),0)
-                        setOnClickListener { objectivesPopup?.dismiss();focusObjective(o) }
-                        setOnLongClickListener { objectivesPopup?.dismiss();focusObjective(o,true);true }
-                    },LinearLayout.LayoutParams(-1,dp(46)))
+                    val card=LinearLayout(this).apply{
+                        orientation=LinearLayout.VERTICAL
+                        setPadding(dp(8),dp(6),dp(8),dp(6))
+                        background=GradientDrawable().apply {
+                            cornerRadius=dp(6).toFloat()
+                            setColor(if(objectiveStore.active==o.id)
+                                ExpeditionThemes.current.raised else ExpeditionThemes.current.moss)
+                        }
+                        isClickable=true
+                        isFocusable=true
+                        contentDescription=o.name+", "+state+", "+ObjectiveTeasers.forObjective(o)
+                        setOnClickListener{objectivesPopup?.dismiss();focusObjective(o)}
+                        setOnLongClickListener{objectivesPopup?.dismiss();focusObjective(o,true);true}
+                    }
+                    val line=LinearLayout(this).apply{
+                        orientation=LinearLayout.HORIZONTAL
+                        gravity=Gravity.CENTER_VERTICAL
+                    }
+                    line.addView(label(o.name,13,sand).apply {
+                        setTypeface(Typeface.DEFAULT,Typeface.BOLD)
+                        maxLines=2
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                    line.addView(label(state,9,sage).apply{
+                        gravity=Gravity.END or Gravity.CENTER_VERTICAL
+                        setPadding(dp(5),0,0,0)
+                    })
+                    card.addView(line)
+                    card.addView(label(o.category,9,sage))
+                    card.addView(label(ObjectiveTeasers.forObjective(o),11,sand).apply{
+                        maxLines=2
+                        ellipsize=android.text.TextUtils.TruncateAt.END
+                    })
+                    list.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
                 }
         }
         search.addTextChangedListener(object:android.text.TextWatcher {
@@ -3656,7 +3752,7 @@ class MainActivity : Activity(), SensorEventListener {
         body.addView(columns)
         operations.addView(label("ACTION",9,ExpeditionThemes.current.gold))
         info.addView(label("INFO",9,sage))
-        info.addView(label(o.brief,11,sand).apply {
+        info.addView(label(ObjectiveTeasers.forObjective(o),11,sand).apply {
             maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
             setPadding(0,dp(3),0,dp(3))
         })
@@ -3740,9 +3836,9 @@ class MainActivity : Activity(), SensorEventListener {
                 popup.dismiss()
                 showObjective(o)
             },
-            "◈ PLAN "+terms.journey to {
+            "◈ "+terms.journeyHeading to {
                 popup.dismiss()
-                showJourneyPlanner()
+                showOperations()
             }
         )
         actionRow(

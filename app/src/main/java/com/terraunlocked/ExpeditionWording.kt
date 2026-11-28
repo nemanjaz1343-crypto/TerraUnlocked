@@ -14,12 +14,19 @@ internal object ExpeditionWording {
         val savedPlaces:String,
         val statistics:String,
         val verb:String
-    )
+    ) {
+        val journeyHeading:String get()=when(journey) {
+            "OPERATION" -> "OPERATIONS"
+            "EXPEDITION" -> "EXPEDITIONS"
+            "ITINERARY" -> "ITINERARIES"
+            else -> journey
+        }
+    }
     val military=Terms(
         "MISSIONS","MISSION","MISSIONS","OPERATION",
         "FIELD JOURNAL","BASES","INTELLIGENCE","ACTIVATE")
     val explorer=Terms(
-        "EXPEDITIONS","DISCOVERY","DISCOVERIES","EXPEDITION",
+        "DISCOVERIES","DISCOVERY","DISCOVERIES","EXPEDITION",
         "EXPLORER'S LOG","WAYPOINTS","EXPLORATION STATS","FOLLOW")
     val civil=Terms(
         "TASKS","TASK","TASKS","ITINERARY",
