@@ -36,11 +36,13 @@ internal object ExpeditionArt {
             p.color=if(i%3==0)Color.argb(13,205,179,122) else Color.argb(9,117,131,103)
             if(x<rect.right-6f && y<rect.bottom-4f)c.drawLine(x,y,x+(i%5+1)*.9f,y+.65f,p)
         }
-        p.style=Paint.Style.STROKE;p.strokeWidth=if(highlight)1.0f else .85f
-        p.color=if(highlight)light else Color.argb(190,213,175,106)
-        c.drawRoundRect(RectF(rect.left+1,rect.top+1,rect.right-1,rect.bottom-1),radius,radius,p)
+        if(highlight) {
+            p.style=Paint.Style.STROKE;p.strokeWidth=.55f
+            p.color=(light and 0x00ffffff) or 0x66000000
+            c.drawRoundRect(RectF(rect.left+.5f,rect.top+.5f,rect.right-.5f,rect.bottom-.5f),radius,radius,p)
+        }
     }
-    fun rule(c:Canvas,x1:Float,y1:Float,x2:Float,y2:Float,color:Int=gold,w:Float=1f) {
+    fun rule(c:Canvas,x1:Float,y1:Float,x2:Float,y2:Float,color:Int=gold,w:Float=.5f) {
         p.style=Paint.Style.STROKE;p.strokeWidth=w;p.strokeCap=Paint.Cap.ROUND;p.color=color
         c.drawLine(x1,y1,x2,y2,p)
     }
@@ -266,7 +268,7 @@ internal class ExpeditionHeaderView(context:Context,
         ExpeditionArt.rule(c,359f,7f,359f,hh-7f,ExpeditionArt.muted)
         ExpeditionArt.icon(c,"map",375f,hh/2f-7f,21f)
         ExpeditionArt.label(c,"MAP",375f,hh/2f+19f,10f)
-        ExpeditionArt.rule(c,0f,hh-1f,393f,hh-1f,ExpeditionArt.gold,1.25f)
+        ExpeditionArt.rule(c,0f,hh-1f,393f,hh-1f,ExpeditionArt.gold,.5f)
         c.restore()
     }
     private var down=0f
@@ -308,7 +310,8 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
     override fun onDetachedFromWindow(){radar.cancel();super.onDetachedFromWindow()}
     private var pressedIndex=-1
     private val d=resources.displayMetrics.density
-    // Odd slot count puts SEARCH exactly at horizontal centre on every screen.
+    // Semantic IDs stay unchanged for every handler and selected state.
+    companion object { val slotOrder=listOf(0,1,2,4,5,3,6) }
     private val labels=arrayOf("TRACK","LOCATE","SNAP","SEARCH","MARK","ERASE","SETTINGS")
     private val icons=arrayOf("track","follow","snap","search","mark","erase","settings")
     override fun onDraw(c:Canvas) {
@@ -316,17 +319,18 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
         ExpeditionArt.fill(c,0f,0f,w,h,ExpeditionArt.dark)
         ExpeditionArt.panel(c,RectF(3*d,3*d,w-3*d,h-3*d),false,13*d)
         val step=(w-6*d)/7
-        for(i in 0..6){
-            val x=3*d+(i+.5f)*step
+        for(slot in 0..6){
+            val i=slotOrder[slot]
+            val x=3*d+(slot+.5f)*step
             if(i==selected || i==pressedIndex || (i==0 && trackingActive)){
-                ExpeditionArt.panel(c,RectF(3*d+i*step+1*d,4*d,
-                    3*d+(i+1)*step-1*d,h-4*d),true,10*d)
+                ExpeditionArt.panel(c,RectF(3*d+slot*step+1*d,4*d,
+                    3*d+(slot+1)*step-1*d,h-4*d),true,10*d)
                 ExpeditionArt.rule(c,x-step*.22f,h-8*d,x+step*.22f,h-8*d,
                     if(ExpeditionThemes.current.id=="CIVIL")ExpeditionThemes.current.accent
                     else ExpeditionArt.light,1*d)
             }
-            if(i>0 && i!=selected && i-1!=selected)
-                ExpeditionArt.rule(c,3*d+i*step,11*d,3*d+i*step,h-10*d,ExpeditionArt.muted,.75f*d)
+            if(slot==5)
+                ExpeditionArt.rule(c,3*d+slot*step,11*d,3*d+slot*step,h-10*d,ExpeditionArt.muted,.45f*d)
             ExpeditionArt.icon(c,icons[i],x,17*d,18*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else (if(ExpeditionThemes.current.id=="MILITARY")
                 Color.rgb(183,178,150) else ExpeditionThemes.current.secondary))
             if(i==0 && gpsSearching){
@@ -352,11 +356,11 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
     override fun onTouchEvent(e:MotionEvent):Boolean {
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pressedIndex=(7*e.x/width).toInt().coerceIn(0,6)
+                pressedIndex=slotOrder[(7*e.x/width).toInt().coerceIn(0,6)]
                 invalidate();return true
             }
             MotionEvent.ACTION_UP -> {
-                val idx=(7*e.x/width).toInt().coerceIn(0,6)
+                val idx=slotOrder[(7*e.x/width).toInt().coerceIn(0,6)]
                 val shouldClick=idx==pressedIndex
                 pressedIndex=-1;invalidate()
                 if(shouldClick)onSelect(idx)
@@ -384,13 +388,13 @@ internal class ExpeditionMarkPanelView(context:Context,val onSelect:(Int)->Unit)
             val x=2*d+(i+.5f)*step
             if(i==selected && i>=2)
                 ExpeditionArt.panel(c,RectF(x-step*.36f,5*d,x+step*.36f,bottom-5*d),true,6*d)
-            if(i==2)ExpeditionArt.rule(c,x-step/2,10*d,x-step/2,bottom-8*d,ExpeditionArt.muted,.8f*d)
+            if(i==2)ExpeditionArt.rule(c,x-step/2,10*d,x-step/2,bottom-8*d,ExpeditionArt.muted,.45f*d)
             ExpeditionArt.icon(c,names[i],x,21*d,21*d,if((i==0&&!canUndo)||(i==1&&!canRedo))ExpeditionArt.muted else ExpeditionArt.light)
             if(i>=2)ExpeditionArt.label(c,names[i].uppercase(),x,bottom-7*d,9.5f*d)
         }
         val tri=Path().apply {moveTo(w/2-12*d,bottom);lineTo(w/2,bottom+13*d);lineTo(w/2+12*d,bottom)}
         ExpeditionArt.p.style=Paint.Style.STROKE;ExpeditionArt.p.color=ExpeditionArt.gold
-        ExpeditionArt.p.strokeWidth=1.5f*d;c.drawPath(tri,ExpeditionArt.p)
+        ExpeditionArt.p.strokeWidth=.55f*d;c.drawPath(tri,ExpeditionArt.p)
     }
     override fun onTouchEvent(e:MotionEvent):Boolean {
         if(e.actionMasked==MotionEvent.ACTION_UP) {

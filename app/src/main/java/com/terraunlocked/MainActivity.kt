@@ -237,7 +237,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=GradientDrawable().apply{
                 cornerRadius=dp(12).toFloat()
                 setColor(Color.rgb(20,31,24))
-                setStroke(dp(1),Color.rgb(189,156,92))
+                setStroke(uiStroke(),subtleOutline(Color.rgb(189,156,92)))
             }
         }
         panel.addView(label("◈  MAP / OVERLAY FILTERS",15,sand).apply{
@@ -740,7 +740,9 @@ class MainActivity : Activity(), SensorEventListener {
             View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
         val height=content.measuredHeight
-        val placeAbove=marker.y>height+dp(23)
+        val above=marker.y-dp(7)
+        val below=map.height-marker.y-dp(7)
+        val placeAbove=above>=height || above>below
         if(objectiveBubbleBelow==placeAbove) {
             objectiveBubbleBelow=!placeAbove
             val stack=objectiveBubbleStack
@@ -753,8 +755,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val left=(screen[0]+marker.x-width/2).coerceIn(screen[0]+dp(8),
             screen[0]+map.width-width-dp(8))
-        val top=if(placeAbove)screen[1]+marker.y-height-dp(7)
-            else screen[1]+marker.y+dp(7)
+        val top=(if(placeAbove)screen[1]+marker.y-height-dp(7)
+            else screen[1]+marker.y+dp(7)).coerceIn(screen[1]+dp(3),
+                (screen[1]+map.height-height-dp(3)).coerceAtLeast(screen[1]+dp(3)))
         objectiveBubbleTail?.anchorX=(screen[0]+marker.x-left).toFloat()
         popup.update(left,top,-1,-1)
     }
@@ -987,7 +990,11 @@ class MainActivity : Activity(), SensorEventListener {
             onMissions={showObjectives()},
             onMap={chooseMapSource()},
             onSolar={showSolarDetails()},
-            onNorth={toggleHeadingLock()}
+            onNorth={status.text=when(mapRotationMode) {
+                MapRotationMode.NORTH -> "NORTH-UP / CONTROL ON LEFT"
+                MapRotationMode.COMPASS -> "COMPASS FOLLOW / CONTROL ON LEFT"
+                MapRotationMode.FREE -> "FREE ROTATION / CONTROL ON LEFT"
+            }}
         ).also {
             if(cachedTemperature!=Int.MIN_VALUE)it.temperature=cachedTemperature
             root.addView(it,LinearLayout.LayoutParams(-1,dp(45)))
@@ -997,6 +1004,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(12),dp(1),dp(8),dp(3))
             setBackgroundColor(ExpeditionThemes.current.dark)
         }
+        status.gravity=Gravity.END or Gravity.CENTER_VERTICAL
         status.isSingleLine=true
         status.ellipsize=android.text.TextUtils.TruncateAt.END
         val statusRow=LinearLayout(this).apply{
@@ -1011,7 +1019,6 @@ class MainActivity : Activity(), SensorEventListener {
             background=GradientDrawable().apply{
                 cornerRadius=dp(4).toFloat()
                 setColor(ExpeditionThemes.current.surface)
-                setStroke(dp(1),ExpeditionThemes.current.gold)
             }
             setOnClickListener{showOverlayFilters()}
         },LinearLayout.LayoutParams(dp(84),dp(22)).apply{
@@ -1912,7 +1919,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=GradientDrawable().apply {
                 cornerRadius=dp(9).toFloat()
                 setColor(Color.argb(239,23,34,27))
-                setStroke(dp(1),Color.rgb(218,181,113))
+                setStroke(uiStroke(),subtleOutline(Color.rgb(218,181,113)))
             }
         }
         rulerBar=measureBar
@@ -1947,7 +1954,7 @@ class MainActivity : Activity(), SensorEventListener {
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
             background=GradientDrawable().apply {
                 cornerRadius=dp(12).toFloat();setColor(Color.argb(120,28,40,32))
-                setStroke(dp(1),Color.argb(160,160,183,140))
+                setStroke(uiStroke(),Color.argb(80,160,183,140))
             }
             visibility=View.GONE
         }
@@ -2080,7 +2087,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=GradientDrawable().apply {
                 cornerRadius=dp(10).toFloat()
                 setColor(Color.rgb(22,27,20))
-                setStroke(dp(1),Color.rgb(205,170,101))
+                setStroke(uiStroke(),subtleOutline(Color.rgb(205,170,101)))
             }
         }
         drawerPanel.addView(label(terms.journal,16,sand).apply {
@@ -2138,10 +2145,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
         headingButton=headingToggle
         mapArea.addView(headingToggle,
-            FrameLayout.LayoutParams(dp(49),dp(49),
-                Gravity.TOP or Gravity.END).apply {
-                topMargin=dp(58)
-                rightMargin=dp(8)
+            FrameLayout.LayoutParams(dp(44),dp(44),
+                Gravity.TOP or Gravity.START).apply {
+                topMargin=dp(8)
+                leftMargin=dp(8)
             })
         updateHeadingLockUi()
         root.addView(mapArea,LinearLayout.LayoutParams(-1,0,1f))
@@ -2201,11 +2208,12 @@ class MainActivity : Activity(), SensorEventListener {
         }
         expeditionPalette=palette
         palette.visibility=View.GONE
-        val paletteParams=FrameLayout.LayoutParams(dp(242),dp(70),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        val paletteParams=FrameLayout.LayoutParams(dp(242),dp(64),Gravity.BOTTOM or Gravity.START)
+        paletteParams.leftMargin=dp(8)
         paletteParams.bottomMargin=dp(12)
         mapArea.addView(palette,paletteParams)
-        // Seven transparent native buttons align with the 7 drawn slots.
-        // SEARCH is exactly in the middle (index 3), including for TalkBack.
+        // Field actions occupy the left group; lookup and settings the right.
+        // Native accessibility targets use exactly the same visual order.
         val accessibleBottom=FrameLayout(this)
         controls.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         accessibleBottom.addView(controls,FrameLayout.LayoutParams(-1,-1))
@@ -2220,7 +2228,8 @@ class MainActivity : Activity(), SensorEventListener {
             "Choose manual map drawing and marking tools",
             "Erase a previously discovered map area",
             "Open application settings and data controls")
-        descriptions.forEachIndexed{index,description->
+        ExpeditionBottomView.slotOrder.forEach{index->
+            val description=descriptions[index]
             semanticBar.addView(Button(this).apply{
                 text=""
                 contentDescription=description
@@ -2777,12 +2786,9 @@ class MainActivity : Activity(), SensorEventListener {
         refresh()
     }
     private fun tacticalPanel():GradientDrawable = GradientDrawable().apply {
-        cornerRadius=dp(16).toFloat()
-        val military=ExpeditionThemes.current.id=="MILITARY"
-        setColor(if(military)Color.argb(238,38,47,38)
-            else ExpeditionThemes.current.surface)
-        setStroke(dp(1),if(military)Color.argb(190,155,181,134)
-            else ExpeditionThemes.current.gold)
+        cornerRadius=dp(11).toFloat()
+        setColor(ExpeditionThemes.current.surface)
+        setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold,95))
     }
     private data class MapPlaceSuggestion(
         val title:String,val subtitle:String,val lat:Double,val lon:Double
@@ -3170,7 +3176,7 @@ class MainActivity : Activity(), SensorEventListener {
                     background=GradientDrawable().apply {
                         cornerRadius=dp(6).toFloat()
                         setColor(ExpeditionThemes.current.surface)
-                        setStroke(dp(1),ExpeditionThemes.current.gold)
+                        setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold))
                     }
                 }
                 val name=label("${index+1}.  "+(item?.name?:id).take(23),12,sand)
@@ -3286,7 +3292,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=GradientDrawable().apply {
                 cornerRadius=dp(13).toFloat()
                 setColor(ExpeditionThemes.current.surface)
-                setStroke(dp(1),ExpeditionThemes.current.gold)
+                setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold))
             }
         }
         panel.addView(label("◎ "+terms.plural+" / "+ExpeditionThemes.current.label.uppercase(),14,sand))
@@ -3506,16 +3512,12 @@ class MainActivity : Activity(), SensorEventListener {
         objectiveBubble?.dismiss()
         objectiveBubblePlace=o
         objectiveBubbleBelow=false
-        val width=dp(328).coerceAtMost((map.width-dp(24)).coerceAtLeast(dp(220)))
+        val width=dp(316).coerceAtMost((map.width-dp(24)).coerceAtLeast(dp(220)))
         val stack=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(11),dp(10),dp(11),dp(10))
-            background=GradientDrawable().apply {
-                cornerRadius=dp(11).toFloat()
-                setColor(ExpeditionThemes.current.surface)
-                setStroke(dp(1),ExpeditionThemes.current.gold)
-            }
+            setPadding(dp(10),dp(8),dp(10),dp(8))
+            background=tacticalPanel()
         }
         val stopIndex=(if(mode=="JOURNEY_PLAN")journeyDraft
             else journeyStore.ids()).indexOf(o.id)
@@ -3526,15 +3528,33 @@ class MainActivity : Activity(), SensorEventListener {
             if(stopIndex>=0)ExpeditionThemes.current.gold else sage).apply {
                 setTypeface(Typeface.DEFAULT,Typeface.BOLD)
             })
-        body.addView(label("CHECK-IN / WITHIN 100m + 1 CAMERA PHOTO",10,sage))
         body.addView(label(o.name,16,sand).apply{
             setTypeface(Typeface.SERIF,Typeface.BOLD)
             maxLines=2
             ellipsize=android.text.TextUtils.TruncateAt.END
-            setPadding(0,dp(4),0,dp(4))
+            setPadding(0,dp(2),0,dp(5))
         })
-        body.addView(label(o.brief,12,sand).apply {
-            maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+        val columns=LinearLayout(this).apply{
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.TOP
+            baselineAligned=false
+        }
+        val operations=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val info=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(8),0,0,0)
+        }
+        columns.addView(operations,LinearLayout.LayoutParams(0,-2,1f))
+        columns.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+        body.addView(columns)
+        operations.addView(label("ACTION",9,ExpeditionThemes.current.gold))
+        info.addView(label("INFO",9,sage))
+        info.addView(label(o.brief,11,sand).apply {
+            maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
+            setPadding(0,dp(3),0,dp(3))
+        })
+        info.addView(label("CHECK-IN · 100m + PHOTO",9,sage).apply{
+            maxLines=2;setPadding(0,0,0,dp(3))
         })
         fogOverlay.currentPosition?.let {position->
             val out=FloatArray(1)
@@ -3543,7 +3563,7 @@ class MainActivity : Activity(), SensorEventListener {
             val distance=if(out[0]>=1000f)
                 "%.1f km".format(java.util.Locale.US,out[0]/1000f)
                 else "${out[0].toInt()} m"
-            body.addView(label("DISTANCE / "+distance,11,sage))
+            info.addView(label("DISTANCE / "+distance,10,sage))
         }
         val popup=PopupWindow(stack,width,-2,true).apply{
             isOutsideTouchable=true
@@ -3557,20 +3577,26 @@ class MainActivity : Activity(), SensorEventListener {
             button.background=GradientDrawable().apply {
                 cornerRadius=dp(6).toFloat()
                 setColor(if(active)Color.rgb(230,190,111) else Color.rgb(37,46,34))
-                setStroke(dp(1),if(active)Color.rgb(250,226,171) else Color.rgb(151,125,76))
+
             }
             button.contentDescription=if(active)"Deactivate "+o.name else "Activate "+o.name
         }
         fun actionRow(vararg entries:Pair<String,()->Unit>) {
-            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
             for((caption,click) in entries) {
+                val passive=caption=="CLOSE"
+                val parent=if(passive)info else operations
                 val button=action(caption).apply {
                     applyExpeditionStyle(this)
-                    textSize=11f
-                    maxLines=2
+                    textSize=10.5f
                     isSingleLine=false
-                    setPadding(dp(4),dp(4),dp(4),dp(4))
-                    gravity=Gravity.CENTER
+                    maxLines=2
+                    setPadding(dp(7),dp(3),dp(4),dp(3))
+                    minimumHeight=dp(44)
+                    gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                    if(passive) {
+                        background=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                        setTextColor(sage)
+                    }
                 }
                 if(caption=="⌖ SET ACTIVE"){
                     styleActiveButton(button)
@@ -3579,13 +3605,10 @@ class MainActivity : Activity(), SensorEventListener {
                         styleActiveButton(button)
                     }
                 } else button.setOnClickListener {click()}
-                row.addView(button,LinearLayout.LayoutParams(0,dp(52),1f).apply{
-                    setMargins(dp(2),0,dp(2),0)
+                parent.addView(button,LinearLayout.LayoutParams(-1,-2).apply{
+                    topMargin=dp(2)
                 })
             }
-            body.addView(row,LinearLayout.LayoutParams(-1,-2).apply {
-                topMargin=dp(5)
-            })
         }
         actionRow(
             "⌖ SET ACTIVE" to {
@@ -3647,11 +3670,15 @@ class MainActivity : Activity(), SensorEventListener {
             val initialLinks=objectiveLinkResolver.cached(o)
             var officialSite=initialLinks.website
             val linksRow=LinearLayout(this).apply {
-                orientation=LinearLayout.HORIZONTAL
-                setPadding(0,dp(5),0,0)
+                orientation=LinearLayout.VERTICAL
+                setPadding(0,dp(2),0,0)
             }
             val sourceButton=action("⌖ VIEW OSM MAP").apply {
                 applyExpeditionStyle(this)
+                background=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                setTextColor(sage)
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                textSize=10f
                 contentDescription="Open stable OpenStreetMap source for ${o.name}"
                 setOnClickListener {
                     popup.dismiss()
@@ -3659,12 +3686,14 @@ class MainActivity : Activity(), SensorEventListener {
                         Uri.parse(initialLinks.source)))
                 }
             }
-            linksRow.addView(sourceButton,LinearLayout.LayoutParams(0,dp(42),1f).apply{
-                setMargins(dp(2),0,dp(2),0)
-            })
+            linksRow.addView(sourceButton,LinearLayout.LayoutParams(-1,dp(44)))
             val siteButton=action(if(officialSite!=null)"↗ OFFICIAL WEBSITE"
                 else "WEBSITE NOT LISTED").apply {
                 applyExpeditionStyle(this)
+                background=android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                setTextColor(sage)
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                textSize=10f
                 isEnabled=officialSite!=null
                 contentDescription="Open location website if available"
                 setOnClickListener {
@@ -3673,10 +3702,8 @@ class MainActivity : Activity(), SensorEventListener {
                     startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link)))
                 }
             }
-            linksRow.addView(siteButton,LinearLayout.LayoutParams(0,dp(42),1f).apply{
-                setMargins(dp(2),0,dp(2),0)
-            })
-            body.addView(linksRow)
+            linksRow.addView(siteButton,LinearLayout.LayoutParams(-1,dp(44)))
+            info.addView(linksRow)
             // Unlike a fragile venue URL, this source map never depends on
             // a business website retaining its address. Check OSM website tags
             // lazily and at most once/day for a bubble the user actually opens.
@@ -3702,6 +3729,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }.start()
             }
         }
+        if(o.id.startsWith("saved_")) actionRow("CLOSE" to {popup.dismiss()})
         val tail=ObjectiveBubbleTail(this).apply {
             pointingUp=false
             minimumHeight=dp(11)
@@ -5257,12 +5285,11 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun applyExpeditionStyle(button:Button,selected:Boolean=false) {
         button.setTextColor(if(selected)ExpeditionThemes.current.light else sand)
-        button.setTypeface(Typeface.SERIF,Typeface.BOLD)
+        button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))
         button.background=GradientDrawable().apply {
-            cornerRadius=dp(6).toFloat()
-            setColor(if(selected)ExpeditionThemes.current.raised else ExpeditionThemes.current.surface)
-            setStroke(dp(1),if(ExpeditionThemes.current.id=="MILITARY")
-                Color.rgb(151,125,76) else ExpeditionThemes.current.gold)
+            cornerRadius=dp(7).toFloat()
+            setColor(if(selected)ExpeditionThemes.current.raised else ExpeditionThemes.current.moss)
+            if(selected)setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold,125))
         }
     }
 
@@ -5273,7 +5300,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=GradientDrawable().apply {
                 cornerRadius=dp(12).toFloat()
                 setColor(ExpeditionThemes.current.surface)
-                setStroke(dp(1),ExpeditionThemes.current.gold)
+                setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold))
             }
             setPadding(dp(11),dp(10),dp(11),dp(10))
         }
@@ -5397,7 +5424,7 @@ class MainActivity : Activity(), SensorEventListener {
                         background=GradientDrawable().apply {
                             cornerRadius=dp(8).toFloat()
                             setColor(palette.surface)
-                            setStroke(dp(if(selected)3 else 1),palette.gold)
+                            if(selected)setStroke(uiStroke(),subtleOutline(palette.gold,150))
                         }
                         setOnClickListener {
                             if(!selected) {
@@ -5928,6 +5955,10 @@ class MainActivity : Activity(), SensorEventListener {
         android.location.Location.distanceBetween(a.latitude, a.longitude, b.latitude, b.longitude, out)
         return out[0]
     }
+    private fun uiStroke():Int =
+        (.55f*resources.displayMetrics.density+.5f).toInt().coerceAtLeast(1)
+    private fun subtleOutline(color:Int,alpha:Int=95):Int =
+        (color and 0x00ffffff) or (alpha.coerceIn(0,255) shl 24)
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun label(t: String, size: Int, color: Int) = TextView(this).apply {
         text = t; textSize = size.toFloat(); setTextColor(color); gravity = Gravity.CENTER_VERTICAL
@@ -5945,9 +5976,8 @@ class MainActivity : Activity(), SensorEventListener {
         minimumWidth=0
         setPadding(dp(6),dp(3),dp(6),dp(3))
         background=GradientDrawable().apply {
-            cornerRadius=dp(12).toFloat()
-            setColor(ExpeditionThemes.current.surface)
-            setStroke(dp(1),ExpeditionThemes.current.raised)
+            cornerRadius=dp(7).toFloat()
+            setColor(ExpeditionThemes.current.moss)
         }
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {

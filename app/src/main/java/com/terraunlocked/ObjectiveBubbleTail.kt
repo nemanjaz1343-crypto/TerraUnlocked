@@ -26,7 +26,7 @@ internal class ObjectiveBubbleTail(context:Context):View(context) {
             color=Color.rgb(25,34,27);style=Paint.Style.FILL
         }
         canvas.drawPath(triangle,ink)
-        ink.color=Color.rgb(195,160,93);ink.style=Paint.Style.STROKE;ink.strokeWidth=1*d
+        ink.color=Color.argb(95,195,160,93);ink.style=Paint.Style.STROKE;ink.strokeWidth=.55f*d
         canvas.drawPath(triangle,ink)
     }
 }
