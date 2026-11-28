@@ -561,8 +561,6 @@ class MainActivity : Activity(), SensorEventListener {
             "TRANSPORT" to listOf(
                 "METRO" to "Ⓜ  METRO",
                 "TAXI" to "▣  TAXI (${taxiStands.size})"),
-            "MAP REFERENCE" to listOf(
-                "GRID" to "GRID / A-H · 1-6"),
             "PATH INTELLIGENCE" to listOf(
                 "ESTIMATES" to "⌁  PATH ESTIMATES"),
             "PERSONAL" to listOf(
@@ -1401,6 +1399,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(::followButton.isInitialized)followButton.text="LOCATE ○"
             }).apply {
             setTileSource(TileSourceFactory.MAPNIK)
+            if(ExpeditionThemes.current.id=="VICE_CITY") overlayManager.tilesOverlay.setColorFilter(viceCityMapFilter())
             setMaxZoomLevel((TileSourceFactory.MAPNIK.maximumZoomLevel+2).coerceAtMost(22).toDouble())
             setMultiTouchControls(true)
             setBuiltInZoomControls(false)
@@ -2022,6 +2021,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 drawnObjectiveTargets=rendered
+                if(rendered.any{it.category.startsWith("EVENT_")}) mapView.postInvalidateDelayed(100L)
             }
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(!objectiveStore.enabled || mode!="VIEW")return false
@@ -2353,10 +2353,7 @@ class MainActivity : Activity(), SensorEventListener {
         })
         val mapArea=FrameLayout(this)
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
-        tacticalGrid=TacticalGridView(this).apply{
-            visibility=if(layerVisible("GRID"))View.VISIBLE else View.GONE
-        }
-        mapArea.addView(tacticalGrid,FrameLayout.LayoutParams(-1,-1))
+        // Tactical grid temporarily disabled.
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
         val measureBar=LinearLayout(this).apply {
@@ -4840,9 +4837,9 @@ class MainActivity : Activity(), SensorEventListener {
             return spinner
         }
         heading("1 / YOUR STYLE")
-        val styleIds=listOf("MILITARY","EXPLORER","CIVIL")
-        val style=choices(listOf("TACTICAL","EXPLORER","CIVIL"),when(ExpeditionThemes.current.id){
-            "EXPLORER"->"EXPLORER";"CIVIL"->"CIVIL";else->"TACTICAL"
+        val styleIds=listOf("MILITARY","EXPLORER","CIVIL","VICE_CITY")
+        val style=choices(listOf("TACTICAL","EXPLORER","CIVIL","VICE CITY"),when(ExpeditionThemes.current.id){
+            "EXPLORER"->"EXPLORER";"CIVIL"->"CIVIL";"VICE_CITY"->"VICE CITY";else->"TACTICAL"
         })
         heading("2 / WHAT INTERESTS YOU?")
         val checks=DiscoveryPreferences.interests.map{(id,name)->
@@ -5518,6 +5515,11 @@ class MainActivity : Activity(), SensorEventListener {
                 dialog.dismiss()
             }.setNegativeButton("CANCEL",null).show()
     }
+    private fun viceCityMapFilter() = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+        -.15f,-.22f,-.20f,0f,155f,
+        -.32f,-.35f,.28f,0f,120f,
+        -.15f,-.22f,-.05f,0f,170f,
+        0f,0f,0f,1f,0f))
     private fun applyMapSource(index:Int) {
         val source=when(index) {
             1 -> TileSourceFactory.OpenTopo
@@ -5525,6 +5527,7 @@ class MainActivity : Activity(), SensorEventListener {
             else -> TileSourceFactory.MAPNIK
         }
         map.setTileSource(source)
+        if(ExpeditionThemes.current.id=="VICE_CITY") map.overlayManager.tilesOverlay.setColorFilter(viceCityMapFilter())
         val maxZoom=(source.maximumZoomLevel+2).coerceAtMost(22).toDouble()
         map.setMaxZoomLevel(maxZoom)
         if(map.zoomLevelDouble>maxZoom)map.controller.setZoom(maxZoom)
