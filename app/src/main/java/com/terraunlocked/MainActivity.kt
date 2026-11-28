@@ -1092,6 +1092,9 @@ class MainActivity : Activity(), SensorEventListener {
         fogOverlay.showRoute=getSharedPreferences(
             "terra_display_options_v1",Context.MODE_PRIVATE)
             .getBoolean("route_enabled",false)
+        fogOverlay.opacity=MistPolicy.restore(getSharedPreferences(
+            "terra_display_options_v1",Context.MODE_PRIVATE)
+            .getInt("mist_opacity",MistPolicy.DEFAULT))
         map.overlays.add(fogOverlay)
         val hasInitialPosition=restoreLastKnownFix()
         if(hasInitialPosition &&
@@ -5487,7 +5490,10 @@ class MainActivity : Activity(), SensorEventListener {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
                     "MIST  ${fogOverlay.opacity}" to {
-                        fogOverlay.opacity=if(fogOverlay.opacity>=235)125 else fogOverlay.opacity+35;refresh()
+                        fogOverlay.opacity=MistPolicy.next(fogOverlay.opacity)
+                        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                            .edit().putInt("mist_opacity",fogOverlay.opacity).apply()
+                        refresh()
                     },
                     "MARKERS  ${if(fogOverlay.showCheckpoints) "ON" else "OFF"}" to {
                         fogOverlay.showCheckpoints=!fogOverlay.showCheckpoints;refresh()
@@ -5579,7 +5585,7 @@ class MainActivity : Activity(), SensorEventListener {
                     })
                 }
                 optionGrid.addView(themes)
-                optionGrid.addView(label("MILITARY: OLIVE / BRASS   •   EXPLORER: PINE / GOLD   •   CIVIL: NAVY / COPPER",9,sage).apply {
+                optionGrid.addView(label("MILITARY: OLIVE / BRASS   •   EXPLORER: PINE / GOLD   •   CIVIL: DUBAI SAND / CHAMPAGNE",9,sage).apply {
                     setPadding(dp(4),dp(2),dp(2),dp(5))
                     maxLines=2
                 })

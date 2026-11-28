@@ -5,8 +5,8 @@ import android.graphics.Color
 
 /**
  * Small, coherent UI palettes: retain the original military look as default.
- * Explorer is deep pine + warm brass/parchment; Civil is urban navy + cyan
- * balanced by copper. Values are in-app designs informed by palette references,
+ * Explorer is deep pine + warm brass/parchment; Civil is Dubai sandstone,
+ * warm greige, champagne and muted bronze. Values are in-app designs,
  * not color assets downloaded from third-party sites.
  */
 internal object ExpeditionThemes {
@@ -30,9 +30,9 @@ internal object ExpeditionThemes {
         rgb(0x334337),rgb(0x849A87),rgb(0x293B31),
         rgb(0x4B4632),rgb(0xADC7AA),rgb(0x1B3027),rgb(0xD4A66B))
     val civil=Palette("CIVIL","Civil",
-        rgb(0x142735),rgb(0x82BDD5),rgb(0xEFF4F7),
-        rgb(0x2B4352),rgb(0x94AAB7),rgb(0x203745),
-        rgb(0x365366),rgb(0xB8CFD8),rgb(0x1A3141),rgb(0xE6A066))
+        rgb(0x302B27),rgb(0xD9BC94),rgb(0xF5EBDE),
+        rgb(0x494039),rgb(0xA69889),rgb(0x3C342E),
+        rgb(0x655444),rgb(0xD1BEA9),rgb(0x352F29),rgb(0xE0B890))
     private val all=listOf(military,explorer,civil)
     var current:Palette=military
         private set

@@ -10,12 +10,12 @@ class ExpeditionWordingTest {
         assertEquals("DISCOVERIES",ExpeditionWording.forId("EXPLORER").heading)
         assertEquals("DISCOVERY",ExpeditionWording.forId("EXPLORER").single)
         assertEquals("TASKS",ExpeditionWording.forId("CIVIL").heading)
-        assertEquals("ITINERARY",ExpeditionWording.forId("CIVIL").journey)
+        assertEquals("ADVENTURE",ExpeditionWording.forId("CIVIL").journey)
     }
     @Test fun missionAndOperationHeadingsAreDistinctInEveryTheme() {
         assertEquals("OPERATIONS",ExpeditionWording.military.journeyHeading)
         assertEquals("EXPEDITIONS",ExpeditionWording.explorer.journeyHeading)
-        assertEquals("ITINERARIES",ExpeditionWording.civil.journeyHeading)
+        assertEquals("ADVENTURE",ExpeditionWording.civil.journeyHeading)
         listOf(ExpeditionWording.military,ExpeditionWording.explorer,ExpeditionWording.civil).forEach {
             assertNotEquals(it.plural,it.journeyHeading)
         }

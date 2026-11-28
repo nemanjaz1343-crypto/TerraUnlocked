@@ -30,7 +30,7 @@ class DiscoveryFogOverlay(
         while(pulses.size>6)pulses.removeFirst()
     }
     var fogVisible = true
-    var opacity = 205
+    var opacity = MistPolicy.DEFAULT
     var showRoute = false
     var showCheckpoints = true
     var backtrack = false

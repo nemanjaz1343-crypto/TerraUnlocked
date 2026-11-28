@@ -18,7 +18,7 @@ internal object ExpeditionWording {
         val journeyHeading:String get()=when(journey) {
             "OPERATION" -> "OPERATIONS"
             "EXPEDITION" -> "EXPEDITIONS"
-            "ITINERARY" -> "ITINERARIES"
+            "ADVENTURE" -> "ADVENTURE"
             else -> journey
         }
     }
@@ -29,7 +29,7 @@ internal object ExpeditionWording {
         "DISCOVERIES","DISCOVERY","DISCOVERIES","EXPEDITION",
         "EXPLORER'S LOG","WAYPOINTS","EXPLORATION STATS","FOLLOW")
     val civil=Terms(
-        "TASKS","TASK","TASKS","ITINERARY",
+        "TASKS","TASK","TASKS","ADVENTURE",
         "NOTES","SAVED PLACES","ACTIVITY","START")
     fun forId(id:String?):Terms=when(id) {
         "EXPLORER"->explorer
