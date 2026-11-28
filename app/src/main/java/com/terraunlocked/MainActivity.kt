@@ -2304,10 +2304,13 @@ class MainActivity : Activity(), SensorEventListener {
                         canvas.drawCircle(px.x.toFloat(),px.y.toFloat(),
                             dp(18)+dp(10)*phase,pulsePaint)
                     }
+                    val quiet=items.none{EventPolicy.imminent(it,now)} && appliedMapLight.contains("false")
+                    val saved=if(quiet)canvas.saveLayerAlpha(px.x- dp(70).toFloat(),px.y-dp(70).toFloat(),px.x+dp(70).toFloat(),px.y+dp(70).toFloat(),185) else -1
                     markerArt.draw(canvas,px.x.toFloat(),px.y.toFloat(),
                         items.first().category,false,false,false,
                         if(items.size>1)items.size.toString()+" events"
                         else if(items.any{EventPolicy.imminent(it,now)})"WITHIN 24H" else null)
+                    if(saved>=0)canvas.restoreToCount(saved)
                 }
                 if(pulseVisible && mapView.isShown && hasWindowFocus())
                     mapView.postInvalidateDelayed(200L)
@@ -5479,7 +5482,7 @@ class MainActivity : Activity(), SensorEventListener {
         Thread {
             val result=runCatching {
                 val url="https://api.open-meteo.com/v1/forecast?latitude="+latitude+
-                    "&longitude="+longitude+"&current=temperature_2m"
+                    "&longitude="+longitude+"&current=temperature_2m,weather_code"
                 val conn=(java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout=8000;readTimeout=8000
                     setRequestProperty("User-Agent","TerraUnlocked/Android")
@@ -5487,11 +5490,13 @@ class MainActivity : Activity(), SensorEventListener {
                 try {
                     if(conn.responseCode!=200)throw java.io.IOException("Weather unavailable")
                     org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-                        .getJSONObject("current").getDouble("temperature_2m")
+                        .getJSONObject("current").let{it.getDouble("temperature_2m") to it.optInt("weather_code",0)}
                 } finally {conn.disconnect()}
             }
             runOnUiThread {
-                result.onSuccess {temperature->
+                result.onSuccess {(temperature,code)->
+                    atmosphereWeather=if(code>=45)1 else 0
+                    applyAdaptiveMapStyle()
                     if(!temperature.isFinite())return@onSuccess
                     val rounded=kotlin.math.round(temperature).toInt()
                     weatherPrefs.edit().putInt("last_temperature",rounded).apply()
@@ -5517,6 +5522,7 @@ class MainActivity : Activity(), SensorEventListener {
                 dialog.dismiss()
             }.setNegativeButton("CANCEL",null).show()
     }
+    private var atmosphereWeather=0
     private var appliedMapLight=""
     private fun mapLightMode()=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getString("map_light","AUTO")?:"AUTO"
     private fun chooseMapLightMode(){
@@ -5537,10 +5543,11 @@ class MainActivity : Activity(), SensorEventListener {
                 else (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
         val theme=ExpeditionThemes.current.id
-        val key=theme+night
+        val key=theme+night+atmosphereWeather
         if(!force && appliedMapLight==key)return
         appliedMapLight=key
-        val filter=if(!night)null else if(theme=="VICE_CITY")viceCityMapFilter() else {
+        if(::fogOverlay.isInitialized)fogOverlay.setAtmosphere(night)
+        val filter=if(!night && atmosphereWeather==0)null else if(!night)android.graphics.ColorMatrixColorFilter(floatArrayOf(.94f,0f,0f,0f,0f,0f,.96f,0f,0f,0f,0f,0f,1f,0f,3f,0f,0f,0f,1f,0f)) else if(theme=="VICE_CITY")viceCityMapFilter() else {
             val offsets=when(theme){
                 "EXPLORER"->floatArrayOf(174f,194f,199f)
                 "CIVIL"->floatArrayOf(188f,190f,208f)
