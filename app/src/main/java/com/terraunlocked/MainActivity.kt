@@ -909,6 +909,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(distance[0]>maxOf(11f,fogOverlay.positionAccuracy*.85f))
                     map.controller.setCenter(point)
             }
+            if(!weak){val speed=intent.getFloatExtra("speed",Float.NaN);if(speed.isFinite())MapMarkerPolicy.moving=if(MapMarkerPolicy.moving)speed>0.6f else speed>1.4f}
             val confidence=intent.getIntExtra("confidence",0)
             if(weak && confidence in 35..64 && accuracy<=65f) {
                 uncertainGps.add(point to observationTime)
@@ -2304,7 +2305,7 @@ class MainActivity : Activity(), SensorEventListener {
                         canvas.drawCircle(px.x.toFloat(),px.y.toFloat(),
                             dp(18)+dp(10)*phase,pulsePaint)
                     }
-                    val quiet=items.none{EventPolicy.imminent(it,now)} && appliedMapLight.contains("false")
+                    val quiet=MapMarkerPolicy.pulseEnabled && items.none{EventPolicy.imminent(it,now)} && !MapMarkerPolicy.night
                     val saved=if(quiet)canvas.saveLayerAlpha(px.x- dp(70).toFloat(),px.y-dp(70).toFloat(),px.x+dp(70).toFloat(),px.y+dp(70).toFloat(),185) else -1
                     markerArt.draw(canvas,px.x.toFloat(),px.y.toFloat(),
                         items.first().category,false,false,false,
@@ -5522,6 +5523,13 @@ class MainActivity : Activity(), SensorEventListener {
                 dialog.dismiss()
             }.setNegativeButton("CANCEL",null).show()
     }
+    private fun toggleAtmosphereOption(key:String){
+        val p=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        val enabled=!p.getBoolean(key,true)
+        p.edit().putBoolean(key,enabled).apply()
+        applyAdaptiveMapStyle(true)
+        status.text=key.replace("_"," ").uppercase()+" / "+if(enabled)"ON" else "OFF"
+    }
     private var atmosphereWeather=0
     private var appliedMapLight=""
     private fun mapLightMode()=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getString("map_light","AUTO")?:"AUTO"
@@ -5542,21 +5550,27 @@ class MainActivity : Activity(), SensorEventListener {
             else->if(pos!=null)!SolarCycle.snapshot(pos.latitude,pos.longitude).isDay
                 else (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
+        MapMarkerPolicy.night=night
+        val options=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        MapMarkerPolicy.focusEnabled=options.getBoolean("focus_mode",true)
+        MapMarkerPolicy.pulseEnabled=options.getBoolean("city_pulse",true)
+        MapMarkerPolicy.lightsEnabled=options.getBoolean("city_lights",true)
         val theme=ExpeditionThemes.current.id
-        val key=theme+night+atmosphereWeather
+        val weather=if(options.getBoolean("weather_atmosphere",true))atmosphereWeather else 0
+        val key=theme+night+weather
         if(!force && appliedMapLight==key)return
         appliedMapLight=key
         if(::fogOverlay.isInitialized)fogOverlay.setAtmosphere(night)
-        val filter=if(!night && atmosphereWeather==0)null else if(!night)android.graphics.ColorMatrixColorFilter(floatArrayOf(.94f,0f,0f,0f,0f,0f,.96f,0f,0f,0f,0f,0f,1f,0f,3f,0f,0f,0f,1f,0f)) else if(theme=="VICE_CITY")viceCityMapFilter() else {
+        val filter=if(!night && weather==0)null else if(!night)android.graphics.ColorMatrixColorFilter(floatArrayOf(.94f,0f,0f,0f,0f,0f,.96f,0f,0f,0f,0f,0f,1f,0f,3f,0f,0f,0f,1f,0f)) else if(theme=="VICE_CITY")viceCityMapFilter() else {
             val offsets=when(theme){
                 "EXPLORER"->floatArrayOf(174f,194f,199f)
                 "CIVIL"->floatArrayOf(188f,190f,208f)
                 else->floatArrayOf(178f,193f,177f)
             }
             android.graphics.ColorMatrixColorFilter(floatArrayOf(
-                -.19f,-.48f,-.08f,0f,offsets[0],
-                -.19f,-.48f,-.08f,0f,offsets[1],
-                -.19f,-.48f,-.08f,0f,offsets[2],
+                -.19f,-.48f,-.08f,0f,offsets[0]-weather*5f,
+                -.19f,-.48f,-.08f,0f,offsets[1]-weather*3f,
+                -.19f,-.48f,-.08f,0f,offsets[2]+weather*5f,
                 0f,0f,0f,1f,0f))
         }
         map.overlayManager.tilesOverlay.setColorFilter(filter)
@@ -6022,6 +6036,10 @@ class MainActivity : Activity(), SensorEventListener {
                 )
                 "DISPLAY"->listOf(
                     "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
+                    "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
+                    "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
+                    "CITY LIGHTS" to {toggleAtmosphereOption("city_lights")},
+                    "WEATHER ATMOSPHERE" to {toggleAtmosphereOption("weather_atmosphere")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
@@ -6761,6 +6779,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onResume()
         if(!::map.isInitialized)return
         map.onResume()
+        MapMarkerPolicy.moving=false
         lastHeadingRotationAt=0L
         lastHeadingSampleAt=0L
         filteredHeading=null
