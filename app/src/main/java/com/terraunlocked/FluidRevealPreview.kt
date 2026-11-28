@@ -38,6 +38,7 @@ internal class FluidRevealPreview {
     private val bufferScale=.5f
     private var screenWidth=0
     private var screenHeight=0
+    private var overscan=0
     private data class Stamp(
         val x:Float,val y:Float,val radius:Float,val at:Long,
         val gradient:RadialGradient,var removed:Float=0f
@@ -63,26 +64,36 @@ internal class FluidRevealPreview {
     private var touchedAt=0L
     val visible:Boolean get()=bitmap!=null
     val isActive:Boolean get()=running
+    val awaitingRaster:Boolean get()=showBitmap && waitingForRaster
     val needsFrame:Boolean get()=running || stamps.isNotEmpty()
 
     fun begin(width:Int,height:Int,renderBase:(Canvas)->Unit,
-        x:Float,y:Float,radius:Float) {
+        x:Float,y:Float,radius:Float,reuse:Boolean=false) {
         if(width<=0||height<=0)return
         screenWidth=width
         screenHeight=height
-        val bw=(width*bufferScale).toInt().coerceAtLeast(1)
-        val bh=(height*bufferScale).toInt().coerceAtLeast(1)
+        // Cover rotated viewport corners as well as north-up.
+        overscan=(maxOf(width,height)/2).coerceAtLeast(1)
+        val bw=((width+overscan*2)*bufferScale).toInt().coerceAtLeast(1)
+        val bh=((height+overscan*2)*bufferScale).toInt().coerceAtLeast(1)
         val old=bitmap
-        if(old==null || old.isRecycled || old.width!=bw || old.height!=bh) {
+        val compatible=old!=null && !old.isRecycled && old.width==bw && old.height==bh
+        val keep=compatible && reuse && showBitmap
+        if(!compatible) {
             old?.recycle()
             bitmap=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888)
             rasterCanvas=bitmap?.let{Canvas(it).apply {
                 scale(bufferScale,bufferScale)
+                translate(overscan.toFloat(),overscan.toFloat())
             }}
         }
-        bitmap?.eraseColor(Color.TRANSPARENT)
-        rasterCanvas?.let(renderBase)
-        stamps.clear()
+        // Consecutive strokes must start with the preceding visible reveal,
+        // not with an old permanent mask that hasn't caught up yet.
+        if(!keep) {
+            bitmap?.eraseColor(Color.TRANSPARENT)
+            rasterCanvas?.let(renderBase)
+            stamps.clear()
+        }
         running=true
         waitingForRaster=false
         rasterReady=false
@@ -174,7 +185,8 @@ internal class FluidRevealPreview {
         advance(now)
         if(!showBitmap)return false
         canvas.drawBitmap(current,null,
-            RectF(0f,0f,screenWidth.toFloat(),screenHeight.toFloat()),bitmapInk)
+            RectF(-overscan.toFloat(),-overscan.toFloat(),
+                screenWidth+overscan.toFloat(),screenHeight+overscan.toFloat()),bitmapInk)
         if(running) {
             val pulse=((now-touchedAt)%600L)/600f
             scanner.color=Color.argb((90f*(1f-pulse)).toInt(), 

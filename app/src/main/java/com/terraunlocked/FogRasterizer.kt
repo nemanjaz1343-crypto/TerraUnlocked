@@ -91,6 +91,8 @@ internal object FogRasterizer {
             val cx=floor(px/cell).toInt()
             val cy=floor(py/cell).toInt()
             for(gx in cx-1..cx+1)for(gy in cy-1..cy+1) {
+                // Dense repeated brush strokes can place thousands of
+                // identical points in a cell; bridges only need local samples.
                 for(index in buckets[gx to gy].orEmpty()) {
                     val previous=data.points[index]
                     val qx=(previous.x+pad)/MASK_DIV
@@ -100,7 +102,9 @@ internal object FogRasterizer {
                         c.drawLine(px,py,qx,qy,bridge)
                 }
             }
-            buckets.getOrPut(cx to cy){ArrayList()}.add(i)
+            val bucket=buckets.getOrPut(cx to cy){ArrayList()}
+            if(bucket.size<24)bucket.add(i)
+            else bucket[i%24]=i
         }
         for(line in data.manualLines) {
             val x=(line.x1+pad)/MASK_DIV
@@ -123,7 +127,8 @@ internal object FogRasterizer {
         val pixels=IntArray(mw*mh)
         bmp.getPixels(pixels,0,mw,0,0,mw,mh)
         val intermediate=IntArray(mw*mh)
-        val blur=(data.radiusPx*.65f/MASK_DIV).toInt().coerceIn(3,16)
+        // A minimum blur of 3 erased tiny reveals completely at wide zoom.
+        val blur=FogCachePolicy.blurRadius(data.radiusPx)
         for(y in 0 until mh) {
             val offset=y*mw
             var sum=0
@@ -164,6 +169,9 @@ internal object FogRasterizer {
 
 /** Pure geometry gates for deciding when a cached mask can be reused. */
 internal object FogCachePolicy {
+    fun blurRadius(radiusPx:Float):Int =
+        (radiusPx*.65f/6f).toInt().coerceIn(0,16)
+
     fun needsFreshRaster(dataChanged:Boolean,zoomDelta:Double,
         shiftX:Float,shiftY:Float,pad:Int):Boolean =
         dataChanged || abs(zoomDelta)>.035 ||

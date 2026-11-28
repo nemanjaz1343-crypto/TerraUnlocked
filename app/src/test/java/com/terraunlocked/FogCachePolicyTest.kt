@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FogCachePolicyTest {
+    @org.junit.Test fun smallRevealsAreNotBlurredAway() {
+        org.junit.Assert.assertEquals(0,FogCachePolicy.blurRadius(4f))
+        org.junit.Assert.assertEquals(1,FogCachePolicy.blurRadius(12f))
+        org.junit.Assert.assertEquals(16,FogCachePolicy.blurRadius(2000f))
+    }
     @Test fun cacheKeepsExistingRasterDuringOrdinaryPanAndPinch() {
         assertFalse(FogCachePolicy.needsFreshRaster(false,.01,40f,-30f,500))
         assertFalse(FogCachePolicy.needsFreshRaster(false,0.0,149f,100f,500))

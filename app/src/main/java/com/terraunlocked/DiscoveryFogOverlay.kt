@@ -102,7 +102,16 @@ class DiscoveryFogOverlay(
     private var lastSignature=""
     private var lastPanElapsed=0L
     private val fluidBrush=FluidRevealPreview()
+    private var brushCamera:BrushCamera?=null
     private var released=false
+
+    private data class BrushCamera(val lat:Double,val lon:Double,val zoom:Double,
+        val angle:Float,val width:Int,val height:Int)
+    private fun brushCamera(map:MapView):BrushCamera {
+        val c=map.mapCenter
+        return BrushCamera(c.latitude,c.longitude,map.zoomLevelDouble,map.mapOrientation,
+            map.width,map.height)
+    }
 
     /** Match raster worker/bitmap lifetime to the Activity, not the process. */
     fun release() {
@@ -124,8 +133,11 @@ class DiscoveryFogOverlay(
     fun beginFluidReveal(map:MapView,x:Float,y:Float) {
         val loc=map.projection.fromPixels(x.toInt(),y.toInt())
         val r=radiusPx(map,loc.latitude,loc.longitude).coerceAtLeast(4f)
+        val camera=brushCamera(map)
+        val reuse=brushCamera==camera
+        brushCamera=camera
         fluidBrush.begin(map.width,map.height,
-            {base->drawCachedFog(base,map)},x,y,r)
+            {base->drawCachedFog(base,map)},x,y,r,reuse)
         map.postInvalidateOnAnimation()
     }
     fun moveFluidReveal(map:MapView,x:Float,y:Float) {
@@ -140,6 +152,8 @@ class DiscoveryFogOverlay(
     }
     fun cancelFluidReveal(map:MapView) {
         fluidBrush.cancel()
+        brushCamera=null
+        if(lastSignature=="" || organicMask==null)scheduleRaster(30L)
         map.postInvalidateOnAnimation()
     }
 
@@ -165,6 +179,10 @@ class DiscoveryFogOverlay(
     fun onMapPanned() {
         lastPanElapsed=android.os.SystemClock.uptimeMillis()
         val map=activeMap
+        if(map!=null && brushCamera!=null && brushCamera!=brushCamera(map)) {
+            fluidBrush.cancel()
+            brushCamera=null
+        }
         val urgent=if(map!=null && organicMask!=null) {
             val bounds=cachedBounds(map)
             val margin=(minOf(map.width,map.height)*.16f).coerceAtLeast(65f)
@@ -173,9 +191,8 @@ class DiscoveryFogOverlay(
                 bounds.bottom<map.height+margin ||
                 kotlin.math.abs(map.zoomLevelDouble-cachedZoom)>.12
         }else true
-        if(urgent) {
-            if(inFlightBuilds==0)scheduleRaster(35L)
-        } else scheduleRaster(170L)
+        if(urgent)scheduleRaster(35L)
+        else scheduleRaster(170L)
     }
 
     /** History import, time-machine or brush committed: use the same debounce. */
@@ -202,9 +219,12 @@ class DiscoveryFogOverlay(
         // until movement settles. Preserve 60Hz gesture responsiveness.
         pendingBuild=false
         nextBuildAt=0L
-        if(fluidBrush.isActive ||
-            (organicMask!=null &&
-                android.os.SystemClock.uptimeMillis()-lastPanElapsed<100L)) {
+        // At most ONE snapshot in flight. A newer data revision requests
+        // another pass after completion; never queue a backlog of stale bitmaps.
+        if(inFlightBuilds>0)return
+        if(fluidBrush.isActive)return
+        if(organicMask!=null && !fluidBrush.awaitingRaster &&
+            android.os.SystemClock.uptimeMillis()-lastPanElapsed<100L) {
             scheduleRaster(115L)
             return
         }
@@ -247,13 +267,16 @@ class DiscoveryFogOverlay(
                 i>0 && lastIndex==i-1 && canJoin(points,i)))
             lastIndex=i
         }
-        val lines=manual.map{seg->
+        val lines=manual.mapNotNull{seg->
+            if(maxOf(seg.aLat,seg.bLat)<minLat || minOf(seg.aLat,seg.bLat)>maxLat ||
+                (canCullLongitude && (maxOf(seg.aLon,seg.bLon)<lonMin ||
+                    minOf(seg.aLon,seg.bLon)>lonMax)))return@mapNotNull null
             val a=toPoint(map,seg.aLat,seg.aLon)
             val b=toPoint(map,seg.bLat,seg.bLon)
             FogProjectedLine(a.x.toFloat(),a.y.toFloat(),
                 b.x.toFloat(),b.y.toFloat())
         }
-        val request=++generation
+        val request=generation
         inFlightBuilds++
         val snapshot=FogRasterInput(w,h,pad,radius,projected,lines)
         rasterWorker.execute {
@@ -263,11 +286,13 @@ class DiscoveryFogOverlay(
                 if(released || request!=generation) {
                     raster?.mask?.recycle()
                     raster?.route?.recycle()
+                    if(!released)scheduleRaster(20L)
                     return@post
                 }
                 if(raster==null) {
                     // Keep the previous bitmap; don't block the map if
                     // allocation fails or Android is low on memory.
+                    scheduleRaster(750L)
                     return@post
                 }
                 val priorMask=organicMask
@@ -284,7 +309,16 @@ class DiscoveryFogOverlay(
                 cachedOrigin=origin
                 cachedOriginPixel=projectedOrigin
                 cachedShiftX=0f;cachedShiftY=0f
-                activeMap?.postInvalidateOnAnimation()
+                activeMap?.let { current ->
+                    current.postInvalidateOnAnimation()
+                    // A pan or zoom that occurred during this worker pass
+                    // may need a replacement even when history is unchanged.
+                    val currentCenter=current.mapCenter
+                    if(kotlin.math.abs(current.zoomLevelDouble-zoom)>.035 ||
+                        currentCenter.latitude!=origin.latitude ||
+                        currentCenter.longitude!=origin.longitude)
+                        scheduleRaster(75L)
+                }
             }
         }
     }
@@ -349,9 +383,14 @@ class DiscoveryFogOverlay(
         val existingSegments=segments()
         val last=points.lastOrNull()
         val end=existingSegments.lastOrNull()
-        val signature="${canvas.width}:${canvas.height}:${points.size}:"+
+        val signature="${mapView.width}:${mapView.height}:${points.size}:"+
             "${last?.latitude}:${last?.longitude}:${last?.timestamp}:"+
             "${existingSegments.size}:${end?.aLat}:${end?.bLon}:$radiusMeters"
+        // Screen-space brush is only valid for the camera that created it.
+        if(brushCamera!=null && brushCamera!=brushCamera(mapView)) {
+            fluidBrush.cancel()
+            brushCamera=null
+        }
         if(signature!=lastSignature) {
             lastSignature=signature
             generation++

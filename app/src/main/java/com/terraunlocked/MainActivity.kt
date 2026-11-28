@@ -544,7 +544,7 @@ class MainActivity : Activity(), SensorEventListener {
             // Suppress tiny recentering jumps to avoid repeated expensive tile/fog redraws.
             if(!weak || fogOverlay.currentPosition==null)fogOverlay.currentPosition=point
             fogOverlay.positionAccuracy=intent.getFloatExtra("accuracy",0f)
-            if(followUser && !weak) {
+            if(followUser && !weak && !MapTouchPolicy.drawsWithRawTouch(mode)) {
                 val viewCenter=map.mapCenter
                 val distance=FloatArray(1)
                 android.location.Location.distanceBetween(viewCenter.latitude,viewCenter.longitude,
@@ -856,7 +856,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val position=GeoPoint(loc.latitude,loc.longitude)
                 fogOverlay.currentPosition=position
                 fogOverlay.positionAccuracy=loc.accuracy
-                if(followUser) map.controller.animateTo(position)
+                if(followUser && !MapTouchPolicy.drawsWithRawTouch(mode)) map.controller.animateTo(position)
                 refresh()
                 val saved=lastSavedLocation
                 val secondsSinceSaved=if(saved!=null) (loc.elapsedRealtimeNanos-saved.elapsedRealtimeNanos)/1e9 else 0.0
@@ -1284,8 +1284,16 @@ class MainActivity : Activity(), SensorEventListener {
                 val distance=gap(previous,point)
                 if(distance<.4f)return
                 val stride=(radius*.28f).coerceAtLeast(1.5f)
-                val remaining=(1800-brushPreview.size).coerceAtLeast(0)
-                if(remaining==0)return
+                // Keep the end of long strokes instead of silently dropping
+                // all samples after the original fixed-size cap.
+                if(brushPreview.size>=1800) {
+                    val last=brushPreview.last()
+                    val compact=brushPreview.filterIndexed{index,_->index%2==0}
+                    brushPreview.clear()
+                    brushPreview.addAll(compact)
+                    if(brushPreview.last()!=last)brushPreview.add(last)
+                }
+                val remaining=1800-brushPreview.size
                 val steps=kotlin.math.ceil(distance/stride).toInt()
                     .coerceIn(1,minOf(remaining,250))
                 for(i in 1..steps) {
@@ -1419,6 +1427,9 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 if (mode == "PAINT") {
                     if(event.actionMasked==MotionEvent.ACTION_DOWN) {
+                        // Freeze the camera before creating the brush's projected bitmap.
+                        followUser=false
+                        if(::followButton.isInitialized)followButton.text="LOCATE ○"
                         paintStart=geo
                         paintStarted=false
                         strokeLast=null
@@ -2160,6 +2171,11 @@ class MainActivity : Activity(), SensorEventListener {
         fun chooseMark(next:String) {
             fogOverlay.cancelFluidReveal(map)
             mode=next
+            if(MapTouchPolicy.drawsWithRawTouch(next)) {
+                followUser=false
+                map.controller.stopAnimation(false)
+                if(::followButton.isInitialized)followButton.text="LOCATE ○"
+            }
             pending.clear();lasso.clear();lassoFinished=false
             confirmButton.visibility=View.GONE
             palette.selected=when(next){"PATH"->2;"PAINT"->3;"LASSO"->4;else->-1}
@@ -2234,6 +2250,10 @@ class MainActivity : Activity(), SensorEventListener {
             controls.gpsSearching=tracking && fogOverlay.currentPosition==null
         }
         followButton.setOnClickListener {
+            if(MapTouchPolicy.drawsWithRawTouch(mode)) {
+                status.text="FINISH DRAWING / SWITCH TO VIEW TO LOCATE"
+                return@setOnClickListener
+            }
             followUser=true
             val age=System.currentTimeMillis()-lastKnownFixTime
             val fresh=lastKnownFixTime>0L && age in 0L..120000L
@@ -5747,6 +5767,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun toggleHeadingLock() {
+        if(MapTouchPolicy.drawsWithRawTouch(mode)) {
+            status.text="FINISH DRAWING / SWITCH TO VIEW TO CHANGE ROTATION"
+            return
+        }
         mapRotationMode=mapRotationMode.next(compassEnabled)
         lastHeadingRotationAt=0L
         getSharedPreferences("terra_map_orientation_v1",Context.MODE_PRIVATE)
@@ -5760,9 +5784,11 @@ class MainActivity : Activity(), SensorEventListener {
             MapRotationMode.COMPASS -> {
                 followUser=true
                 if(::followButton.isInitialized)followButton.text="LOCATE ●"
-                fogOverlay.currentPosition?.let{map.controller.setCenter(it)}
+                if(!MapTouchPolicy.drawsWithRawTouch(mode)) {
+                    fogOverlay.currentPosition?.let{map.controller.setCenter(it)}
+                    latestTrueHeading?.let{applyMapAngle(MapHeadingPolicy.headingUpOrientation(it))}
+                }
                 filteredHeading=latestTrueHeading
-                latestTrueHeading?.let{applyMapAngle(MapHeadingPolicy.headingUpOrientation(it))}
                 status.text="COMPASS FOLLOW / MAP FOLLOWS YOUR DIRECTION"
             }
             MapRotationMode.FREE -> {
@@ -5828,7 +5854,7 @@ class MainActivity : Activity(), SensorEventListener {
             expeditionHeader?.bearing=degrees
         }
         fogOverlay.northAzimuth=smooth
-        if(headingUp) {
+        if(headingUp && !MapTouchPolicy.drawsWithRawTouch(mode)) {
             val target=MapHeadingPolicy.headingUpOrientation(smooth)
             if(MapHeadingPolicy.shouldRender(map.mapOrientation,target,now-lastHeadingRotationAt)) {
                 lastHeadingRotationAt=now
