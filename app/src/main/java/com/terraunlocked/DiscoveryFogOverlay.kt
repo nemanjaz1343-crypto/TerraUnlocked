@@ -465,12 +465,12 @@ class DiscoveryFogOverlay(
                     "CHECKPOINT"->"⚑";"MEMORY"->"✎";"PHOTO"->"▣";"VOICE"->"◉";"CAMP"->"▲";else->"◆"
                 } else note.icon
                 val iconPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color=MapMarkerPolicy.fade(Color.WHITE,.82f); textSize=29f; textAlign=Paint.Align.CENTER
+                    color=MapMarkerPolicy.passive(Color.WHITE,.82f); textSize=29f; textAlign=Paint.Align.CENTER
                     typeface=android.graphics.Typeface.DEFAULT_BOLD
                     setShadowLayer(3f,0f,1f,Color.BLACK)
                 }
                 canvas.drawCircle(p.x.toFloat(),p.y.toFloat(),18f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color=Color.argb(158,25,36,30)
+                    color=MapMarkerPolicy.passive(Color.rgb(25,36,30),.62f)
                 })
                 canvas.drawText(symbol,p.x.toFloat(),p.y+10f,iconPaint)
                 currentPosition?.let { origin ->
@@ -479,10 +479,10 @@ class DiscoveryFogOverlay(
                         note.latitude,note.longitude,result)
                     val distance=if(result[0]<1000) "${result[0].toInt()} m" else "%.1f km".format(result[0]/1000f)
                     val badge=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color=Color.argb(155,28,41,33)
+                        color=MapMarkerPolicy.passive(Color.rgb(28,41,33),.61f)
                     }
                     val text=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color=MapMarkerPolicy.fade(Color.rgb(238,224,180),.82f);textSize=24f
+                        color=MapMarkerPolicy.passive(Color.rgb(238,224,180),.82f);textSize=24f
                         textAlign=Paint.Align.CENTER;typeface=android.graphics.Typeface.DEFAULT_BOLD
                     }
                     val width=text.measureText(distance)+24f

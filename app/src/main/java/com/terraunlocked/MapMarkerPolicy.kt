@@ -1,5 +1,10 @@
 package com.terraunlocked
 internal object MapMarkerPolicy {
+    const val DEFAULT_OPACITY=82
+    var iconOpacity:Int=DEFAULT_OPACITY
+        set(value){field=value.coerceIn(10,100)}
+    fun passive(color:Int,baseline:Float=.82f):Int =
+        fade(color,(baseline/.82f*iconOpacity/100f).coerceIn(0f,1f))
     fun foodVisible(zoom:Double)=zoom>=13.5
     fun spacing(zoom:Double,food:Boolean):Int=if(food) {
         if(zoom>=16.0)24 else 32

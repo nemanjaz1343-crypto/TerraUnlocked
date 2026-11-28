@@ -1,0 +1,2 @@
+# Event catalog
+The app reads app/src/main/assets/dubai-events.json from the public repository and uses a bundled fallback. Add or revise factual event records after checking organizer/ticket listings and permission to reuse data. `expires` is a display cutoff, not a claim about the exact end time. No Instagram/Facebook automated collection is enabled. Authorized provider feeds can be integrated separately; never commit API keys. Dates are offset-qualified. Preserve source links and remove cancelled events.

@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 
 internal data class TerraEvent(val id:String,val title:String,val category:String,
     val lat:Double,val lon:Double,val start:Long,val end:Long,val dateLabel:String,
-    val venue:String,val price:String,val url:String)
+    val venue:String,val price:String,val url:String,val source:String="Ticketmaster")
 
 internal object EventPolicy {
     val categories=setOf("EVENT_DJ","EVENT_CONCERT","EVENT_OTHER")

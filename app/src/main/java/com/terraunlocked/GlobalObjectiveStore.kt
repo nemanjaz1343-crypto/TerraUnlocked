@@ -135,9 +135,10 @@ internal class GlobalObjectiveStore(context:Context) {
         }
         val collected=ArrayList<GlobalObjectiveItem>()
         for(cell in cells.values.sortedByDescending{it.updated})for(item in cell.items) {
-            if(item.tier>tier)continue
             val o=item.objective
-            if(FoodPricePolicy.isFood(o.category) && !MapMarkerPolicy.foodVisible(zoom))continue
+            if(FoodPricePolicy.isFood(o.category)) {
+                if(!MapMarkerPolicy.foodVisible(zoom))continue
+            } else if(item.tier>tier)continue
             if(GlobalObjectivePolicy.distanceMetres(lat,lon,
                     o.latitude,o.longitude)<range)
                 collected.add(item)
@@ -216,12 +217,33 @@ internal class GlobalObjectiveStore(context:Context) {
                     conn.outputStream.use{it.write(payload.toByteArray(Charsets.UTF_8))}
                     if(conn.responseCode!=200)
                         throw java.io.IOException("Overpass ${conn.responseCode}")
-                    body=conn.inputStream.bufferedReader(Charsets.UTF_8).use{
+                    val candidate=conn.inputStream.bufferedReader(Charsets.UTF_8).use{
                         it.readText()
                     }
+                    val parsed=JSONObject(candidate)
+                    if(parsed.optString("remark").isNotBlank() ||
+                        parsed.optJSONArray("elements")==null)
+                        throw java.io.IOException("Incomplete OSM response")
+                    body=candidate
                 } finally {conn.disconnect()}
                 break
-            } catch(error:Exception){last=error}
+            } catch(error:Exception){
+                last=error
+                if(foodOnly)try{
+                    val fallback=URL(host+"?"+payload).openConnection() as HttpURLConnection
+                    try{
+                        fallback.connectTimeout=7000;fallback.readTimeout=24000
+                        fallback.setRequestProperty("User-Agent","TerraUnlocked Global Objectives")
+                        if(fallback.responseCode!=200)throw java.io.IOException("Overpass HTTP "+fallback.responseCode)
+                        val candidate=fallback.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()}
+                        val parsed=JSONObject(candidate)
+                        if(parsed.optString("remark").isNotBlank() || parsed.optJSONArray("elements")==null)
+                            throw java.io.IOException("Incomplete OSM response")
+                        body=candidate
+                    }finally{fallback.disconnect()}
+                    break
+                }catch(other:Exception){last=other}
+            }
         }
         val response=body?:throw java.io.IOException("OSM objectives unavailable",last)
         val parsed=JSONObject(response)

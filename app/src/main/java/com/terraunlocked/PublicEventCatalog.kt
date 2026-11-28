@@ -1,0 +1,49 @@
+package com.terraunlocked
+import android.content.Context
+import org.json.JSONObject
+import java.net.URL
+import java.net.HttpURLConnection
+import java.time.OffsetDateTime
+
+/** Link-only curated event facts; feed can be refreshed independently of APK.
+ * No scraping of login-protected sites and no embedded provider credentials. */
+internal class PublicEventCatalog(private val context:Context) {
+    private val prefs=context.getSharedPreferences("terra_public_events_v1",Context.MODE_PRIVATE)
+    @Volatile private var items:List<TerraEvent> = parse(
+        prefs.getString("catalog",null)?:context.assets.open("dubai-events.json").bufferedReader().use{it.readText()})
+    fun current(now:Long=System.currentTimeMillis())=items.filter{EventPolicy.upcoming(it,now)}
+    fun needsRefresh(now:Long)=now-prefs.getLong("checked",0L)>30L*60000L
+    fun refresh():List<TerraEvent> {
+        val conn=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/app/src/main/assets/dubai-events.json").openConnection() as HttpURLConnection
+        val raw=try{
+            conn.connectTimeout=6000;conn.readTimeout=10000
+            if(conn.responseCode!=200)throw java.io.IOException("Event feed HTTP "+conn.responseCode)
+            conn.inputStream.bufferedReader().use{it.readText()}
+        }finally{conn.disconnect()}
+        val data=parse(raw)
+        items=data
+        prefs.edit().putString("catalog",raw).putLong("checked",System.currentTimeMillis()).apply()
+        return current()
+    }
+    companion object {
+        fun parse(raw:String):List<TerraEvent> {
+            val json=JSONObject(raw)
+            require(json.optInt("schema")==1)
+            val arr=json.getJSONArray("events")
+            return (0 until arr.length().coerceAtMost(1000)).mapNotNull{i->
+                val j=arr.optJSONObject(i)?:return@mapNotNull null
+                runCatching{
+                    val start=OffsetDateTime.parse(j.getString("start")).toInstant().toEpochMilli()
+                    val end=OffsetDateTime.parse(j.getString("expires")).toInstant().toEpochMilli()
+                    val lat=j.getDouble("lat");val lon=j.getDouble("lon")
+                    val category=j.getString("category")
+                    val url=j.getString("url")
+                    require(end>start && lat in -90.0..90.0 && lon in -180.0..180.0 &&
+                        category in EventPolicy.categories && url.startsWith("https://"))
+                    TerraEvent(j.getString("id"),j.getString("title"),category,lat,lon,start,end,
+                        j.getString("dateLabel"),j.getString("venue"),j.getString("price"),url,j.getString("source"))
+                }.getOrNull()
+            }.distinctBy{it.id}
+        }
+    }
+}
