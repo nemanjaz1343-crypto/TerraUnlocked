@@ -30,11 +30,9 @@ internal object EventPolicy {
         }
     }
     const val WINDOW_MS=7L*86400000L
-    fun windowEnd(now:Long,zone:ZoneId=ZoneId.systemDefault()):Long=
-        Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(8)
-            .atStartOfDay(zone).toInstant().toEpochMilli()-1L
+    fun windowEnd(now:Long,zone:ZoneId=ZoneId.systemDefault()):Long=now+WINDOW_MS
     fun upcoming(e:TerraEvent,now:Long)=e.end>now &&
-        e.start<=now+WINDOW_MS
+        e.start<=windowEnd(now)
     fun imminent(e:TerraEvent,now:Long)=upcoming(e,now) && e.start<=now+86400000L
     fun geoHash(lat:Double,lon:Double):String {
         val alphabet="0123456789bcdefghjkmnpqrstuvwxyz"
