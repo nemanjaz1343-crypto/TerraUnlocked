@@ -139,29 +139,26 @@ class MainActivity : Activity(), SensorEventListener {
     private var eventRefreshQueued=false
     private var eventMarkers:List<Pair<GeoPoint,List<TerraEvent>>> = emptyList()
     private val eventRefreshTask=Runnable{eventRefreshQueued=false;refreshEvents()}
-    private fun scheduleEventRefresh(delay:Long=700L) {
+    private fun scheduleEventRefresh(delay:Long=800L) {
         if(!::map.isInitialized || isFinishing || isDestroyed)return
-        if(delay==0L){
-            handler.removeCallbacks(eventRefreshTask)
-            eventRefreshQueued=false
-        }
-        if(!eventRefreshQueued){
-            eventRefreshQueued=true
-            handler.postDelayed(eventRefreshTask,delay)
-        }
+        handler.removeCallbacks(eventRefreshTask)
+        eventRefreshQueued=true
+        handler.postDelayed(eventRefreshTask,delay)
     }
     private fun updateEventPlaces() {
         eventPlaces=(publicEvents.current()+liveEventPlaces)
-            .distinctBy{it.title.lowercase().filter{c->c.isLetterOrDigit()}+"_"+it.start/86400000L}
+            .distinctBy{it.title.lowercase().filter{c->c.isLetterOrDigit()}+"_"+it.start/3600000L+"_"+EventPolicy.geoHash(it.lat,it.lon)}
         refresh()
     }
     private fun refreshEvents() {
         updateEventPlaces()
         if(map.zoomLevelDouble<10.0 || EventPolicy.categories.none{layerVisible(it)})return
-        if(offline || eventsLoading)return
         val center=map.mapCenter
         val now=System.currentTimeMillis()
         val region=EventPolicy.geoHash(center.latitude,center.longitude)
+        liveEventPlaces=if(eventStore.configured())eventStore.cached(region) else emptyList()
+        updateEventPlaces()
+        if(offline || eventsLoading)return
         val fetchPublic=now>=publicEventRetryAt && publicEvents.needsRefresh(now)
         val fetchLive=eventStore.configured() && now>=eventRetryAfter && eventStore.needsFetch(region,now)
         if(!fetchPublic && !fetchLive) {
@@ -178,10 +175,13 @@ class MainActivity : Activity(), SensorEventListener {
                 if(isFinishing || isDestroyed)return@post
                 if(publicResult?.isFailure==true)publicEventRetryAt=System.currentTimeMillis()+120000L
                 if(liveResult?.isSuccess==true) {
-                    liveEventPlaces=liveResult.getOrThrow()
+                    val current=map.mapCenter
+                    liveEventPlaces=eventStore.cached(EventPolicy.geoHash(current.latitude,current.longitude))
                     eventRetryAfter=0L
                 } else if(liveResult?.isFailure==true)eventRetryAfter=System.currentTimeMillis()+120000L
                 updateEventPlaces()
+                val current=map.mapCenter
+                if(EventPolicy.geoHash(current.latitude,current.longitude)!=region)scheduleEventRefresh()
             }
         }
     }
