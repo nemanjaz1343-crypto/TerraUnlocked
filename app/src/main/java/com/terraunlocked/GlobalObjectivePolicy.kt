@@ -23,6 +23,18 @@ internal object GlobalObjectivePolicy {
         else->5
     }
 
+    /** Same geographic search radius for marker rendering AND Missions list.
+     * Prevents the old list showing only Dubai when viewing another city.
+     */
+    fun nearbyRadiusMetres(zoom:Double):Double=when {
+        zoom<7.0->21000000.0
+        zoom<9.5->750000.0
+        zoom<11.5->125000.0
+        zoom<13.5->26000.0
+        zoom<15.5->8000.0
+        else->2900.0
+    }
+
     fun cellSize(zoom:Double):Double=when(fetchBand(zoom)) {
         2->.35
         3->.18
