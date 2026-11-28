@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FogCachePolicyTest {
+    @org.junit.Test fun maskEdgesDoNotExtrudeRevealedPixels() {
+        org.junit.Assert.assertEquals(255,FogCachePolicy.edgeFogAlpha(0,0))
+        org.junit.Assert.assertEquals(127,FogCachePolicy.edgeFogAlpha(0,1))
+        org.junit.Assert.assertEquals(0,FogCachePolicy.edgeFogAlpha(0,2))
+        org.junit.Assert.assertEquals(255,FogCachePolicy.edgeFogAlpha(255,1))
+    }
     @org.junit.Test fun smallRevealsAreNotBlurredAway() {
         org.junit.Assert.assertEquals(0,FogCachePolicy.blurRadius(4f))
         org.junit.Assert.assertEquals(1,FogCachePolicy.blurRadius(12f))

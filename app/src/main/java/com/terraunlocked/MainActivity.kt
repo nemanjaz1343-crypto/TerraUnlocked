@@ -115,6 +115,17 @@ class MainActivity : Activity(), SensorEventListener {
             regionalObjectives + globalObjectiveStore.savedObjectives()
                 .filter{it.id in journeyStore.ids()}).distinctBy{it.id}
 
+    private fun visibleJournalNotes():List<FieldNote> {
+        val source=if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!}
+        if(!::map.isInitialized || !::objectiveStore.isInitialized || !objectiveStore.enabled)
+            return source
+        val missions=allObjectives().filter{objectiveVisible(it) && objectiveStore.completed(it.id)}
+        return source.filterNot{note->note.kind=="CHECKPOINT" && missions.any{o->
+            o.name.equals(note.title,true) && GlobalObjectivePolicy.distanceMetres(
+                o.latitude,o.longitude,note.latitude,note.longitude)<100.0
+        }}
+    }
+
     private fun knownObjectives():List<ReconObjective> =
         (allObjectives()+globalObjectiveStore.savedObjectives()+
             GlobalWorldLandmarks.all).distinctBy{it.id}
@@ -618,6 +629,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var attachmentNoteTime:Long?=null
     private var cameraUri:Uri?=null
     private var snapCameraUri:Uri?=null
+    private var snapPhotoFix:android.location.Location?=null
+    private var snapPhotoFixToken:com.google.android.gms.tasks.CancellationTokenSource?=null
     private var snapCaptureKind:String?=null
     private var snapDraft:SnapDraft?=null
     private var snapPickingMap=false
@@ -933,6 +946,14 @@ class MainActivity : Activity(), SensorEventListener {
         savedInstanceState?.getString("objective_camera_uri")?.let { cameraUri=Uri.parse(it) }
         savedInstanceState?.getString("snap_camera_uri")?.let {snapCameraUri=Uri.parse(it)}
         snapCaptureKind=savedInstanceState?.getString("snap_capture_kind")
+        if(savedInstanceState?.containsKey("snap_fix_lat")==true) {
+            snapPhotoFix=android.location.Location("snap").apply{
+                latitude=savedInstanceState.getDouble("snap_fix_lat")
+                longitude=savedInstanceState.getDouble("snap_fix_lon")
+                accuracy=savedInstanceState.getFloat("snap_fix_accuracy")
+                time=savedInstanceState.getLong("snap_fix_time")
+            }
+        }
         val restored=savedInstanceState?.getString("snap_draft_filename")
         val restoredKind=savedInstanceState?.getString("snap_draft_kind")
         if(restored!=null && restoredKind!=null && File(filesDir,restored).isFile)
@@ -1055,7 +1076,7 @@ class MainActivity : Activity(), SensorEventListener {
             {if(historyCutoff==null)records else records.filter{it.timestamp<=historyCutoff!!}},
             {if(historyCutoff==null)demo else emptyList()},
             {if(historyCutoff==null)segments else emptyList()},
-            {if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!}}
+            {visibleJournalNotes()}
         )
         // First install: hide GPS route line, keep map reveal. A user who
         // explicitly enables ROUTE retains their choice after restart.
@@ -1134,7 +1155,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.overlays.add(object : Overlay() {
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW") return false
-                val clicked=notes.asReversed().takeIf{fogOverlay.showCheckpoints}?.firstOrNull { note ->
+                val clicked=visibleJournalNotes().asReversed().takeIf{fogOverlay.showCheckpoints}?.firstOrNull { note ->
                     val p=mapView.projection.toPixels(GeoPoint(note.latitude,note.longitude),Point())
                     kotlin.math.hypot((event.x-p.x).toDouble(),(event.y-p.y).toDouble())<dp(24)
                 }
@@ -1496,8 +1517,8 @@ class MainActivity : Activity(), SensorEventListener {
                 if(shadow)return
                 val painter=markerArt
                 val user=fogOverlay.currentPosition
-                val width=canvas.width.toFloat()
-                val height=canvas.height.toFloat()
+                val width=mapView.width.toFloat()
+                val height=mapView.height.toFloat()
                 val journeyIds=if(mode=="JOURNEY_PLAN")
                     journeyDraft.toList() else journeyStore.ids()
                 // Compass rotation redraws the entire map. Reject far-away
@@ -1512,12 +1533,20 @@ class MainActivity : Activity(), SensorEventListener {
                         .coerceAtLeast(.12)).coerceAtMost(180.0)
                 val activeId=objectiveStore.active
                 val pendingId=pendingObjective?.id
-                val all=allObjectives().filter{it.id==activeId ||
+                val candidates=allObjectives().filter{it.id==activeId ||
                     it.id==pendingId || it.id in journeyIds || (
                         kotlin.math.abs(it.latitude-camera.latitude)<=latRange &&
                         kotlin.math.abs(((it.longitude-camera.longitude+540)%360)-180)
                             <=lonRange)
                 }.filter{objectiveVisible(it)}
+                // Prefer active, planned, completed and original mission IDs
+                // when two catalogs describe the same real-world destination.
+                val ordered=candidates.sortedWith(compareByDescending<ReconObjective>{
+                    it.id==activeId || it.id==pendingId
+                }.thenByDescending{it.id in journeyIds}
+                    .thenByDescending{objectiveStore.completed(it.id)}
+                    .thenBy{it.id.startsWith("osm_")})
+                val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
@@ -1592,8 +1621,8 @@ class MainActivity : Activity(), SensorEventListener {
                             !o.id.startsWith("world_") && !o.id.startsWith("osm_"))
                             return@forEach
                         val spacing=if(mapView.zoomLevelDouble<15.0)dp(66) else dp(43)
-                        if(!selected && !inJourney &&
-                            occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<spacing})
+                        if(occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<
+                                if(selected || inJourney)dp(28) else spacing})
                             return@forEach
                         val distance=user?.let {
                             val m=FloatArray(1)
@@ -1601,7 +1630,7 @@ class MainActivity : Activity(), SensorEventListener {
                             if(m[0]<1000f)"${m[0].toInt()} m" else "%.1f km".format(java.util.Locale.US,m[0]/1000f)
                         }
                         val overlap=occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<dp(43)}
-                        val showDistance=selected || (distance!=null && !overlap && mapView.zoomLevelDouble>=15.5)
+                        val showDistance=!overlap && (selected || (distance!=null && mapView.zoomLevelDouble>=15.5))
                         painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),false,if(showDistance)distance else null)
                         rendered.add(o)
                         if(inJourney) {
@@ -2352,7 +2381,9 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         if(snapDraft!=null) {
-            showSnapPlacement()
+            if(snapDraft?.kind=="PHOTO" && snapPhotoFixToken==null)
+                attachSnapPhotoAutomatically()
+            else if(snapPhotoFixToken==null)showSnapPlacement()
             return
         }
         android.app.AlertDialog.Builder(this)
@@ -2374,6 +2405,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun launchSnapCamera(kind:String) {
         snapCaptureKind=kind
         val video=kind=="VIDEO"
+        snapPhotoFix=if(video)null else recentSnapPhotoFix()
         val collection=if(video)
             android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -2395,6 +2427,7 @@ class MainActivity : Activity(), SensorEventListener {
             val intent=Intent(if(video)android.provider.MediaStore.ACTION_VIDEO_CAPTURE
                 else android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
                 putExtra(android.provider.MediaStore.EXTRA_OUTPUT,uri)
+                clipData=android.content.ClipData.newRawUri("TERRA capture",uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if(video) {
@@ -2440,8 +2473,14 @@ class MainActivity : Activity(), SensorEventListener {
                 snapDraft=SnapDraft(file.name,if(video)"VIDEO" else "PHOTO",
                     if(video)"Quick video" else "Quick photo")
                 persistSnapDraft()
-                status.text="SNAP CAPTURED / SELECT LOCATION"
-                showSnapPlacement()
+                if(video) {
+                    status.text="SNAP CAPTURED / SELECT LOCATION"
+                    showSnapPlacement()
+                } else {
+                    // Keep the camera result, attach to verified current GPS
+                    // automatically, and use the normal field-photo detail UI.
+                    attachSnapPhotoAutomatically()
+                }
             }.onFailure {
                 file.delete()
                 status.text="SNAP / SAVE FAILED"
@@ -2450,6 +2489,62 @@ class MainActivity : Activity(), SensorEventListener {
         storedUri?.let{runCatching{contentResolver.delete(it,null,null)}}
         snapCameraUri=null
         snapCaptureKind=null
+    }
+
+    private fun recentSnapPhotoFix():android.location.Location? {
+        val now=System.currentTimeMillis()
+        val p=fogOverlay.currentPosition
+        if(!SnapCapture.canUseMyLocation(now,lastKnownFixTime,
+                fogOverlay.positionAccuracy,p!=null) || p==null)return null
+        return android.location.Location("terra").apply {
+            latitude=p.latitude;longitude=p.longitude
+            accuracy=fogOverlay.positionAccuracy;time=lastKnownFixTime
+        }
+    }
+
+    private fun attachSnapPhotoAutomatically() {
+        val draft=snapDraft?.takeIf{it.kind=="PHOTO"}?:return
+        val now=System.currentTimeMillis()
+        // The tracker may have acquired a newer fix while the camera was open.
+        // Do not relocate the photograph using an old map center.
+        val recent=recentSnapPhotoFix()
+        val captured=snapPhotoFix?.takeIf{SnapCapture.canUseMyLocation(
+            now,it.time,it.accuracy,true)}
+        val fix=listOfNotNull(recent,captured).maxByOrNull{it.time}
+        fun attach(location:android.location.Location) {
+            if(snapDraft!=draft || isFinishing || isDestroyed)return
+            snapPhotoFix=null
+            saveSnapAt(GeoPoint(location.latitude,location.longitude))
+        }
+        if(fix!=null){attach(fix);return}
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=
+                PackageManager.PERMISSION_GRANTED) {
+            showSnapPlacement();return
+        }
+        status.text="SNAP / ACQUIRING GPS"
+        snapPhotoFixToken?.cancel()
+        val token=com.google.android.gms.tasks.CancellationTokenSource()
+        snapPhotoFixToken=token
+        var finished=false
+        fun fallback() {
+            if(finished)return
+            finished=true;token.cancel();snapPhotoFixToken=null
+            if(!isFinishing && !isDestroyed && snapDraft==draft) {
+                status.text="SNAP / NO VERIFIED GPS / PHOTO KEPT"
+                showSnapPlacement()
+            }
+        }
+        handler.postDelayed({fallback()},8000L)
+        try {
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,token.token)
+                .addOnSuccessListener{location->
+                    if(!finished && location!=null && location.hasAccuracy() &&
+                        SnapCapture.canUseMyLocation(System.currentTimeMillis(),
+                            location.time,location.accuracy,true)) {
+                        finished=true;snapPhotoFixToken=null;attach(location)
+                    } else fallback()
+                }.addOnFailureListener{fallback()}
+        } catch(error:SecurityException){fallback()}
     }
 
     private fun showSnapPlacement() {
@@ -2515,9 +2610,11 @@ class MainActivity : Activity(), SensorEventListener {
             "VOICE"->"●"
             else->"▣"
         }
-        val note=FieldNote(point.latitude,point.longitude,draft.title,
-            draft.kind,"",System.currentTimeMillis(),icon,
-            listOf(draft.filename))
+        val note=if(draft.kind=="PHOTO")
+            FieldNote(point.latitude,point.longitude,"Field photo","PHOTO",
+                draft.filename,System.currentTimeMillis(),"▣")
+            else FieldNote(point.latitude,point.longitude,draft.title,
+                draft.kind,"",System.currentTimeMillis(),icon,listOf(draft.filename))
         notes.add(note)
         fieldNotes.save(notes)
         snapDraft=null
@@ -2527,10 +2624,11 @@ class MainActivity : Activity(), SensorEventListener {
         mode="VIEW"
         status.text="SNAP / "+draft.kind+" ADDED TO "+terms.journal
         refresh()
-        showExisting(note)
+        handler.post{if(!isFinishing && !isDestroyed)showExisting(note)}
     }
 
     private fun discardSnap() {
+        snapPhotoFixToken?.cancel();snapPhotoFixToken=null;snapPhotoFix=null
         snapDraft?.let{File(filesDir,it.filename).delete()}
         snapDraft=null
         persistSnapDraft()
@@ -4900,11 +4998,16 @@ class MainActivity : Activity(), SensorEventListener {
             }.setNegativeButton("CANCEL",null).show()
     }
     private fun applyMapSource(index:Int) {
-        map.setTileSource(when(index) {
+        val source=when(index) {
             1 -> TileSourceFactory.OpenTopo
             2 -> scooterMapSource
             else -> TileSourceFactory.MAPNIK
-        })
+        }
+        map.setTileSource(source)
+        val maxZoom=source.maximumZoomLevel.toDouble()
+        map.setMaxZoomLevel(maxZoom)
+        if(map.zoomLevelDouble>maxZoom)map.controller.setZoom(maxZoom)
+        fogOverlay.onMapPanned()
         map.invalidate()
     }
     private fun moveFieldPin(note:FieldNote) {
@@ -5487,6 +5590,12 @@ class MainActivity : Activity(), SensorEventListener {
         cameraUri?.let {outState.putString("objective_camera_uri",it.toString())}
         snapCameraUri?.let{outState.putString("snap_camera_uri",it.toString())}
         outState.putString("snap_capture_kind",snapCaptureKind)
+        snapPhotoFix?.let{fix->
+            outState.putDouble("snap_fix_lat",fix.latitude)
+            outState.putDouble("snap_fix_lon",fix.longitude)
+            outState.putFloat("snap_fix_accuracy",fix.accuracy)
+            outState.putLong("snap_fix_time",fix.time)
+        }
         snapDraft?.let{
             outState.putString("snap_draft_filename",it.filename)
             outState.putString("snap_draft_kind",it.kind)
@@ -6099,6 +6208,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(receiverRegistered) {unregisterReceiver(trackingReceiver);receiverRegistered=false}
     }
     override fun onDestroy() {
+        snapPhotoFixToken?.cancel();snapPhotoFixToken=null
         restoreProgressDialog?.dismiss()
         restoreProgressDialog=null
         handler.removeCallbacks(gpsStatusTick)

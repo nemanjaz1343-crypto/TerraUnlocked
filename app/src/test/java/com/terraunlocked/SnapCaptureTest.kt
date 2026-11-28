@@ -10,6 +10,8 @@ class SnapCaptureTest {
         assertFalse(SnapCapture.canUseMyLocation(50000L,40000L,70f,true))
         assertFalse(SnapCapture.canUseMyLocation(50000L,40000L,12f,false))
         assertFalse(SnapCapture.canUseMyLocation(50000L,40000L,Float.NaN,true))
+        assertFalse(SnapCapture.canUseMyLocation(50000L,51000L,12f,true))
+        assertTrue(SnapCapture.canUseMyLocation(50000L,20000L,60f,true))
     }
     @Test fun snapAttachmentTypesRemainDistinct() {
         assertTrue(SnapCapture.isPhoto("quick.jpg"))

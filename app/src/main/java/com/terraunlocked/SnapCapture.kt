@@ -1,6 +1,7 @@
 package com.terraunlocked
 
-/** Captured media stays local until the user chooses a point on the map. */
+/** Photo captures attach to verified GPS automatically; other media and
+ * captures without a reliable fix can be placed manually. */
 internal data class SnapDraft(
     val filename:String,
     val kind:String, // PHOTO, VIDEO, VOICE

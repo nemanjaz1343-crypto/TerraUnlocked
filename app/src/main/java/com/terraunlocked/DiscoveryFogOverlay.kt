@@ -224,6 +224,7 @@ class DiscoveryFogOverlay(
         if(inFlightBuilds>0)return
         if(fluidBrush.isActive)return
         if(organicMask!=null && !fluidBrush.awaitingRaster &&
+            kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
             android.os.SystemClock.uptimeMillis()-lastPanElapsed<100L) {
             scheduleRaster(115L)
             return
@@ -365,12 +366,31 @@ class DiscoveryFogOverlay(
             return
         }
         val bounds=cachedBounds(mapView)
+        if(!bounds.left.isFinite() || !bounds.top.isFinite() ||
+            !bounds.right.isFinite() || !bounds.bottom.isFinite() ||
+            bounds.width()<=0f || bounds.height()<=0f) {
+            canvas.drawRect(extent,fogPaint)
+            scheduleRaster(20L)
+            return
+        }
+        val inside=android.graphics.RectF(extent)
+        if(!inside.intersect(bounds)) {
+            canvas.drawRect(extent,fogPaint)
+            scheduleRaster(20L)
+            return
+        }
+        // CLAMP on a transparent/revealed edge creates long radial streaks
+        // when zooming out. Paint unknown outside the raster independently.
+        val save=canvas.save()
+        canvas.clipOutRect(bounds)
+        canvas.drawRect(extent,fogPaint)
+        canvas.restoreToCount(save)
         shaderMatrix.setScale(bounds.width()/fog.width,
             bounds.height()/fog.height)
         shaderMatrix.postTranslate(bounds.left,bounds.top)
         shader.setLocalMatrix(shaderMatrix)
         maskPaint.shader=shader
-        canvas.drawRect(extent,maskPaint)
+        canvas.drawRect(inside,maskPaint)
         maskPaint.shader=null
     }
 
@@ -395,8 +415,9 @@ class DiscoveryFogOverlay(
             lastSignature=signature
             generation++
             scheduleRaster(140L)
-        } else if(organicMask==null && !pendingBuild && inFlightBuilds==0) {
-            scheduleRaster(140L)
+        } else if(!pendingBuild && inFlightBuilds==0 &&
+            (organicMask==null || kotlin.math.abs(mapView.zoomLevelDouble-cachedZoom)>.12)) {
+            scheduleRaster(45L)
         }
         val bounds=cachedBounds(mapView)
         if(fogVisible) {
