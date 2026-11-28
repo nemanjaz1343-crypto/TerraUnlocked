@@ -49,8 +49,13 @@ internal class ObjectiveLinkResolver(context:Context) {
         "terra_objective_link_cache_v1",Context.MODE_PRIVATE)
     data class Link(val source:String,val website:String?,val updatedAt:Long)
     fun cached(o:ReconObjective):Link {
+        // Cached OSM venues (including malls) may carry a website tag.
+        // A source *already* pointing to OSM is not a venue website.
         val preferred=ObjectiveLinkPolicy.safeWebsite(o.source)
-            ?.takeUnless{o.id.startsWith("osm_") || o.id.startsWith("world_")}
+            ?.takeUnless {
+                runCatching {URL(it).host.endsWith("openstreetmap.org")}
+                    .getOrDefault(false)
+            }
         val site=prefs.getString("site_"+
             o.id,null)?.let{ObjectiveLinkPolicy.safeWebsite(it)} ?: preferred
         return Link(ObjectiveLinkPolicy.stableSource(o),site,
