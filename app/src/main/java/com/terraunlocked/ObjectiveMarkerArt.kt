@@ -124,11 +124,18 @@ class ObjectiveMarkerArt(context:Context) {
         val kind=type.uppercase()
         val transit=kind=="TRANSIT"
         val anchor=kind=="HOME" || kind=="OFFICE"
-        val circular=transit || anchor
+        val vice=ExpeditionThemes.current.id=="VICE_CITY"
+        val circular=transit || anchor || vice
         val theme=ExpeditionThemes.current
         val military=theme.id=="MILITARY"
         val gold=if(military)Color.rgb(218,181,113) else theme.gold
         val color=when {
+            vice && !done && !active -> when(kind) {
+                "EVENT_DJ","EVENT_CONCERT","EVENT_OTHER" -> Color.rgb(255,86,184)
+                "FOOD_PREMIUM" -> Color.rgb(181,105,255)
+                "FOOD_CLASSIC" -> Color.rgb(255,173,65)
+                else -> Color.rgb(56,232,213)
+            }
             done -> Color.rgb(144,206,151)
             transit -> Color.rgb(126,205,235)
             active -> if(military)Color.rgb(249,216,145) else theme.light
@@ -185,6 +192,12 @@ class ObjectiveMarkerArt(context:Context) {
         stroke(visibleColor,if(active)2.0f else 1.55f)
         badge(radius-d(1.4f))
 
+        if(vice) {
+            stroke(visibleColor,3f)
+            paint.alpha=65
+            badge(radius+d(3f))
+            paint.alpha=255
+        }
         glyph(c,x,y,type,visibleColor)
         if(done) {
             val tickX=x+d(14f)
