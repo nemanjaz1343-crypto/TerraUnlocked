@@ -26,7 +26,9 @@ class MapGridInstrumentedTest {
     @Test fun fallbackDiningAndBundledEventsAreAvailableOffline() {
         val inst=InstrumentationRegistry.getInstrumentation()
         val context=inst.targetContext
-        assertTrue(DubaiDiningSeed.nearby(25.078,55.145,16.0).size>=4)
+        val marinaDining=DubaiDiningSeed.nearby(25.078,55.145,16.0)
+        assertEquals(listOf("dining_sky"),marinaDining.map {it.id})
+        assertTrue(marinaDining.all {it.brief.isNotBlank() && it.source.startsWith("https://")})
         val raw=context.assets.open("dubai-events.json").bufferedReader().use{it.readText()}
         val events=PublicEventCatalog.parse(raw)
         val date=java.time.OffsetDateTime.parse("2026-11-28T18:00:00+04:00").toInstant().toEpochMilli()
