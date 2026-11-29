@@ -7,7 +7,7 @@ import org.maplibre.geojson.Polygon
 import kotlin.math.abs
 
 internal data class DestinationBuilding(val id: Long, val height: Double, val rings: List<List<Point>>)
-internal data class BuildingHologram(val objective: ReconObjective, val building: DestinationBuilding)
+internal data class BuildingHologram(val objective: ReconObjective, val building: DestinationBuilding?)
 
 internal object DestinationBuildingPolicy {
     const val MIN_ZOOM = 14.0

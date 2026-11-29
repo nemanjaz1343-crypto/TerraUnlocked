@@ -35,6 +35,15 @@ internal class BuildingHologramView(
     private var dismissedAt = 0L
     private var labelHit: RectF? = null
     private var roofHit: HologramPoint? = null
+    private var card: View? = null
+
+    fun attachCard(view: View?) {
+        card=view
+        invalidate()
+    }
+
+    fun hitLabel(x:Float,y:Float):ReconObjective? =
+        current?.objective?.takeIf {labelHit?.contains(x,y)==true}
 
     init {
         isClickable = false
@@ -42,14 +51,14 @@ internal class BuildingHologramView(
     }
 
     fun update(building: BuildingHologram?) {
-        if (current?.objective?.id != building?.objective?.id || current?.building?.id != building?.building?.id) {
+        if (current?.objective?.id != building?.objective?.id) {
             val now = SystemClock.uptimeMillis()
             current?.let {
                 previous = it
                 dismissedAt = now
             }
             current = building
-            selectedAt = now
+            selectedAt = if(previous?.objective?.id==building?.objective?.id)selectedAt else now
             labelHit = null
             roofHit = null
         } else if (building != null) {
@@ -72,7 +81,8 @@ internal class BuildingHologramView(
         val now = SystemClock.uptimeMillis()
         val fade = (1f - (now - dismissedAt) / HologramPhase.FADE_OUT.toFloat()).coerceIn(0f, 1f)
         if (fade <= 0f) previous = null
-        val camera = cameraProvider() ?: return
+        val camera = cameraProvider() ?: run {card?.visibility=INVISIBLE;return}
+        if(current==null)card?.visibility=INVISIBLE
         previous?.let { drawBuilding(canvas, camera, it, HologramPhase.at(HologramPhase.DURATION), fade, false) }
         current?.let { drawBuilding(canvas, camera, it, HologramPhase.at(now - selectedAt), 1f, true) }
         if (previous != null || current != null && now - selectedAt < HologramPhase.DURATION) {
@@ -85,16 +95,34 @@ internal class BuildingHologramView(
         phase: HologramPhase, alpha: Float, interactive: Boolean
     ) {
         val o = scene.objective
-        val metres = scene.building.height * camera.extrusionScale
-        val roof = camera.project(o.latitude, o.longitude, metres) ?: return
-        if (roof.x !in 0f..width.toFloat() || roof.y !in 0f..height.toFloat()) return
+        val metres = (scene.building?.height ?: 0.0) * camera.extrusionScale
+        val roof = camera.project(o.latitude, o.longitude, metres)
+        if (roof==null || roof.x !in 0f..width.toFloat() || roof.y !in 0f..height.toFloat()) {
+            if(interactive)card?.visibility=INVISIBLE
+            return
+        }
         if (interactive) roofHit = roof
 
         outline.rewind()
-        for (ring in scene.building.rings) {
+        for ((ringIndex,ring) in scene.building?.rings.orEmpty().withIndex()) {
             if (ring.size < 4) continue
             val points = ring.mapNotNull { camera.project(it.latitude(), it.longitude(), metres) }
             if (points.size != ring.size) continue
+            // Color only the camera-facing walls. Keep the native roof mesh static.
+            val winding=points.zipWithNext().sumOf { (a,b)->(a.x*b.y-b.x*a.y).toDouble() }
+            if(ringIndex==0)for(i in 0 until ring.lastIndex) {
+                val a=points[i];val b=points[i+1]
+                val ga=camera.project(ring[i].latitude(),ring[i].longitude(),0.0) ?: continue
+                val gb=camera.project(ring[i+1].latitude(),ring[i+1].longitude(),0.0) ?: continue
+                if(((b.x-a.x)*(ga.y-a.y)-(b.y-a.y)*(ga.x-a.x))*winding>=0)continue
+                corners.rewind()
+                corners.moveTo(a.x,a.y);corners.lineTo(b.x,b.y)
+                corners.lineTo(gb.x,gb.y);corners.lineTo(ga.x,ga.y);corners.close()
+                paint.color=ink
+                paint.style=Paint.Style.FILL
+                paint.alpha=(32*alpha*phase.roof).toInt()
+                canvas.drawPath(corners,paint)
+            }
             outline.moveTo(points.first().x, points.first().y)
             points.drop(1).forEach { outline.lineTo(it.x, it.y) }
             outline.close()
@@ -103,6 +131,20 @@ internal class BuildingHologramView(
         canvas.drawPath(outline, paint)
         stroke(dp(1f), alpha * phase.roof * 0.76f)
         canvas.drawPath(outline, paint)
+        val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
+        if(panel!=null) {
+            val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
+            val gap=if(camera.pitch<5.0)dp(24f) else (height*.21f).coerceIn(dp(44f),dp(140f))
+            val top=(roof.y-gap-panel.height).coerceIn(dp(52f).coerceAtMost(bottomLimit),bottomLimit)
+            val bottom=top+panel.height
+            val tip=projectedTip(camera,scene,roof,bottom)
+            val x=(tip.x-panel.width/2f).coerceIn(dp(8f),(width-panel.width-dp(8f)).coerceAtLeast(dp(8f)))
+            panel.translationX=x
+            panel.translationY=top
+            panel.visibility=VISIBLE
+            drawBeam(canvas,roof,tip,HologramPoint(x+panel.width/2f,bottom),1f,alpha)
+            return
+        }
         if (phase.beam <= 0f) return
 
         val label = TextUtils.ellipsize(o.name.uppercase(java.util.Locale.ROOT), text,
@@ -110,7 +152,7 @@ internal class BuildingHologramView(
         val half = (text.measureText(label) / 2f + dp(11f)).coerceAtMost(width / 2f - dp(8f))
         if (half <= 0f || height < dp(100f)) return
         val rise = if (camera.pitch < 5.0) dp(42f) else (height * 0.26f).coerceIn(dp(72f), dp(178f))
-        val labelMinY = dp(27f)
+        val labelMinY = dp(56f).coerceAtMost(height-dp(45f))
         val labelMaxY = height - dp(45f)
         val desiredY = if (roof.y - rise >= labelMinY) roof.y - rise
             else if (roof.y < dp(56f)) roof.y + dp(42f) else labelMinY
@@ -126,7 +168,7 @@ internal class BuildingHologramView(
         val labelAlpha = alpha * phase.label
         paint.style = Paint.Style.FILL
         paint.color = Color.rgb(5, 19, 29)
-        paint.alpha = (155 * labelAlpha).toInt()
+        paint.alpha = (92 * labelAlpha).toInt()
         canvas.drawRoundRect(rect, dp(4f), dp(4f), paint)
         corners.rewind()
         corners.moveTo(rect.left, rect.top + dp(7f))
@@ -152,7 +194,7 @@ internal class BuildingHologramView(
         if (camera.pitch < 5.0 || endY >= roof.y) return HologramPoint(roof.x, endY)
         val lat = scene.objective.latitude
         val lon = scene.objective.longitude
-        val base = scene.building.height * camera.extrusionScale
+        val base = (scene.building?.height ?: 0.0) * camera.extrusionScale
         var low = base
         var high = base + 1800.0
         var tip = roof
