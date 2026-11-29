@@ -139,7 +139,7 @@ internal class GlobalObjectiveStore(context:Context) {
         for(cell in cells.values.sortedByDescending{it.updated})for(item in cell.items) {
             val o=item.objective
             if(FoodPricePolicy.isFood(o.category)) {
-                if(!MapMarkerPolicy.foodVisible(zoom))continue
+                continue
             } else if(item.tier>tier)continue
             if(GlobalObjectivePolicy.distanceMetres(lat,lon,
                     o.latitude,o.longitude)<range)
@@ -155,7 +155,7 @@ internal class GlobalObjectiveStore(context:Context) {
                 .thenBy{it.objective.name}).map{it.objective})
         val landmarks=distinct.filterNot{FoodPricePolicy.isFood(it.category)}
         val food=GlobalObjectivePolicy.distinct(emptyList(),
-            distinct.filter{FoodPricePolicy.isFood(it.category)}+DubaiDiningSeed.nearby(lat,lon,zoom))
+            DubaiDiningSeed.nearby(lat,lon,zoom))
             .sortedBy{GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)}
         return (seed+landmarks).take(300)+food.take(180)
     }
