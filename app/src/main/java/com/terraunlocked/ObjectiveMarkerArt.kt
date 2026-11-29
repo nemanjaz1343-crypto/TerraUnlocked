@@ -4,7 +4,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.content.Context
@@ -23,53 +22,6 @@ class ObjectiveMarkerArt(context:Context) {
     private fun line(c:Canvas,x:Float,y:Float,a:Float,b:Float,e:Float,f:Float) {
         c.drawLine(x+d(a),y+d(b),x+d(e),y+d(f),paint)
     }
-    private val prismFace = Path()
-
-    internal fun drawDestination(
-        canvas: Canvas, roof: PointF, orientation: Float, pulse: Float
-    ): PointF {
-        val palette = ExpeditionThemes.current
-        val lift = d(17f + 2f * sin(pulse * PI).toFloat())
-        val save = canvas.save()
-        canvas.translate(roof.x, roof.y)
-        canvas.rotate(-orientation)
-        stroke(MapMarkerPolicy.fade(palette.gold, 0.72f), 1.15f)
-        canvas.drawLine(0f, 0f, 0f, -lift + d(3f), paint)
-        canvas.translate(0f, -lift)
-        paint.style = Paint.Style.FILL
-
-        prismFace.rewind()
-        prismFace.moveTo(-d(5f), 0f)
-        prismFace.lineTo(0f, d(2.5f))
-        prismFace.lineTo(0f, d(6f))
-        prismFace.lineTo(-d(5f), d(3.5f))
-        prismFace.close()
-        paint.color = palette.gold
-        canvas.drawPath(prismFace, paint)
-
-        prismFace.rewind()
-        prismFace.moveTo(0f, d(2.5f))
-        prismFace.lineTo(d(5f), 0f)
-        prismFace.lineTo(d(5f), d(3.5f))
-        prismFace.lineTo(0f, d(6f))
-        prismFace.close()
-        paint.color = palette.muted
-        canvas.drawPath(prismFace, paint)
-
-        prismFace.rewind()
-        prismFace.moveTo(-d(5f), 0f)
-        prismFace.lineTo(0f, -d(5f))
-        prismFace.lineTo(d(5f), 0f)
-        prismFace.lineTo(0f, d(2.5f))
-        prismFace.close()
-        paint.color = palette.light
-        canvas.drawPath(prismFace, paint)
-        canvas.restoreToCount(save)
-
-        val angle = Math.toRadians(orientation.toDouble())
-        return PointF(roof.x - lift * sin(angle).toFloat(), roof.y - lift * cos(angle).toFloat())
-    }
-
     // Icons use few separated strokes; everything fits inside an 11dp square.
     // No paths overlap accidentally at small map zoom levels.
     private fun glyph(c:Canvas,x:Float,y:Float,type:String,color:Int) {

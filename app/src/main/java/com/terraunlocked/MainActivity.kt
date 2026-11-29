@@ -54,7 +54,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val sand:Int get()=if(ExpeditionThemes.current.id=="MILITARY")
         Color.rgb(218,201,156) else ExpeditionThemes.current.light
     private val sage:Int get()=ExpeditionThemes.current.secondary
-    private lateinit var map: MapView
+    private lateinit var map: FreeRotationMapView
     private var vectorBasemap: VectorBasemap? = null
     private var mapSourceIndex = 0
     private var basemapLabels = BasemapLabels.PUBLIC
@@ -111,13 +111,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     // Last rendered markers; touch targets must match the exact visible set.
     private var drawnObjectiveTargets:List<ReconObjective> = emptyList()
-    private var drawnDestinationPrism:Pair<String,android.graphics.PointF>? = null
+    private var buildingHologram:BuildingHologramView? = null
+    private var tiltedMap = false
 
-    private fun objectiveMarkerDistance(o:ReconObjective,mapView:MapView,event:MotionEvent):Double {
-        val ground=mapView.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
-        val groundDistance=kotlin.math.hypot((ground.x-event.x).toDouble(),(ground.y-event.y).toDouble())
-        val prism=drawnDestinationPrism?.takeIf {it.first==o.id}?.second ?: return groundDistance
-        return minOf(groundDistance,kotlin.math.hypot((prism.x-event.x).toDouble(),(prism.y-event.y).toDouble()))
+    private fun objectiveMarkerDistance(o:ReconObjective,view:MapView,event:MotionEvent):Double {
+        val ground=view.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
+        return kotlin.math.hypot((ground.x-event.x).toDouble(),(ground.y-event.y).toDouble())
     }
 
     // Dynamic worldwide places augment -- never replace -- Dubai and SAVED IDs.
@@ -1093,7 +1092,13 @@ class MainActivity : Activity(), SensorEventListener {
         val popup=objectiveBubble ?: return
         val place=objectiveBubblePlace ?: return
         if(!popup.isShowing || map.width<=0 || map.height<=0)return
-        val marker=map.projection.toPixels(GeoPoint(place.latitude,place.longitude),Point())
+        val ground=map.projection.toPixels(GeoPoint(place.latitude,place.longitude),Point())
+        val camera=vectorBasemap?.hologramCamera()
+        val roof=vectorBasemap?.hologramFor(place)?.let {
+            camera?.project(place.latitude,place.longitude,it.building.height*camera.extrusionScale)
+        }
+        val projected=map.toMapScreen(ground)
+        val marker=Point((roof?.x ?: projected.x).toInt(),(roof?.y ?: projected.y).toInt())
         if(marker.x<0 || marker.y<0 || marker.x>map.width || marker.y>map.height) {
             popup.dismiss();return
         }
@@ -1106,7 +1111,7 @@ class MainActivity : Activity(), SensorEventListener {
         val height=content.measuredHeight
         val above=marker.y-dp(7)
         val below=map.height-marker.y-dp(7)
-        val placeAbove=above>=height || above>below
+        val placeAbove=if(roof!=null)below<height && above>below else above>=height || above>below
         if(objectiveBubbleBelow==placeAbove) {
             objectiveBubbleBelow=!placeAbove
             val stack=objectiveBubbleStack
@@ -1912,16 +1917,15 @@ class MainActivity : Activity(), SensorEventListener {
                         camera.latitude,camera.longitude,it.latitude,it.longitude))}
                     .thenBy{it.id.startsWith("osm_")})
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
-                val destinationId=pendingId ?: activeId
+                val openedPlace=objectiveBubblePlace
+                val destinationId=openedPlace?.id ?: pendingId ?: activeId
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null && destinationId !in journeyIds) {
-                    all.firstOrNull {it.id==destinationId}?.takeIf {
-                        val point=mapView.projection.toPixels(GeoPoint(it.latitude,it.longitude),Point())
-                        point.x in 0..mapView.width && point.y in 0..mapView.height
-                    }
+                    all.firstOrNull {it.id==destinationId}
                 } else null
                 val basemap=vectorBasemap
                 basemap?.selectDestination(buildingDestination)
-                drawnDestinationPrism=null
+                val hologram=basemap?.hologramFor(buildingDestination)
+                buildingHologram?.update(hologram)
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
@@ -2008,12 +2012,7 @@ class MainActivity : Activity(), SensorEventListener {
                         val overlap=occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<dp(43)}
                         val showDistance=!overlap && (selected ||
                             (!FoodPricePolicy.isFood(o.category) && distance!=null && mapView.zoomLevelDouble>=16.5))
-                        val roof=if(o==buildingDestination)basemap?.destinationRoof(o,x,y) else null
-                        if(roof!=null && roof.x in 0f..width && roof.y in 0f..height && basemap!=null) {
-                            val pulse=basemap.destinationPulse()
-                            drawnDestinationPrism=o.id to painter.drawDestination(canvas,roof,mapView.mapOrientation,pulse)
-                            if(pulse<1f)mapView.postInvalidateDelayed(40L)
-                        } else {
+                        if(hologram?.objective?.id!=o.id) {
                             painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),false,if(showDistance)distance else null)
                         }
                         rendered.add(o)
@@ -2051,8 +2050,12 @@ class MainActivity : Activity(), SensorEventListener {
             }
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(!objectiveStore.enabled || mode!="VIEW")return false
-                val hit=drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
-                    ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)} ?:return false
+                val screen=map.toMapScreen(Point(event.x.toInt(),event.y.toInt()))
+                val hit=buildingHologram?.hit(screen.x,screen.y)
+                    ?: drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
+                        ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)}
+                    ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                    ?: return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
                 else showObjective(hit)
                 return true
@@ -2385,7 +2388,7 @@ class MainActivity : Activity(), SensorEventListener {
         basemapLabels=BasemapLabels.restore(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getString("basemap_labels",null))
         vectorBasemap=try {
-            VectorBasemap(this,map) {visible->
+            VectorBasemap(this,map,::updateObjectiveBubblePosition) {visible->
                 map.overlayManager.tilesOverlay.isEnabled=!visible
                 attribution.visibility=if(visible)View.VISIBLE else View.GONE
                 map.invalidate()
@@ -2406,6 +2409,14 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
+        tiltedMap=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+            .getBoolean("tilted_map",false)
+        vectorBasemap?.let { basemap ->
+            basemap.setTilted(tiltedMap)
+            buildingHologram=BuildingHologramView(this,basemap::hologramCamera).also {
+                mapArea.addView(it,FrameLayout.LayoutParams(-1,-1))
+            }
+        }
         mapArea.addView(attribution,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
         // Tactical grid temporarily disabled.
         // Always-visible ruler overlay with clear and exit actions. It does not
@@ -4168,6 +4179,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val popup=PopupWindow(stack,width,-2,true).apply{
             isOutsideTouchable=true
+            if(android.os.Build.VERSION.SDK_INT>=29)setTouchModal(false)
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation=dp(7).toFloat()
         }
@@ -4343,12 +4355,14 @@ class MainActivity : Activity(), SensorEventListener {
             if(objectiveBubble===popup) {
                 objectiveBubble=null;objectiveBubblePlace=null
                 objectiveBubbleTail=null;objectiveBubbleStack=null;objectiveBubbleBody=null
+                refresh()
             }
         }
         // First layout and viewport positioning happen after the callout enters WindowManager.
         popup.showAtLocation(map,Gravity.TOP or Gravity.START,0,0)
         stack.alpha=0f
         stack.animate().alpha(1f).setDuration(180L).start()
+        refresh()
         handler.post {updateObjectiveBubblePosition()}
     }
     private fun showExpeditionJournal() {
@@ -6114,6 +6128,12 @@ class MainActivity : Activity(), SensorEventListener {
                 "DISPLAY"->listOf(
                     "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
                     "MAP LABELS  ${basemapLabels.title}" to {chooseBasemapLabels {render(tab)}},
+                    "MAP ANGLE  ${if(tiltedMap)"TILTED" else "TOP DOWN"}" to {
+                        tiltedMap=!tiltedMap
+                        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                            .edit().putBoolean("tilted_map",tiltedMap).apply()
+                        vectorBasemap?.setTilted(tiltedMap)
+                    },
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
                     "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {

@@ -367,6 +367,7 @@ class DiscoveryFogOverlay(
         val dx=((ca*w+sa*h-w)*.5f).coerceAtLeast(0f)+8f
         val dy=((ca*h+sa*w-h)*.5f).coerceAtLeast(0f)+8f
         val extent=android.graphics.RectF(-dx,-dy,w+dx,h+dy)
+        if(mapView is FreeRotationMapView && mapView.hasPitch)extent.union(android.graphics.RectF(canvas.clipBounds))
         fogPaint.alpha=opacity.coerceIn(0,255)
         maskPaint.alpha=opacity.coerceIn(0,255)
         val fog=organicMask
