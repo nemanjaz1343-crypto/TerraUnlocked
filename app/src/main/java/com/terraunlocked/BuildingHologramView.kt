@@ -33,6 +33,7 @@ internal class BuildingHologramView(
     private var previous: BuildingHologram? = null
     private var selectedAt = 0L
     private var dismissedAt = 0L
+    private var previousPhase = HologramPhase.at(0)
     private var labelHit: RectF? = null
     private var roofHit: HologramPoint? = null
     private var card: View? = null
@@ -55,6 +56,7 @@ internal class BuildingHologramView(
             val now = SystemClock.uptimeMillis()
             current?.let {
                 previous = it
+                previousPhase=HologramPhase.at(now-selectedAt)
                 dismissedAt = now
             }
             current = building
@@ -83,7 +85,7 @@ internal class BuildingHologramView(
         if (fade <= 0f) previous = null
         val camera = cameraProvider() ?: run {card?.visibility=INVISIBLE;return}
         if(current==null)card?.visibility=INVISIBLE
-        previous?.let { drawBuilding(canvas, camera, it, HologramPhase.at(HologramPhase.DURATION), fade, false) }
+        previous?.let { drawBuilding(canvas, camera, it, previousPhase, fade, false) }
         current?.let { drawBuilding(canvas, camera, it, HologramPhase.at(now - selectedAt), 1f, true) }
         if (previous != null || current != null && now - selectedAt < HologramPhase.DURATION) {
             postInvalidateOnAnimation()
@@ -135,14 +137,18 @@ internal class BuildingHologramView(
         if(panel!=null) {
             val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
             val gap=if(camera.pitch<5.0)dp(24f) else (height*.21f).coerceIn(dp(44f),dp(140f))
-            val top=(roof.y-gap-panel.height).coerceIn(dp(52f).coerceAtMost(bottomLimit),bottomLimit)
-            val bottom=top+panel.height
-            val tip=projectedTip(camera,scene,roof,bottom)
+            val topLimit=dp(52f).coerceAtMost(bottomLimit)
+            val preferred=roof.y-gap-panel.height
+            val below=preferred<topLimit && roof.y<topLimit+panel.height &&
+                roof.y+dp(24f)<bottomLimit
+            val top=(if(below)roof.y+dp(24f) else preferred).coerceIn(topLimit,bottomLimit)
+            val attachment=if(below)top else top+panel.height
+            val tip=projectedTip(camera,scene,roof,attachment)
             val x=(tip.x-panel.width/2f).coerceIn(dp(8f),(width-panel.width-dp(8f)).coerceAtLeast(dp(8f)))
             panel.translationX=x
             panel.translationY=top
             panel.visibility=VISIBLE
-            drawBeam(canvas,roof,tip,HologramPoint(x+panel.width/2f,bottom),1f,alpha)
+            drawBeam(canvas,roof,tip,HologramPoint(x+panel.width/2f,attachment),1f,alpha)
             return
         }
         if (phase.beam <= 0f) return
