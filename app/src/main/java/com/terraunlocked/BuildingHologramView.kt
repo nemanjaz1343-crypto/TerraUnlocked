@@ -20,7 +20,26 @@ internal class BuildingHologramView(
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private fun dp(value: Float) = value * density
-    private val ink = Color.rgb(157, 235, 246)
+    private val night get() = MapMarkerPolicy.night
+    private val ink get() = if(night)Color.rgb(111,238,244) else Color.rgb(0,83,103)
+    private val fillInk get() = if(night)Color.rgb(45,220,230) else Color.rgb(0,128,150)
+    private val areaOutline = Path()
+    private val areaPart = Path()
+    private val markerPath = Path()
+    private data class MarkerHit(val marker:FloatingObjective,val point:HologramPoint)
+    private var markers:List<FloatingObjective> = emptyList()
+    private var markerHits:List<MarkerHit> = emptyList()
+
+    fun updateMarkers(value:List<FloatingObjective>) {
+        if(value.isEmpty() && markers.isEmpty())return
+        markers=value
+        if(value.isEmpty())markerHits=emptyList()
+        invalidate()
+    }
+
+    fun hitMarker(x:Float,y:Float):ReconObjective? =
+        markerHits.minByOrNull {hypot(x-it.point.x,y-it.point.y)}
+            ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(23f)}?.marker?.objective
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -83,7 +102,8 @@ internal class BuildingHologramView(
         val now = SystemClock.uptimeMillis()
         val fade = (1f - (now - dismissedAt) / HologramPhase.FADE_OUT.toFloat()).coerceIn(0f, 1f)
         if (fade <= 0f) previous = null
-        val camera = cameraProvider() ?: run {card?.visibility=INVISIBLE;return}
+        val camera = cameraProvider() ?: run {card?.visibility=INVISIBLE;markerHits=emptyList();return}
+        drawFloatingMarkers(canvas,camera)
         if(current==null)card?.visibility=INVISIBLE
         previous?.let { drawBuilding(canvas, camera, it, previousPhase, fade, false) }
         current?.let { drawBuilding(canvas, camera, it, HologramPhase.at(now - selectedAt), 1f, true) }
@@ -120,19 +140,27 @@ internal class BuildingHologramView(
                 corners.rewind()
                 corners.moveTo(a.x,a.y);corners.lineTo(b.x,b.y)
                 corners.lineTo(gb.x,gb.y);corners.lineTo(ga.x,ga.y);corners.close()
-                paint.color=ink
+                paint.color=fillInk
                 paint.style=Paint.Style.FILL
-                paint.alpha=(32*alpha*phase.roof).toInt()
+                paint.alpha=((if(night)74 else 100)*alpha*phase.roof).toInt()
                 canvas.drawPath(corners,paint)
             }
             outline.moveTo(points.first().x, points.first().y)
             points.drop(1).forEach { outline.lineTo(it.x, it.y) }
             outline.close()
         }
-        stroke(dp(4f), alpha * phase.roof * 0.12f)
+        if(!outline.isEmpty) {
+            outline.fillType=Path.FillType.EVEN_ODD
+            paint.style=Paint.Style.FILL
+            paint.color=fillInk
+            paint.alpha=((if(night)34 else 47)*alpha*phase.roof).toInt()
+            canvas.drawPath(outline,paint)
+        }
+        stroke(dp(if(night)5f else 3f), alpha * phase.roof * if(night).24f else .10f)
         canvas.drawPath(outline, paint)
-        stroke(dp(1f), alpha * phase.roof * 0.76f)
+        stroke(dp(if(night)1.45f else 1.8f), alpha * phase.roof * .94f)
         canvas.drawPath(outline, paint)
+        scene.area?.let {drawArea(canvas,camera,it,alpha*phase.roof)}
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
         if(panel!=null) {
             val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
@@ -173,8 +201,8 @@ internal class BuildingHologramView(
         val rect = RectF(labelX - half, labelY - dp(13f), labelX + half, labelY + dp(13f))
         val labelAlpha = alpha * phase.label
         paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(5, 19, 29)
-        paint.alpha = (92 * labelAlpha).toInt()
+        paint.color = if(night)Color.rgb(5, 19, 29) else Color.rgb(220,235,240)
+        paint.alpha = ((if(night)124 else 213) * labelAlpha).toInt()
         canvas.drawRoundRect(rect, dp(4f), dp(4f), paint)
         corners.rewind()
         corners.moveTo(rect.left, rect.top + dp(7f))
@@ -187,9 +215,86 @@ internal class BuildingHologramView(
         canvas.drawPath(corners, paint)
         text.color = ink
         text.alpha = (255 * labelAlpha).toInt()
-        text.setShadowLayer(dp(4f), 0f, 0f, Color.argb((150 * labelAlpha).toInt(), 93, 220, 255))
+        if(night)text.setShadowLayer(dp(4f),0f,0f,Color.argb((115*labelAlpha).toInt(),93,220,255))
+        else text.clearShadowLayer()
         canvas.drawText(label, labelX, labelY - (text.ascent() + text.descent()) / 2f, text)
         if (interactive) labelHit = RectF(rect).apply { inset(-dp(6f), -dp(6f)) }
+    }
+
+    private fun drawFloatingMarkers(canvas:Canvas,camera:HologramCamera) {
+        val rendered=ArrayList<MarkerHit>()
+        val selected=current
+        val selectedPoint=selected?.let {
+            camera.project(it.objective.latitude,it.objective.longitude,(it.building?.height ?: 0.0)*camera.extrusionScale)
+        }
+        for(marker in markers) {
+            val o=marker.objective
+            val selectedPin=o.id==selected?.objective?.id
+            if(selectedPin && (selected?.building!=null || selected?.area!=null))continue
+            val ground=camera.project(o.latitude,o.longitude,marker.elevation) ?: continue
+            val lift=if(marker.important)dp(7f) else dp(6f)
+            val point=HologramPoint(ground.x,ground.y-lift)
+            if(point.x !in dp(10f)..(width-dp(10f)) || point.y !in dp(10f)..(height-dp(10f)))continue
+            if(!selectedPin && selectedPoint!=null && hypot(point.x-selectedPoint.x,point.y-selectedPoint.y)<dp(26f))continue
+            if(rendered.any {hypot(point.x-it.point.x,point.y-it.point.y)<dp(34f)})continue
+            val radius=dp(if(selectedPin)6.2f else if(marker.important)5.4f else 4.4f)
+            val park=o.category=="NATURE"
+            val color=if(selectedPin)ink else if(park) {
+                if(night)Color.rgb(159,215,182) else Color.rgb(46,96,72)
+            } else if(night)Color.rgb(146,217,227) else Color.rgb(28,82,102)
+            paint.color=if(night)Color.rgb(6,24,35) else Color.rgb(234,245,245)
+            paint.alpha=195
+            paint.style=Paint.Style.FILL
+            canvas.drawOval(point.x-radius*.88f,ground.y-radius*.24f,
+                point.x+radius*.88f,ground.y+radius*.24f,paint)
+            markerPath.rewind()
+            markerPath.moveTo(point.x,point.y-radius)
+            markerPath.lineTo(point.x+radius,point.y)
+            markerPath.lineTo(point.x,point.y+radius)
+            markerPath.lineTo(point.x-radius,point.y)
+            markerPath.close()
+            paint.color=color
+            paint.alpha=if(marker.important)239 else 204
+            canvas.drawPath(markerPath,paint)
+            markerPath.rewind()
+            markerPath.moveTo(point.x-radius,point.y)
+            markerPath.lineTo(point.x+radius,point.y)
+            markerPath.lineTo(point.x,point.y+radius)
+            markerPath.close()
+            paint.color=if(night)Color.rgb(45,93,111) else Color.rgb(14,53,68)
+            paint.alpha=220
+            canvas.drawPath(markerPath,paint)
+            if(park) {
+                paint.color=if(night)Color.rgb(235,255,240) else Color.rgb(214,241,226)
+                canvas.drawCircle(point.x,point.y-dp(.8f),dp(1.15f),paint)
+            }
+            rendered.add(MarkerHit(marker,point))
+        }
+        markerHits=rendered
+    }
+
+    private fun drawArea(canvas:Canvas,camera:HologramCamera,area:DestinationArea,alpha:Float) {
+        areaOutline.rewind()
+        for(polygon in area.polygons) {
+            areaPart.rewind()
+            areaPart.fillType=Path.FillType.EVEN_ODD
+            for(ring in polygon) {
+                val vertices=ring.mapNotNull {camera.project(it.latitude(),it.longitude(),0.0)}
+                if(vertices.size<4 || vertices.size!=ring.size)continue
+                areaPart.moveTo(vertices[0].x,vertices[0].y)
+                for(i in 1 until vertices.size)areaPart.lineTo(vertices[i].x,vertices[i].y)
+                areaPart.close()
+            }
+            if(areaOutline.isEmpty)areaOutline.set(areaPart) else areaOutline.op(areaPart,Path.Op.UNION)
+        }
+        paint.style=Paint.Style.FILL
+        paint.color=fillInk
+        paint.alpha=((if(night)57 else 76)*alpha).toInt()
+        canvas.drawPath(areaOutline,paint)
+        stroke(dp(if(night)3.6f else 3f),alpha*.23f)
+        canvas.drawPath(areaOutline,paint)
+        stroke(dp(1.45f),alpha*.97f)
+        canvas.drawPath(areaOutline,paint)
     }
 
     private fun projectedTip(

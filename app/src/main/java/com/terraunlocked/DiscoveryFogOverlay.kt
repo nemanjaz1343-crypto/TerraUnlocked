@@ -519,10 +519,10 @@ class DiscoveryFogOverlay(
         currentPosition?.let { loc ->
             val pixel=toPoint(mapView,loc.latitude,loc.longitude)
             val x=pixel.x.toFloat();val y=pixel.y.toFloat()
-            val red=Color.rgb(226,76,65)
-            // Compact red expedition pointer with a soft accuracy aura.
+            val userColor=if(MapMarkerPolicy.night)Color.rgb(255,147,110) else Color.rgb(172,49,41)
+            // A warm user fix stays separate from teal objectives across the fog boundary.
             val halo=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color=Color.argb(58,226,76,65);style=Paint.Style.FILL
+                color=userColor;alpha=58;style=Paint.Style.FILL
             }
             canvas.drawCircle(x,y,19f,halo)
             val shadow=Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -533,7 +533,7 @@ class DiscoveryFogOverlay(
                 color=Color.WHITE;strokeWidth=2.0f;style=Paint.Style.STROKE
             }
             canvas.drawCircle(x,y,9.0f,ring)
-            val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=red;style=Paint.Style.FILL}
+            val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=userColor;style=Paint.Style.FILL}
             canvas.drawCircle(x,y,8f,fill)
             // The north-facing directional chevron is rotated with sensor heading.
             canvas.save()

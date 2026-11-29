@@ -39,15 +39,18 @@ class HologramCardInstrumentedTest {
                 card.layout(0,0,350,card.measuredHeight)
                 assertEquals(2,title.lineCount)
                 val buttons=views.filterIsInstance<Button>()
-                assertTrue(buttons.any{it.text=="PHOTO + COMPLETE"})
+                assertFalse(buttons.any{it.text=="PHOTO + COMPLETE"})
                 assertTrue(buttons.any{it.text=="⋯"})
                 val active=buttons.single{it.text=="SET ACTIVE"}
                 active.performClick()
                 val store=field("objectiveStore").get(activity) as ObjectiveStore
                 assertEquals(objective.id,store.active)
-                active.performClick()
-                assertNull(store.active)
-                buttons.single{it.text=="×"}.performClick()
+                val activeCard=field("hologramCard").get(activity) as View
+                val activeButtons=descendants(activeCard).filterIsInstance<Button>().toList()
+                assertTrue(activeButtons.any{it.text=="PHOTO + COMPLETE"})
+                assertFalse(activeButtons.any{it.text=="SET ACTIVE"})
+                activeButtons.single{it.text=="×"}.performClick()
+                store.active=null
                 assertNull(field("hologramCard").get(activity))
                 assertEquals(objective,field("hologramSelection").get(activity))
             }

@@ -137,9 +137,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun applyPitch(pitch:Double) {
         vectorBasemap?.setPitch(pitch)
-        atmosphereView?.alpha=if(vectorBasemap?.isAvailable()==true)(pitch/FreeCameraGesture.MAX_PITCH).toFloat() else 0f
+        atmosphereView?.alpha=if(vectorBasemap?.isAvailable()==true)mapAtmosphereAlpha(pitch) else 0f
         angleButton?.text=if(tiltedMap)"3D" else "2D"
     }
+
+    private fun mapAtmosphereAlpha(pitch:Double):Float =
+        (pitch/FreeCameraGesture.MAX_PITCH).toFloat()*(if(MapMarkerPolicy.night)1f else .36f)
 
     private fun toggleMapPitch() {
         if(vectorBasemap?.isAvailable()!=true)return
@@ -1995,6 +1998,25 @@ class MainActivity : Activity(), SensorEventListener {
                     hologramHost.isLaidOut && hologramCard!=null
                 }?.let {BuildingHologram(it,null)}
                 buildingHologram?.update(hologram)
+                val floating=basemap?.isAvailable()==true && mode=="VIEW" && movingObjectiveId==null
+                val floatingTargets=if(floating)all.filter { o->
+                    o.id!=hologram?.objective?.id || hologram?.building==null && hologram?.area==null
+                } else emptyList()
+                val qualified=if(floating) {
+                    val viewCamera=basemap?.hologramCamera()
+                    val zoom=mapView.zoomLevelDouble
+                    floatingTargets.asSequence().filter {o->
+                        val important=o.id==activeId || o.id in journeyIds || o.id==destinationId
+                        (zoom>=12.5 || important || o.id.startsWith("world_")) &&
+                            viewCamera?.project(o.latitude,o.longitude,0.0)?.let {p->
+                                p.x in -24f..(width+24f) && p.y in -24f..(height*1.25f)
+                            }==true
+                    }.take(if(zoom<14.0)18 else 64).toList()
+                } else emptyList()
+                basemap?.prepareFloatingObjectives(qualified)
+                buildingHologram?.updateMarkers(qualified.mapNotNull {o->
+                    basemap?.floatingObjective(o,o.id==activeId || o.id in journeyIds)
+                })
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
@@ -2055,6 +2077,8 @@ class MainActivity : Activity(), SensorEventListener {
                     val selected=objectiveStore.active==o.id || pendingObjective?.id==o.id
                     val journeyIndex=journeyIds.indexOf(o.id)
                     val inJourney=journeyIndex>=0
+                    if(floating && !inJourney && (!selected || x in 0f..width && y in 0f..height))
+                        return@forEach
                     if(x<0f||y<0f||x>width||y>height) {
                         if(selected) {
                             val cx=width/2f;val cy=height/2f
@@ -2081,7 +2105,7 @@ class MainActivity : Activity(), SensorEventListener {
                         val overlap=occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<dp(43)}
                         val showDistance=!overlap && (selected ||
                             (!FoodPricePolicy.isFood(o.category) && distance!=null && mapView.zoomLevelDouble>=16.5))
-                        if(hologram?.objective?.id!=o.id || hologram?.building==null) {
+                        if(!floating && (hologram?.objective?.id!=o.id || hologram?.building==null)) {
                             val muted=hologram!=null && hologram.objective.id!=o.id && !selected && !inJourney
                             painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),muted,
                                 if(showDistance && !muted)distance else null)
@@ -2116,32 +2140,32 @@ class MainActivity : Activity(), SensorEventListener {
                         occupied.add(x to y)
                     }
                 }
-                drawnObjectiveTargets=rendered
-                if(rendered.any{it.category.startsWith("EVENT_")}) mapView.postInvalidateDelayed(100L)
+                drawnObjectiveTargets=if(floating)(qualified+rendered+listOfNotNull(buildingDestination)).distinctBy{it.id} else rendered
+                if(!floating && rendered.any{it.category.startsWith("EVENT_")}) mapView.postInvalidateDelayed(100L)
             }
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(!objectiveStore.enabled || mode!="VIEW")return false
                 val screen=map.toMapScreen(Point(event.x.toInt(),event.y.toInt()))
-                val labelHit=buildingHologram?.hitLabel(screen.x,screen.y)
-                val hit=labelHit ?: buildingHologram?.hit(screen.x,screen.y)
-                    ?: drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
-                        ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)}
-                    ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                val hud=buildingHologram
+                val floating=vectorBasemap?.isAvailable()==true
+                val hit=hud?.hitLabel(screen.x,screen.y) ?: hud?.hit(screen.x,screen.y)
+                    ?: hud?.hitMarker(screen.x,screen.y)
+                    ?: (if(floating)vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets) else
+                        drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
+                            ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)})
                     ?: return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
-                else if(labelHit!=null || hologramSelection?.id==hit.id || vectorBasemap?.isAvailable()!=true)showObjective(hit)
-                else {
-                    objectiveBubble?.dismiss()
-                    closeHologramCard()
-                    hologramSelection=hit
-                    refresh()
-                }
+                else showObjective(hit)
                 return true
             }
             override fun onLongPress(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW")return false
-                val hit=drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
-                    ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(27)} ?:return false
+                val screen=map.toMapScreen(Point(event.x.toInt(),event.y.toInt()))
+                val hit=buildingHologram?.hitMarker(screen.x,screen.y)
+                    ?: (if(vectorBasemap?.isAvailable()==true)vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                        else drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
+                            ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(27)})
+                    ?:return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
                 else showObjective(hit)
                 return true
@@ -2469,7 +2493,7 @@ class MainActivity : Activity(), SensorEventListener {
             VectorBasemap(this,map,::updateObjectiveBubblePosition) {visible->
                 map.overlayManager.tilesOverlay.isEnabled=!visible
                 attribution.visibility=if(visible)View.VISIBLE else View.GONE
-                atmosphereView?.alpha=if(visible && tiltedMap)(freePitch/FreeCameraGesture.MAX_PITCH).toFloat() else 0f
+                atmosphereView?.alpha=if(visible && tiltedMap)mapAtmosphereAlpha(freePitch) else 0f
                 map.invalidate()
             }
         } catch(error:LinkageError) {
@@ -4235,7 +4259,7 @@ class MainActivity : Activity(), SensorEventListener {
         val completed=objectiveStore.completed(o.id)
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(12),dp(8),dp(12),dp(10))
+            setPadding(dp(10),dp(4),dp(10),dp(7))
             background=GradientDrawable().apply {
                 cornerRadius=dp(7).toFloat()
                 setColor(0xED0B2334.toInt())
@@ -4246,7 +4270,7 @@ class MainActivity : Activity(), SensorEventListener {
             visibility=View.INVISIBLE
         }
         val header=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        val statusLabel=label("",11,palette.accent).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
+        val statusLabel=label("",10,palette.accent).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
         fun updateCardStatus() {
             statusLabel.text=listOfNotNull(terms.single,
                 if(saved)"SAVED" else FoodPricePolicy.label(o.category),
@@ -4261,23 +4285,22 @@ class MainActivity : Activity(), SensorEventListener {
             setTextColor(palette.accent)
             background=null
             setOnClickListener {closeHologramCard()}
-        },LinearLayout.LayoutParams(dp(44),dp(40)))
+        },LinearLayout.LayoutParams(dp(44),dp(44)))
         body.addView(header)
-        body.addView(label(o.name,21,palette.light).apply {
+        body.addView(label(o.name,18,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             maxLines=2
             ellipsize=android.text.TextUtils.TruncateAt.END
         })
         val district=when(o.id){
-            "almas"->"Jumeirah Lakes Towers"
+            "almas","jltpark"->"Jumeirah Lakes Towers"
             "marinamall","marinawalk","pier7","skydive"->"Dubai Marina"
             "jbrwalk","marinabeach"->"Jumeirah Beach Residence"
             else->null
         }
         val districtLabel=label(district.orEmpty(),12,palette.secondary).apply {
-            visibility=if(district==null) View.GONE else View.VISIBLE
+            visibility=View.GONE
         }
-        body.addView(districtLabel)
         val distance=fogOverlay.currentPosition?.let {position->
             val result=FloatArray(1)
             android.location.Location.distanceBetween(position.latitude,position.longitude,o.latitude,o.longitude,result)
@@ -4287,15 +4310,23 @@ class MainActivity : Activity(), SensorEventListener {
         val info=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val scroll=object:android.widget.ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(map.height*.28f).toInt().coerceIn(dp(58),dp(230))
+                val cap=(map.height*.24f).toInt().coerceIn(dp(45),dp(164))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
             }
         }.apply {addView(info);isFillViewport=false}
-        body.addView(scroll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(5)})
+        body.addView(scroll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(2)})
         info.addView(label(listOfNotNull(distance?.let{"DISTANCE  "+it},"CHECK-IN  100 m + PHOTO").joinToString("   ·   "),11,palette.accent))
-        info.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),13,palette.light).apply {
-            setPadding(0,dp(5),0,dp(5))
+        info.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            setPadding(0,dp(2),0,dp(2))
         })
+        val expandedInfo=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            visibility=View.GONE
+        }
+        expandedInfo.addView(districtLabel)
+        info.addView(expandedInfo)
 
         fun cardButton(caption:String,primary:Boolean=false,click:()->Unit)=action(caption).apply {
             maxLines=2
@@ -4308,30 +4339,36 @@ class MainActivity : Activity(), SensorEventListener {
             setOnClickListener {click()}
         }
         val actions=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
-        var activeButton:Button?=null
-        activeButton=cardButton(if(objectiveStore.active==o.id)"✓ ACTIVE" else "SET ACTIVE",true) {
+        val active=objectiveStore.active==o.id
+        val primaryIsPhoto=active && !completed
+        val toggleActive:()->Unit={
             val remove=objectiveStore.active==o.id
             objectiveStore.active=if(remove)null else o.id
-            activeButton?.text=if(remove)"SET ACTIVE" else "✓ ACTIVE"
-            updateCardStatus()
             status.text=if(remove)terms.single+" DEACTIVATED / "+o.name.take(30)
                 else terms.single+" ACTIVE / "+o.name.take(30)
-            refresh()
+            showObjective(o)
         }
-        actions.addView(activeButton,LinearLayout.LayoutParams(0,dp(44),1f))
-        if(!completed)actions.addView(cardButton("PHOTO + COMPLETE") {
+        val photoAction:()->Unit={
             closeHologramCard()
             requestObjectiveProofPhoto(o)
-        },LinearLayout.LayoutParams(0,dp(44),1.35f).apply {leftMargin=dp(5)})
+        }
+        actions.addView(cardButton(if(primaryIsPhoto)"PHOTO + COMPLETE" else if(active)"✓ ACTIVE" else "SET ACTIVE",
+            true,if(primaryIsPhoto)photoAction else toggleActive),LinearLayout.LayoutParams(0,dp(44),1f))
         val more=cardButton("⋯") { }.apply {contentDescription="More location actions"}
         more.setOnClickListener {
             android.widget.PopupMenu(this,more).apply {
-                menu.add(0,1,0,if(stopIndex>=0)"Remove from "+terms.journey else "Add to "+terms.journey)
+                if(primaryIsPhoto)menu.add(0,5,0,"Deactivate")
+                else if(!completed)menu.add(0,6,0,"Photo + Complete")
+                menu.add(0,7,0,if(expandedInfo.visibility==View.VISIBLE)"Hide details" else "Details")
+                menu.add(0,1,1,if(stopIndex>=0)"Remove from "+terms.journey else "Add to "+terms.journey)
                 menu.add(0,2,0,terms.journeyHeading)
                 if(saved)menu.add(0,3,0,"Move Pin")
                 menu.add(0,4,0,if(saved)"Delete" else "Hide")
                 setOnMenuItemClickListener {item->
                     when(item.itemId){
+                        5->toggleActive()
+                        6->photoAction()
+                        7->expandedInfo.visibility=if(expandedInfo.visibility==View.VISIBLE)View.GONE else View.VISIBLE
                         1->{
                             val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
                             status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
@@ -4368,16 +4405,23 @@ class MainActivity : Activity(), SensorEventListener {
         body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
 
         if(!saved) {
+            fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
+                minimumHeight=dp(44)
+                setPadding(0,0,dp(7),0)
+                setOnClickListener {click()}
+            }
             val links=objectiveLinkResolver.cached(o)
             fun openLink(url:String) {
                 closeHologramCard()
                 startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
             }
-            info.addView(cardButton("VIEW MAP SOURCE") {openLink(links.source)},LinearLayout.LayoutParams(-1,dp(36)))
+            val linksRow=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
+            linksRow.addView(detailLink("Map source") {openLink(links.source)})
+            expandedInfo.addView(linksRow)
             var website=links.website
-            val websiteButton=cardButton("OFFICIAL WEBSITE") {website?.let(::openLink)}
+            val websiteButton=detailLink("Official website") {website?.let(::openLink)}
             websiteButton.visibility=if(website!=null)View.VISIBLE else View.GONE
-            info.addView(websiteButton,LinearLayout.LayoutParams(-1,dp(36)))
+            linksRow.addView(websiteButton)
             if(objectiveLinkResolver.needsRefresh(o))Thread {
                 val resolved=runCatching {objectiveLinkResolver.refresh(o)}.getOrNull()
                 runOnUiThread {
@@ -4404,7 +4448,7 @@ class MainActivity : Activity(), SensorEventListener {
                     districtLabel.text=area
                     districtLabel.visibility=View.VISIBLE
                 }
-                if(photo!=null)info.addView(android.widget.ImageView(this).apply {
+                if(photo!=null)expandedInfo.addView(android.widget.ImageView(this).apply {
                     setImageBitmap(photo)
                     scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
                     contentDescription="Check-in photo for "+o.name
@@ -4412,7 +4456,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }.start()
         hologramCard=body
-        hologramHost.addView(body,FrameLayout.LayoutParams((map.width-dp(24)).coerceIn(dp(180),dp(355)),-2))
+        hologramHost.addView(body,FrameLayout.LayoutParams((map.width-dp(28)).coerceIn(dp(175),dp(310)),-2))
         body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
         buildingHologram?.attachCard(body)
         body.alpha=0f
@@ -5665,6 +5709,7 @@ class MainActivity : Activity(), SensorEventListener {
                 else (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
         MapMarkerPolicy.night=night
+        atmosphereView?.alpha=if(tiltedMap && vectorBasemap?.isAvailable()==true)mapAtmosphereAlpha(freePitch) else 0f
         updateVectorBasemap()
         val options=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         MapMarkerPolicy.focusEnabled=options.getBoolean("focus_mode",true)
