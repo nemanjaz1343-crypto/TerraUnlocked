@@ -53,7 +53,7 @@ class BuildingHologramInstrumentedTest {
     }
 
     private fun roof(camera: HologramCamera, scene: BuildingHologram) = checkNotNull(camera.project(
-        scene.objective.latitude, scene.objective.longitude, scene.building.height
+        scene.objective.latitude, scene.objective.longitude, checkNotNull(scene.building).height
     ))
 
     private fun scene(id: Long, name: String, longitude: Double): BuildingHologram {

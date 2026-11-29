@@ -1,7 +1,6 @@
 package com.terraunlocked
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PointF
 import android.os.SystemClock
 import android.view.View
@@ -23,6 +22,7 @@ import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.android.style.light.Position
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -98,6 +98,7 @@ internal class VectorBasemap(
             }
             getMapAsync {
                 renderer = it
+                it.setMaxPitchPreference(FreeCameraGesture.MAX_PITCH)
                 syncCamera()
                 loadStyle()
             }
@@ -194,6 +195,22 @@ internal class VectorBasemap(
                     .withFilter(Expression.not(Expression.has("hide_3d")))
                     .apply { minZoom = DestinationBuildingPolicy.MIN_ZOOM.toFloat() }, "building")
             }
+            if(night) {
+                loaded.light?.apply {
+                    setAnchor("map")
+                    setPosition(Position.fromPosition(1.35f, 305f, 45f))
+                    setColor("#d0e3f1")
+                    setIntensity(.34f)
+                }
+                val streets=LineLayer("terra-warm-street-lights","openmaptiles")
+                    .withSourceLayer("transportation")
+                    .withFilter(Expression.raw("""["match",["get","class"],["path","primary","secondary","trunk"],true,false]"""))
+                    .withProperties(lineColor("#e5bd79"),lineWidth(1f),lineOpacity(.30f),
+                        lineDasharray(arrayOf(.45f,12f)),lineCap(Property.LINE_CAP_ROUND))
+                    .apply {minZoom=15f}
+                if(loaded.getLayer("building")!=null)loaded.addLayerBelow(streets,"building")
+                else loaded.addLayer(streets)
+            }
             addPoiLabels(loaded)
             style = loaded
             applyPalette(loaded)
@@ -246,12 +263,14 @@ internal class VectorBasemap(
                         fillExtrusionHeight(softenedHeight("render_height")),
                         fillExtrusionBase(softenedHeight("render_min_height")),
                         fillExtrusionVerticalGradient(true),
-                        fillExtrusionOpacity(0.94f)
+                        fillExtrusionOpacity(1f)
                     )
                 }
                 is LineLayer -> when {
                     layer.id.startsWith("waterway") -> layer.setProperties(lineColor(palette.water))
                     layer.id == "park_outline" -> layer.setProperties(lineColor(palette.green))
+                    layer.id == "highway_path" || layer.id.contains("path_pedestrian") ->
+                        layer.setProperties(lineColor(palette.majorRoad))
                     layer.sourceLayer == "transportation" && isRoad(layer.id) -> {
                         val color = when {
                             layer.id.endsWith("_casing") || layer.id.endsWith("_subtle") -> palette.roadEdge
@@ -290,8 +309,10 @@ internal class VectorBasemap(
         scheduleBuildingQuery()
     }
 
-    fun setTilted(tilted: Boolean) {
-        requestedPitch = if (tilted) 48.0 else 0.0
+    fun isAvailable() = showing
+
+    fun setPitch(pitch: Double) {
+        requestedPitch = pitch.coerceIn(0.0, FreeCameraGesture.MAX_PITCH)
         syncCamera()
         overlayMap.invalidate()
     }
@@ -306,13 +327,14 @@ internal class VectorBasemap(
     }
 
     fun hologramFor(objective: ReconObjective?): BuildingHologram? {
-        val building = destinationBuilding ?: return null
-        val zoom = lastCamera?.zoom ?: return null
-        if (objective == null || !showing || objective != destination || objective != matchedDestination ||
-            zoom < DestinationBuildingPolicy.MIN_ZOOM) return null
+        if(objective==null || !showing)return null
+        val building=destinationBuilding?.takeIf {
+            objective==destination && objective==matchedDestination &&
+                (lastCamera?.zoom ?: 0.0)>=DestinationBuildingPolicy.MIN_ZOOM
+        }
         val camera = hologramCamera() ?: return null
-        val projected = camera.project(objective.latitude, objective.longitude, building.height * camera.extrusionScale)
-            ?: return null
+        val projected = camera.project(objective.latitude, objective.longitude,
+            (building?.height ?: 0.0) * camera.extrusionScale) ?: return null
         if (projected.x !in 0f..overlayMap.width.toFloat() || projected.y !in 0f..overlayMap.height.toFloat()) return null
         return BuildingHologram(objective, building)
     }
@@ -345,7 +367,6 @@ internal class VectorBasemap(
         if (matchedDestination != target && destinationBuilding != null) {
             destinationBuilding = null
             matchedDestination = null
-            applyBuildingColors(loaded)
             overlayMap.invalidate()
         }
         if (target == null || target == matchedDestination) return
@@ -359,32 +380,19 @@ internal class VectorBasemap(
             ?.takeIf { it.height > 0.0 }
         if (destinationBuilding != null) {
             matchedDestination = target
-            applyBuildingColors(loaded)
             overlayMap.invalidate()
             onBuildingResolved()
         }
     }
 
     private fun applyBuildingColors(style: Style) {
-        val base = VectorBasemapPalette.forTheme(theme, night).building
-        val accent = Color.rgb(105, 211, 226)
-        val selected = Color.rgb(
-            (Color.red(base) * 0.70 + Color.red(accent) * 0.30).toInt(),
-            (Color.green(base) * 0.70 + Color.green(accent) * 0.30).toInt(),
-            (Color.blue(base) * 0.70 + Color.blue(accent) * 0.30).toInt()
-        )
-        val tint = destinationBuilding?.let {
-            Expression.switchCase(
-                Expression.raw("""["==",["to-number",["id"],-1],${it.id}]"""),
-                Expression.color(selected), Expression.color(base)
-            )
-        } ?: Expression.color(base)
+        val color = VectorBasemapPalette.forTheme(theme, night).building
         style.layers.forEach { layer ->
             when {
                 layer is FillLayer && layer.sourceLayer == "building" ->
-                    layer.setProperties(fillColor(tint), fillOutlineColor(tint))
+                    layer.setProperties(fillColor(color),fillOutlineColor(color))
                 layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
-                    layer.setProperties(fillExtrusionColor(tint))
+                    layer.setProperties(fillExtrusionColor(color))
             }
         }
     }
