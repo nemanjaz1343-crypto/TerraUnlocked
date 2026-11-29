@@ -55,6 +55,9 @@ class MainActivity : Activity(), SensorEventListener {
         Color.rgb(218,201,156) else ExpeditionThemes.current.light
     private val sage:Int get()=ExpeditionThemes.current.secondary
     private lateinit var map: MapView
+    private var vectorBasemap: VectorBasemap? = null
+    private var mapSourceIndex = 0
+    private var basemapLabels = BasemapLabels.PUBLIC
     private lateinit var compassView: TextView
     private lateinit var weatherView: TextView
     private var weatherLastFetch=0L
@@ -2353,7 +2356,42 @@ class MainActivity : Activity(), SensorEventListener {
                 MapTouchPolicy.usesTapToSelect(mode)
         })
         val mapArea=FrameLayout(this)
+        val attribution=TextView(this).apply {
+            text="© OpenMapTiles · © OpenStreetMap"
+            textSize=9f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.argb(184, 23, 34, 27))
+            setPadding(dp(5),dp(2),dp(5),dp(2))
+            visibility=View.GONE
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openfreemap.org/")))
+            }
+        }
+        basemapLabels=BasemapLabels.restore(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+            .getString("basemap_labels",null))
+        vectorBasemap=try {
+            VectorBasemap(this,map) {visible->
+                map.overlayManager.tilesOverlay.isEnabled=!visible
+                attribution.visibility=if(visible)View.VISIBLE else View.GONE
+                map.invalidate()
+            }
+        } catch(error:LinkageError) {
+            android.util.Log.e("TERRA","Vector basemap unavailable",error)
+            null
+        } catch(error:RuntimeException) {
+            android.util.Log.e("TERRA","Vector basemap unavailable",error)
+            null
+        }
+        vectorBasemap?.let { basemap ->
+            mapArea.addView(basemap.view,FrameLayout.LayoutParams(-1,-1))
+            map.overlays.add(0,object:Overlay() {
+                override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
+                    if(!shadow)basemap.syncCamera()
+                }
+            })
+        }
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
+        mapArea.addView(attribution,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
         // Tactical grid temporarily disabled.
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
@@ -5506,7 +5544,7 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
     }
     private fun chooseMapSource() {
-        val names=arrayOf("OpenStreetMap · DEFAULT","OpenTopoMap","CyclOSM · BIKE / SCOOTER")
+        val names=arrayOf("OpenStreetMap · VECTOR","OpenTopoMap","CyclOSM · BIKE / SCOOTER")
         val prefs=getSharedPreferences("terra_map_source",Context.MODE_PRIVATE)
         android.app.AlertDialog.Builder(this).setTitle("MAP SOURCE")
             .setSingleChoiceItems(names,prefs.getInt("selected",0)) {dialog,i->
@@ -5544,6 +5582,7 @@ class MainActivity : Activity(), SensorEventListener {
                 else (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
         MapMarkerPolicy.night=night
+        updateVectorBasemap()
         val options=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         MapMarkerPolicy.focusEnabled=options.getBoolean("focus_mode",true)
         MapMarkerPolicy.pulseEnabled=options.getBoolean("city_pulse",true)
@@ -5584,7 +5623,26 @@ class MainActivity : Activity(), SensorEventListener {
         -.32f,-.35f,.28f,0f,120f,
         -.15f,-.22f,-.05f,0f,170f,
         0f,0f,0f,1f,0f))
+    private fun updateVectorBasemap() {
+        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels)
+    }
+
+    private fun chooseBasemapLabels(refreshOptions:()->Unit) {
+        val choices=BasemapLabels.entries
+        android.app.AlertDialog.Builder(this).setTitle("BASE MAP LABELS")
+            .setSingleChoiceItems(choices.map {it.title}.toTypedArray(),basemapLabels.ordinal) {dialog,index->
+                basemapLabels=choices[index]
+                getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                    .edit().putString("basemap_labels",basemapLabels.name).apply()
+                updateVectorBasemap()
+                refreshOptions()
+                dialog.dismiss()
+            }
+            .setNegativeButton("CANCEL",null).show()
+    }
+
     private fun applyMapSource(index:Int) {
+        mapSourceIndex=index
         val source=when(index) {
             1 -> TileSourceFactory.OpenTopo
             2 -> scooterMapSource
@@ -5592,7 +5650,8 @@ class MainActivity : Activity(), SensorEventListener {
         }
         map.setTileSource(source)
         applyAdaptiveMapStyle(true)
-        val maxZoom=(source.maximumZoomLevel+2).coerceAtMost(22).toDouble()
+        val maxZoom=if(index==0 && vectorBasemap!=null)22.0
+            else (source.maximumZoomLevel+2).coerceAtMost(22).toDouble()
         map.setMaxZoomLevel(maxZoom)
         if(map.zoomLevelDouble>maxZoom)map.controller.setZoom(maxZoom)
         fogOverlay.onMapPanned()
@@ -6039,6 +6098,7 @@ class MainActivity : Activity(), SensorEventListener {
                 )
                 "DISPLAY"->listOf(
                     "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
+                    "MAP LABELS  ${basemapLabels.title}" to {chooseBasemapLabels {render(tab)}},
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
                     "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
@@ -6077,6 +6137,7 @@ class MainActivity : Activity(), SensorEventListener {
                     "OFFLINE  ${if(offline) "ON" else "OFF"}" to {
                         offline=!offline
                         map.setUseDataConnection(!offline)
+                        updateVectorBasemap()
                         status.text=if(offline)"OFFLINE / LOCAL TILES ONLY"
                             else "ONLINE / MAP TILES ENABLED"
                     },
@@ -6776,10 +6837,27 @@ class MainActivity : Activity(), SensorEventListener {
             } else status.text=terms.single+" / LOCATION PERMISSION REQUIRED"
         }
     }
+    override fun onStart() {
+        super.onStart()
+        vectorBasemap?.view?.onStart()
+    }
+
+    override fun onStop() {
+        vectorBasemap?.view?.onStop()
+        super.onStop()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        vectorBasemap?.view?.onLowMemory()
+    }
+
     override fun onResume() {
         super.onResume()
         if(!::map.isInitialized)return
         map.onResume()
+        vectorBasemap?.view?.onResume()
+        vectorBasemap?.retryStyle()
         MapMarkerPolicy.moving=false
         lastHeadingRotationAt=0L
         lastHeadingSampleAt=0L
@@ -6865,6 +6943,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onPause()
         if(::sensors.isInitialized)sensors.unregisterListener(this)
         if(::map.isInitialized)map.onPause()
+        vectorBasemap?.view?.onPause()
         if(receiverRegistered) {unregisterReceiver(trackingReceiver);receiverRegistered=false}
     }
     override fun onDestroy() {
@@ -6882,6 +6961,7 @@ class MainActivity : Activity(), SensorEventListener {
         audioFile=null
         audioPlayback?.let{runCatching{it.stop()};it.release()}
         audioPlayback=null
+        vectorBasemap?.destroy()
         super.onDestroy()
         handler.removeCallbacks(simulationStep)
         handler.removeCallbacks(taxiRefreshTask)
