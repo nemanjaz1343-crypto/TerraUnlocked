@@ -1,6 +1,9 @@
 package com.terraunlocked
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.PointF
+import android.os.SystemClock
 import android.view.View
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -19,6 +22,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.VectorSource
 import org.osmdroid.views.MapView as OverlayMapView
 import kotlin.math.log2
 
@@ -56,6 +60,16 @@ internal class VectorBasemap(
     private var showing = false
     private var networkBlocked = false
     private var renderedStyle = false
+    private var destination: ReconObjective? = null
+    private var matchedDestination: ReconObjective? = null
+    private var destinationBuilding: DestinationBuilding? = null
+    private var destinationChangedAt = 0L
+    private var lastBuildingQueryAt = 0L
+    private var buildingQueryPosted = false
+    private val buildingQuery = Runnable {
+        buildingQueryPosted = false
+        resolveDestinationBuilding()
+    }
 
     init {
         MapLibre.getInstance(context.applicationContext)
@@ -70,11 +84,14 @@ internal class VectorBasemap(
                 if (fully && enabled && style != null) {
                     renderedStyle = true
                     updateVisibility(true)
+                    scheduleBuildingQuery()
                 }
             }
             addOnDidFailLoadingMapListener {
                 style = null
                 styleNight = null
+                destinationBuilding = null
+                matchedDestination = null
                 renderedStyle = false
                 updateVisibility(false)
             }
@@ -127,7 +144,10 @@ internal class VectorBasemap(
             .bearing(VectorCameraPolicy.bearing(overlayMap.mapOrientation))
             .build()
         if (camera == lastCamera) return
+        val crossedBuildingZoom = (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM &&
+            camera.zoom < DestinationBuildingPolicy.MIN_ZOOM
         lastCamera = camera
+        if (crossedBuildingZoom) scheduleBuildingQuery()
         map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
     }
 
@@ -136,6 +156,7 @@ internal class VectorBasemap(
     }
 
     fun destroy() {
+        view.removeCallbacks(buildingQuery)
         if (networkBlocked) MapLibre.setConnected(null)
         view.onDestroy()
     }
@@ -143,6 +164,7 @@ internal class VectorBasemap(
     private fun updateVisibility(visible: Boolean) {
         if (showing == visible) return
         showing = visible
+        if (visible) scheduleBuildingQuery()
         showVector(visible)
     }
 
@@ -152,6 +174,8 @@ internal class VectorBasemap(
         val generation = ++styleGeneration
         styleNight = night
         style = null
+        destinationBuilding = null
+        matchedDestination = null
         renderedStyle = false
         updateVisibility(false)
         val styleName = if (night) "dark" else "liberty"
@@ -198,9 +222,6 @@ internal class VectorBasemap(
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
                 is FillLayer -> when {
                     layer.sourceLayer == "water" -> layer.setProperties(fillColor(palette.water))
-                    layer.sourceLayer == "building" -> layer.setProperties(
-                        fillColor(palette.building), fillOutlineColor(palette.building)
-                    )
                     layer.id == "landuse_residential" -> layer.setProperties(
                         fillColor(palette.roadEdge), fillOpacity(0.25f)
                     )
@@ -212,7 +233,6 @@ internal class VectorBasemap(
                 }
                 is FillExtrusionLayer -> if (layer.sourceLayer == "building") {
                     layer.setProperties(
-                        fillExtrusionColor(palette.building),
                         fillExtrusionHeight(softenedHeight("render_height")),
                         fillExtrusionBase(softenedHeight("render_min_height")),
                         fillExtrusionVerticalGradient(true),
@@ -237,6 +257,7 @@ internal class VectorBasemap(
                 }
             }
         }
+        applyBuildingColors(style)
     }
 
     private fun isRoad(id: String): Boolean =
@@ -247,11 +268,93 @@ internal class VectorBasemap(
 
     private fun softenedHeight(attribute: String): Expression = Expression.raw(
         """["interpolate",["linear"],["zoom"],
-            14,["*",["number",["get","$attribute"],0],0.20],
-            16,["*",["number",["get","$attribute"],0],0.48],
-            18,["*",["number",["get","$attribute"],0],0.64]
+            ${DestinationBuildingPolicy.MIN_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.FAR_HEIGHT}],
+            ${DestinationBuildingPolicy.MID_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.MID_HEIGHT}],
+            ${DestinationBuildingPolicy.NEAR_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.NEAR_HEIGHT}]
         ]""".trimIndent()
     )
+
+    fun selectDestination(objective: ReconObjective?) {
+        if (destination == objective) return
+        destination = objective
+        scheduleBuildingQuery()
+    }
+
+    fun destinationRoof(objective: ReconObjective, groundX: Float, groundY: Float): PointF? {
+        val building = destinationBuilding ?: return null
+        val zoom = lastCamera?.zoom ?: return null
+        if (!showing || destination != objective || matchedDestination != objective ||
+            zoom < DestinationBuildingPolicy.MIN_ZOOM) return null
+        val scale = DestinationBuildingPolicy.roofScale(
+            building.height, zoom, objective.latitude, overlayMap.projection.worldMapSize, overlayMap.height
+        ).toFloat()
+        val x = overlayMap.width / 2f
+        val y = overlayMap.height / 2f
+        return PointF(x + (groundX - x) * scale, y + (groundY - y) * scale)
+    }
+
+    fun destinationPulse(): Float =
+        ((SystemClock.uptimeMillis() - destinationChangedAt) / 850f).coerceIn(0f, 1f)
+
+    private fun scheduleBuildingQuery() {
+        if (buildingQueryPosted) return
+        val target = destination
+        val canResolve = showing && (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM
+        if (target == matchedDestination && (target == null || canResolve)) return
+        if ((!canResolve || target == null) && destinationBuilding == null) return
+        buildingQueryPosted = true
+        val delay = if (target == null || target != matchedDestination && destinationBuilding != null) 0L
+            else (450L - (SystemClock.uptimeMillis() - lastBuildingQueryAt)).coerceAtLeast(0L)
+        view.postDelayed(buildingQuery, delay)
+    }
+
+    private fun resolveDestinationBuilding() {
+        val loaded = style ?: return
+        val target = destination?.takeIf {
+            showing && (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM
+        }
+        if (matchedDestination != target && destinationBuilding != null) {
+            destinationBuilding = null
+            matchedDestination = null
+            applyBuildingColors(loaded)
+            overlayMap.invalidate()
+        }
+        if (target == null || target == matchedDestination) return
+        val source = loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
+        lastBuildingQueryAt = SystemClock.uptimeMillis()
+        val features = source.querySourceFeatures(arrayOf("building"), null)
+        destinationBuilding = DestinationBuildingPolicy.find(features, target.longitude, target.latitude, !night)
+        if (destinationBuilding != null) {
+            matchedDestination = target
+            destinationChangedAt = SystemClock.uptimeMillis()
+            applyBuildingColors(loaded)
+            overlayMap.invalidate()
+        }
+    }
+
+    private fun applyBuildingColors(style: Style) {
+        val base = VectorBasemapPalette.forTheme(theme, night).building
+        val accent = ExpeditionThemes.byId(theme).gold
+        val selected = Color.rgb(
+            (Color.red(base) * 0.52 + Color.red(accent) * 0.48).toInt(),
+            (Color.green(base) * 0.52 + Color.green(accent) * 0.48).toInt(),
+            (Color.blue(base) * 0.52 + Color.blue(accent) * 0.48).toInt()
+        )
+        val tint = destinationBuilding?.let {
+            Expression.switchCase(
+                Expression.raw("""["==",["to-number",["id"],-1],${it.id}]"""),
+                Expression.color(selected), Expression.color(base)
+            )
+        } ?: Expression.color(base)
+        style.layers.forEach { layer ->
+            when {
+                layer is FillLayer && layer.sourceLayer == "building" ->
+                    layer.setProperties(fillColor(tint), fillOutlineColor(tint))
+                layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
+                    layer.setProperties(fillExtrusionColor(tint))
+            }
+        }
+    }
 
     private fun applyLabels(style: Style) {
         style.layers.filterIsInstance<SymbolLayer>().forEach { layer ->
