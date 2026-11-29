@@ -273,7 +273,8 @@ internal class VectorBasemap(
                     layer.sourceLayer == "park" || layer.id == "landuse_park" -> layer.setProperties(
                         fillColor(palette.green), fillOutlineColor(palette.green)
                     )
-                    (layer.sourceLayer=="landcover" || layer.id in setOf("landuse_pitch","landuse_cemetery",
+                    ((layer.sourceLayer=="landcover" && setOf("grass","wood","shrub","wetland").any(layer.id::contains)) ||
+                        layer.id in setOf("landuse_pitch","landuse_cemetery",
                         "landuse_wood","landuse_grass")) &&
                         layer.fillPattern.isNull -> layer.setProperties(fillColor(palette.green))
                 }
@@ -300,8 +301,9 @@ internal class VectorBasemap(
                         layer.setProperties(lineColor(color))
                     }
                 }
-                is SymbolLayer -> if (layer.sourceLayer in setOf("place", "transportation_name", "poi")) {
-                    layer.setProperties(textColor(palette.label), textHaloColor(palette.land),
+                is SymbolLayer -> if (layer.sourceLayer in setOf("place", "transportation_name", "poi", "water_name")) {
+                    layer.setProperties(textColor(palette.label),
+                        textHaloColor(if(layer.sourceLayer=="water_name")palette.water else palette.land),
                         textHaloWidth(if(night).85f else 1f))
                 }
             }
