@@ -48,18 +48,23 @@ internal object FoodPricePolicy {
         val amenity=tags["amenity"]
         if(amenity !in setOf("restaurant","fast_food","cafe","food_court"))return null
         val price=(tags["price:range"]?:tags["price"]?:"").trim().lowercase()
+        val service=tags["service"]?.trim()?.lowercase()
+        val dining=tags["restaurant"]?.trim()?.lowercase()
+        val brand=(tags["brand"]?:tags["name"]?:"").lowercase().replace(Regex("[^a-z0-9]"),"")
+        val fastBrands=setOf("mcdonalds","kfc","burgerking","subway","wendys","fiveguys","popeyes","hardees","jollibee","tacobell","shake shack".replace(" ",""))
+        if(amenity=="fast_food" || amenity=="food_court" || service=="counter" || brand in fastBrands)return "FOOD_FAST"
+        if(amenity=="restaurant" && (dining=="fine_dining" || tags["fine_dining"]=="yes" || tags["michelin:stars"]?.toIntOrNull()?.let{it in 1..3}==true))return "FOOD_PREMIUM"
         return when(price) {
-            "high","expensive","very_expensive","$$$","$$$$"->"FOOD_PREMIUM"
-            "medium","moderate","$$"->"FOOD_CLASSIC"
-            "low","cheap","budget","$"->if(amenity=="fast_food" || amenity=="food_court")"FOOD_FAST" else "FOOD_CLASSIC"
-            else->if(amenity=="fast_food" || amenity=="food_court")"FOOD_FAST" else "FOOD_UNKNOWN"
+            "high","expensive","very_expensive","$$$","$$$$"->if(amenity=="restaurant")"FOOD_PREMIUM" else "FOOD_UNKNOWN"
+            "medium","moderate","$$","low","cheap","budget","$"->"FOOD_CLASSIC"
+            else->if(service=="table" || tags["table_service"]=="yes" || dining=="casual")"FOOD_CLASSIC" else "FOOD_UNKNOWN"
         }
     }
     fun label(category:String):String=when(category){
         "FOOD_FAST"->"FAST FOOD"
         "FOOD_CLASSIC"->"CLASSIC / CASUAL"
         "FOOD_PREMIUM"->"PREMIUM"
-        "FOOD_UNKNOWN"->"PRICE UNKNOWN"
+        "FOOD_UNKNOWN"->"UNCLASSIFIED"
         else->category
     }
 }
