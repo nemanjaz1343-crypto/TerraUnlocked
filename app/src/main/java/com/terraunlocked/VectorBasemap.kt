@@ -1,7 +1,6 @@
 package com.terraunlocked
 
 import android.content.Context
-import android.graphics.Color
 import android.view.View
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -12,6 +11,10 @@ import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
+import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
@@ -44,6 +47,7 @@ internal class VectorBasemap(
     private var renderer: MapLibreMap? = null
     private var enabled = false
     private var night = false
+    private var theme = ExpeditionThemes.current.id
     private var labels = BasemapLabels.PUBLIC
     private var style: Style? = null
     private var styleNight: Boolean? = null
@@ -86,6 +90,9 @@ internal class VectorBasemap(
         val requested = selected && !offline
         val wasEnabled = enabled
         val labelsChanged = labels != labelMode
+        val selectedTheme = ExpeditionThemes.current.id
+        val themeChanged = theme != selectedTheme
+        theme = selectedTheme
         enabled = requested
         night = nightMode
         labels = labelMode
@@ -103,7 +110,8 @@ internal class VectorBasemap(
         if (styleNight != night) {
             loadStyle()
         } else {
-            if (labelsChanged) style?.let(::applyLabels)
+            if (!wasEnabled || themeChanged) style?.let(::applyPalette)
+            if (!wasEnabled || labelsChanged) style?.let(::applyLabels)
             if (!wasEnabled && renderedStyle) updateVisibility(true)
         }
     }
@@ -154,6 +162,7 @@ internal class VectorBasemap(
                 .forEach { loaded.removeLayer(it.id) }
             addPoiLabels(loaded)
             style = loaded
+            applyPalette(loaded)
             applyLabels(loaded)
         }
     }
@@ -166,15 +175,11 @@ internal class VectorBasemap(
         val parking = Expression.raw("""["any",["==",["get","class"],"parking"],["==",["get","subclass"],"parking"]]""")
         val name = Expression.coalesce(Expression.get("name:en"), Expression.get("name"))
         val publicName = Expression.switchCase(parking, Expression.coalesce(name, Expression.literal("P")), name)
-        val ink = if (styleNight == true) Color.rgb(223, 226, 221) else Color.rgb(60, 71, 65)
-        val halo = if (styleNight == true) Color.rgb(38, 43, 43) else Color.WHITE
         fun poiLayer(id: String, filter: Expression, text: Expression): SymbolLayer =
             SymbolLayer(id, "openmaptiles").withSourceLayer("poi").withFilter(filter).withProperties(
                 textField(text),
                 textFont(arrayOf("Noto Sans Regular")),
                 textSize(11f),
-                textColor(ink),
-                textHaloColor(halo),
                 textHaloWidth(1.25f)
             ).apply { minZoom = 15f }
 
@@ -185,6 +190,68 @@ internal class VectorBasemap(
                 Expression.raw("""["in",["get","class"],["literal",["airport","bus","rail"]]]"""), name))
         }
     }
+
+    private fun applyPalette(style: Style) {
+        val palette = VectorBasemapPalette.forTheme(theme, night)
+        style.layers.forEach { layer ->
+            when (layer) {
+                is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
+                is FillLayer -> when {
+                    layer.sourceLayer == "water" -> layer.setProperties(fillColor(palette.water))
+                    layer.sourceLayer == "building" -> layer.setProperties(
+                        fillColor(palette.building), fillOutlineColor(palette.building)
+                    )
+                    layer.id == "landuse_residential" -> layer.setProperties(
+                        fillColor(palette.roadEdge), fillOpacity(0.25f)
+                    )
+                    layer.sourceLayer == "park" || layer.id == "landuse_park" -> layer.setProperties(
+                        fillColor(palette.green), fillOutlineColor(palette.green)
+                    )
+                    layer.id in setOf("landcover_wood", "landcover_grass") &&
+                        layer.fillPattern.isNull -> layer.setProperties(fillColor(palette.green))
+                }
+                is FillExtrusionLayer -> if (layer.sourceLayer == "building") {
+                    layer.setProperties(
+                        fillExtrusionColor(palette.building),
+                        fillExtrusionHeight(softenedHeight("render_height")),
+                        fillExtrusionBase(softenedHeight("render_min_height")),
+                        fillExtrusionVerticalGradient(true),
+                        fillExtrusionOpacity(0.94f)
+                    )
+                }
+                is LineLayer -> when {
+                    layer.id.startsWith("waterway") -> layer.setProperties(lineColor(palette.water))
+                    layer.id == "park_outline" -> layer.setProperties(lineColor(palette.green))
+                    layer.sourceLayer == "transportation" && isRoad(layer.id) -> {
+                        val color = when {
+                            layer.id.endsWith("_casing") || layer.id.endsWith("_subtle") -> palette.roadEdge
+                            listOf("motorway", "trunk", "primary", "major").any(layer.id::contains) ->
+                                palette.majorRoad
+                            else -> palette.road
+                        }
+                        layer.setProperties(lineColor(color))
+                    }
+                }
+                is SymbolLayer -> if (layer.sourceLayer in setOf("place", "transportation_name", "poi")) {
+                    layer.setProperties(textColor(palette.label), textHaloColor(palette.land))
+                }
+            }
+        }
+    }
+
+    private fun isRoad(id: String): Boolean =
+        (id.startsWith("road_") || id.startsWith("bridge_") ||
+            id.startsWith("tunnel_") || id.startsWith("highway_")) &&
+            !id.contains("rail") && !id.contains("pedestrian") &&
+            !id.contains("path") && !id.contains("pier")
+
+    private fun softenedHeight(attribute: String): Expression = Expression.raw(
+        """["interpolate",["linear"],["zoom"],
+            14,["*",["number",["get","$attribute"],0],0.20],
+            16,["*",["number",["get","$attribute"],0],0.48],
+            18,["*",["number",["get","$attribute"],0],0.64]
+        ]""".trimIndent()
+    )
 
     private fun applyLabels(style: Style) {
         style.layers.filterIsInstance<SymbolLayer>().forEach { layer ->
