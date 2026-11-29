@@ -1,0 +1,85 @@
+package com.terraunlocked
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class HologramCardInstrumentedTest {
+    @Test fun longNameCardUsesExistingSelectionAndCollapsesToTheSameLocation() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val app=inst.targetContext
+        app.getSharedPreferences("terra_first_run_v1",0).edit().putBoolean("seen",true).commit()
+        app.getSharedPreferences("terra_updates",0).edit().putLong("last_check",System.currentTimeMillis()).commit()
+        val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val objective=ReconObjective("saved_hologram_test","Jumeirah Beach Residence Waterfront Observation Deck",
+            "SAVED",25.0787,55.1343,"Map search target","")
+        try {
+            inst.runOnMainSync {
+                val type=MainActivity::class.java
+                fun field(name:String)=type.getDeclaredField(name).apply{isAccessible=true}
+                type.getDeclaredMethod("showObjective",ReconObjective::class.java).apply{isAccessible=true}
+                    .invoke(activity,objective)
+                val card=field("hologramCard").get(activity) as View
+                val views=descendants(card).toList()
+                val title=views.filterIsInstance<TextView>().single{it.text==objective.name}
+                assertEquals(2,title.maxLines)
+                card.measure(View.MeasureSpec.makeMeasureSpec(350,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+                card.layout(0,0,350,card.measuredHeight)
+                assertEquals(2,title.lineCount)
+                val buttons=views.filterIsInstance<Button>()
+                assertTrue(buttons.any{it.text=="PHOTO + COMPLETE"})
+                assertTrue(buttons.any{it.text=="⋯"})
+                val active=buttons.single{it.text=="SET ACTIVE"}
+                active.performClick()
+                val store=field("objectiveStore").get(activity) as ObjectiveStore
+                assertEquals(objective.id,store.active)
+                active.performClick()
+                assertNull(store.active)
+                buttons.single{it.text=="×"}.performClick()
+                assertNull(field("hologramCard").get(activity))
+                assertEquals(objective,field("hologramSelection").get(activity))
+            }
+        } finally {
+            inst.runOnMainSync{activity.finish()}
+        }
+    }
+
+    @Test fun floatingCardRemainsInsideViewportWhenItsPinIsAtTheEdge() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        inst.runOnMainSync {
+            val context=inst.targetContext
+            val camera=HologramCamera(900,1400,48.0,10.0,25.069,55.1411,64e6)
+            val layer=BuildingHologramView(context){camera}
+            layer.layout(0,0,900,1400)
+            val card=View(context)
+            card.layout(0,0,540,320)
+            layer.attachCard(card)
+            val nearEdge=ReconObjective("pin","Jumeirah Beach Residence","SAVED",25.069,55.143,
+                "Map search target","")
+            layer.update(BuildingHologram(nearEdge,null))
+            val bitmap=Bitmap.createBitmap(900,1400,Bitmap.Config.ARGB_8888)
+            layer.draw(Canvas(bitmap))
+            assertEquals(View.VISIBLE,card.visibility)
+            assertTrue(card.translationX>=0f && card.translationX+card.width<=900f)
+            assertTrue(card.translationY>=0f && card.translationY+card.height<=1400f)
+            bitmap.recycle()
+        }
+    }
+
+    private fun descendants(view:View):Sequence<View> = sequence {
+        yield(view)
+        if(view is ViewGroup)for(i in 0 until view.childCount)yieldAll(descendants(view.getChildAt(i)))
+    }
+}
