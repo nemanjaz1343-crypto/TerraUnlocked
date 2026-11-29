@@ -1,18 +1,13 @@
 package com.terraunlocked
 
-/** Offline starter catalog. Coordinates and node IDs: OpenStreetMap
- * contributors, ODbL. Live OSM records with the same IDs take precedence.
- * No inferred price data. */
+/** Curated experiences; coordinates locate the venue area, not the entrance. */
 internal object DubaiDiningSeed {
-    private fun node(id:Long,name:String,category:String,lat:Double,lon:Double,brief:String)=
-        ReconObjective("osm_node_"+id,name,category,lat,lon,brief,
-            "https://www.openstreetmap.org/node/"+id)
+    private fun venue(id:String,name:String,lat:Double,lon:Double,brief:String,source:String)=
+        ReconObjective("dining_"+id,name,"FOOD_PREMIUM",lat,lon,brief,source)
     val all=listOf(
-        node(4911325815L,"McDonald's JBR","FOOD_FAST",25.08193,55.13841,"OpenStreetMap • fast_food"),
-        node(4367941894L,"Baskent Turkish Kitchen","FOOD_UNKNOWN",25.07846,55.15329,"OpenStreetMap • restaurant"),
-        node(2688332738L,"Massimo's Italian Restaurant","FOOD_UNKNOWN",25.0824,55.14253,"OpenStreetMap • restaurant"),
-        node(11136999179L,"Babaram","FOOD_UNKNOWN",25.07685,55.1469,"OpenStreetMap • restaurant"),
-        node(7309477752L,"Sofreh Kitchen & Grill","FOOD_UNKNOWN",25.08023,55.15248,"OpenStreetMap • restaurant")
+        venue("ossiano","Ossiano",25.1305,55.1171,"Descend into an aquarium-facing dining room and watch marine life glide past your table.","https://guide.michelin.com/en/dubai-emirate/dubai/restaurant/ossiano"),
+        venue("sky","Dinner in the Sky",25.0897,55.1373,"Dine on a suspended platform high above the Marina skyline.","https://www.visitdubai.com/en/restaurants/dinner-in-the-sky"),
+        venue("atmosphere","At.mosphere",25.1972,55.2744,"Experience the city from the 122nd floor of Burj Khalifa.","https://www.atmosphereburjkhalifa.com/")
     )
     fun nearby(lat:Double,lon:Double,zoom:Double):List<ReconObjective> {
         if(!MapMarkerPolicy.foodVisible(zoom))return emptyList()
