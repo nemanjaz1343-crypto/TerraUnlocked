@@ -132,8 +132,10 @@ class ObjectiveMarkerArt(context:Context) {
         val color=when {
             vice && !done && !active -> when(kind) {
                 "EVENT_DJ","EVENT_CONCERT","EVENT_OTHER" -> Color.rgb(255,86,184)
-                "FOOD_PREMIUM" -> Color.rgb(181,105,255)
-                "FOOD_CLASSIC" -> Color.rgb(255,173,65)
+                "FOOD_PREMIUM" -> Color.rgb(235,190,85)
+                "FOOD_CLASSIC" -> Color.rgb(205,210,220)
+                "FOOD_FAST" -> Color.rgb(255,145,65)
+                "FOOD_UNKNOWN" -> Color.rgb(145,145,145)
                 else -> Color.rgb(56,232,213)
             }
             done -> if(vice) theme.secondary else Color.rgb(144,206,151)
@@ -142,9 +144,9 @@ class ObjectiveMarkerArt(context:Context) {
             kind=="EVENT_DJ" -> Color.rgb(202,163,231)
             kind=="EVENT_CONCERT" -> Color.rgb(234,173,145)
             kind=="EVENT_OTHER" -> Color.rgb(174,196,221)
-            kind=="FOOD_FAST" -> Color.rgb(151,194,139)
-            kind=="FOOD_CLASSIC" -> Color.rgb(222,184,125)
-            kind=="FOOD_PREMIUM" -> Color.rgb(201,166,225)
+            kind=="FOOD_FAST" -> Color.rgb(255,145,65)
+            kind=="FOOD_CLASSIC" -> Color.rgb(205,210,220)
+            kind=="FOOD_PREMIUM" -> Color.rgb(235,190,85)
             kind=="FOOD_UNKNOWN" -> Color.rgb(175,175,168)
             anchor -> if(military)Color.rgb(225,202,157) else theme.secondary
             else -> gold
