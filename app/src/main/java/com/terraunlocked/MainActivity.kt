@@ -111,6 +111,14 @@ class MainActivity : Activity(), SensorEventListener {
 
     // Last rendered markers; touch targets must match the exact visible set.
     private var drawnObjectiveTargets:List<ReconObjective> = emptyList()
+    private var drawnDestinationPrism:Pair<String,android.graphics.PointF>? = null
+
+    private fun objectiveMarkerDistance(o:ReconObjective,mapView:MapView,event:MotionEvent):Double {
+        val ground=mapView.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
+        val groundDistance=kotlin.math.hypot((ground.x-event.x).toDouble(),(ground.y-event.y).toDouble())
+        val prism=drawnDestinationPrism?.takeIf {it.first==o.id}?.second ?: return groundDistance
+        return minOf(groundDistance,kotlin.math.hypot((prism.x-event.x).toDouble(),(prism.y-event.y).toDouble()))
+    }
 
     // Dynamic worldwide places augment -- never replace -- Dubai and SAVED IDs.
     // Draw only reads this snapshot; networking/cache writes run on a worker.
@@ -1904,6 +1912,16 @@ class MainActivity : Activity(), SensorEventListener {
                         camera.latitude,camera.longitude,it.latitude,it.longitude))}
                     .thenBy{it.id.startsWith("osm_")})
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
+                val destinationId=pendingId ?: activeId
+                val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null && destinationId !in journeyIds) {
+                    all.firstOrNull {it.id==destinationId}?.takeIf {
+                        val point=mapView.projection.toPixels(GeoPoint(it.latitude,it.longitude),Point())
+                        point.x in 0..mapView.width && point.y in 0..mapView.height
+                    }
+                } else null
+                val basemap=vectorBasemap
+                basemap?.selectDestination(buildingDestination)
+                drawnDestinationPrism=null
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
@@ -1990,7 +2008,14 @@ class MainActivity : Activity(), SensorEventListener {
                         val overlap=occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<dp(43)}
                         val showDistance=!overlap && (selected ||
                             (!FoodPricePolicy.isFood(o.category) && distance!=null && mapView.zoomLevelDouble>=16.5))
-                        painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),false,if(showDistance)distance else null)
+                        val roof=if(o==buildingDestination)basemap?.destinationRoof(o,x,y) else null
+                        if(roof!=null && roof.x in 0f..width && roof.y in 0f..height && basemap!=null) {
+                            val pulse=basemap.destinationPulse()
+                            drawnDestinationPrism=o.id to painter.drawDestination(canvas,roof,mapView.mapOrientation,pulse)
+                            if(pulse<1f)mapView.postInvalidateDelayed(40L)
+                        } else {
+                            painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),false,if(showDistance)distance else null)
+                        }
                         rendered.add(o)
                         if(inJourney) {
                             // Ordered Journey badge: the line between stops is
@@ -2026,26 +2051,16 @@ class MainActivity : Activity(), SensorEventListener {
             }
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(!objectiveStore.enabled || mode!="VIEW")return false
-                val hit=drawnObjectiveTargets.minByOrNull{o->
-                    val p=mapView.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
-                    kotlin.math.hypot((p.x-event.x).toDouble(),(p.y-event.y).toDouble())
-                }?.takeIf{o->
-                    val p=mapView.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
-                    kotlin.math.hypot((p.x-event.x).toDouble(),(p.y-event.y).toDouble())<dp(26)
-                } ?:return false
+                val hit=drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
+                    ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)} ?:return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
                 else showObjective(hit)
                 return true
             }
             override fun onLongPress(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW")return false
-                val hit=drawnObjectiveTargets.minByOrNull{o->
-                    val p=mapView.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
-                    kotlin.math.hypot((p.x-event.x).toDouble(),(p.y-event.y).toDouble())
-                }?.takeIf{o->
-                    val p=mapView.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
-                    kotlin.math.hypot((p.x-event.x).toDouble(),(p.y-event.y).toDouble())<dp(27)
-                } ?:return false
+                val hit=drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
+                    ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(27)} ?:return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
                 else showObjective(hit)
                 return true
