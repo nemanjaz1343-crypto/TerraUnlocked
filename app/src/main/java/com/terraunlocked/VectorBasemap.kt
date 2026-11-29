@@ -23,8 +23,8 @@ import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.VectorSource
-import org.osmdroid.views.MapView as OverlayMapView
 import kotlin.math.log2
+import kotlin.math.pow
 
 internal enum class BasemapLabels(val title: String) {
     PUBLIC("Public only"), ALL("All labels"), NONE("No labels");
@@ -44,7 +44,8 @@ internal object VectorCameraPolicy {
 /** The base and TERRA's overlays share the camera controlled by the overlay view. */
 internal class VectorBasemap(
     context: Context,
-    private val overlayMap: OverlayMapView,
+    private val overlayMap: FreeRotationMapView,
+    private val onBuildingResolved: () -> Unit,
     private val showVector: (Boolean) -> Unit
 ) {
     val view: MapView
@@ -63,7 +64,7 @@ internal class VectorBasemap(
     private var destination: ReconObjective? = null
     private var matchedDestination: ReconObjective? = null
     private var destinationBuilding: DestinationBuilding? = null
-    private var destinationChangedAt = 0L
+    private var requestedPitch = 0.0
     private var lastBuildingQueryAt = 0L
     private var buildingQueryPosted = false
     private val buildingQuery = Runnable {
@@ -142,7 +143,9 @@ internal class VectorBasemap(
             .target(LatLng(center.latitude, center.longitude))
             .zoom(zoom.coerceIn(0.0, 24.0))
             .bearing(VectorCameraPolicy.bearing(overlayMap.mapOrientation))
+            .tilt(if(showing) requestedPitch else 0.0)
             .build()
+        overlayMap.setPitchProjection(camera.tilt)
         if (camera == lastCamera) return
         val crossedBuildingZoom = (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM &&
             camera.zoom < DestinationBuildingPolicy.MIN_ZOOM
@@ -164,7 +167,8 @@ internal class VectorBasemap(
     private fun updateVisibility(visible: Boolean) {
         if (showing == visible) return
         showing = visible
-        if (visible) scheduleBuildingQuery()
+        if (visible) scheduleBuildingQuery() else overlayMap.setPitchProjection(0.0)
+        syncCamera()
         showVector(visible)
     }
 
@@ -184,6 +188,12 @@ internal class VectorBasemap(
             // Use vector features at world zoom as well as street zoom.
             loaded.layers.filterIsInstance<RasterLayer>()
                 .forEach { loaded.removeLayer(it.id) }
+            if (night && loaded.getLayer("building") != null) {
+                loaded.addLayerAbove(FillExtrusionLayer("terra-night-buildings", "openmaptiles")
+                    .withSourceLayer("building")
+                    .withFilter(Expression.not(Expression.has("hide_3d")))
+                    .apply { minZoom = DestinationBuildingPolicy.MIN_ZOOM.toFloat() }, "building")
+            }
             addPoiLabels(loaded)
             style = loaded
             applyPalette(loaded)
@@ -280,21 +290,40 @@ internal class VectorBasemap(
         scheduleBuildingQuery()
     }
 
-    fun destinationRoof(objective: ReconObjective, groundX: Float, groundY: Float): PointF? {
-        val building = destinationBuilding ?: return null
-        val zoom = lastCamera?.zoom ?: return null
-        if (!showing || destination != objective || matchedDestination != objective ||
-            zoom < DestinationBuildingPolicy.MIN_ZOOM) return null
-        val scale = DestinationBuildingPolicy.roofScale(
-            building.height, zoom, objective.latitude, overlayMap.projection.worldMapSize, overlayMap.height
-        ).toFloat()
-        val x = overlayMap.width / 2f
-        val y = overlayMap.height / 2f
-        return PointF(x + (groundX - x) * scale, y + (groundY - y) * scale)
+    fun setTilted(tilted: Boolean) {
+        requestedPitch = if (tilted) 48.0 else 0.0
+        syncCamera()
+        overlayMap.invalidate()
     }
 
-    fun destinationPulse(): Float =
-        ((SystemClock.uptimeMillis() - destinationChangedAt) / 850f).coerceIn(0f, 1f)
+    fun hologramCamera(): HologramCamera? {
+        val camera = lastCamera ?: return null
+        val center = camera.target ?: return null
+        if (!showing) return null
+        return HologramCamera(overlayMap.width, overlayMap.height, camera.tilt, camera.bearing,
+            center.latitude, center.longitude, 512.0 * view.pixelRatio * 2.0.pow(camera.zoom),
+            DestinationBuildingPolicy.heightScale(camera.zoom))
+    }
+
+    fun hologramFor(objective: ReconObjective?): BuildingHologram? {
+        val building = destinationBuilding ?: return null
+        val zoom = lastCamera?.zoom ?: return null
+        if (objective == null || !showing || objective != destination || objective != matchedDestination ||
+            zoom < DestinationBuildingPolicy.MIN_ZOOM) return null
+        val camera = hologramCamera() ?: return null
+        val projected = camera.project(objective.latitude, objective.longitude, building.height * camera.extrusionScale)
+            ?: return null
+        if (projected.x !in 0f..overlayMap.width.toFloat() || projected.y !in 0f..overlayMap.height.toFloat()) return null
+        return BuildingHologram(objective, building)
+    }
+
+    fun objectiveAtBuilding(screen: PointF, objectives: List<ReconObjective>): ReconObjective? {
+        if (!showing || (lastCamera?.zoom ?: 0.0) < DestinationBuildingPolicy.MIN_ZOOM) return null
+        val hits = renderer?.queryRenderedFeatures(screen, "building-3d", "terra-night-buildings") ?: return null
+        return hits.firstNotNullOfOrNull { feature ->
+            objectives.firstOrNull { DestinationBuildingPolicy.contains(feature, it.longitude, it.latitude) }
+        }
+    }
 
     private fun scheduleBuildingQuery() {
         if (buildingQueryPosted) return
@@ -320,25 +349,29 @@ internal class VectorBasemap(
             overlayMap.invalidate()
         }
         if (target == null || target == matchedDestination) return
-        val source = loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
         lastBuildingQueryAt = SystemClock.uptimeMillis()
+        val center = renderer?.projection?.toScreenLocation(LatLng(target.latitude,target.longitude)) ?: return
+        if(center.x !in -64f..(overlayMap.width+64f) ||
+            center.y !in -64f..(overlayMap.height*1.55f))return
+        val source = loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
         val features = source.querySourceFeatures(arrayOf("building"), null)
-        destinationBuilding = DestinationBuildingPolicy.find(features, target.longitude, target.latitude, !night)
+        destinationBuilding = DestinationBuildingPolicy.find(features, target.longitude, target.latitude, true)
+            ?.takeIf { it.height > 0.0 }
         if (destinationBuilding != null) {
             matchedDestination = target
-            destinationChangedAt = SystemClock.uptimeMillis()
             applyBuildingColors(loaded)
             overlayMap.invalidate()
+            onBuildingResolved()
         }
     }
 
     private fun applyBuildingColors(style: Style) {
         val base = VectorBasemapPalette.forTheme(theme, night).building
-        val accent = ExpeditionThemes.byId(theme).gold
+        val accent = Color.rgb(105, 211, 226)
         val selected = Color.rgb(
-            (Color.red(base) * 0.52 + Color.red(accent) * 0.48).toInt(),
-            (Color.green(base) * 0.52 + Color.green(accent) * 0.48).toInt(),
-            (Color.blue(base) * 0.52 + Color.blue(accent) * 0.48).toInt()
+            (Color.red(base) * 0.70 + Color.red(accent) * 0.30).toInt(),
+            (Color.green(base) * 0.70 + Color.green(accent) * 0.30).toInt(),
+            (Color.blue(base) * 0.70 + Color.blue(accent) * 0.30).toInt()
         )
         val tint = destinationBuilding?.let {
             Expression.switchCase(

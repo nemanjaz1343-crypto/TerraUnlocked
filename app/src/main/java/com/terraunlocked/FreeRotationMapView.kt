@@ -1,6 +1,10 @@
 package com.terraunlocked
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Point
+import android.graphics.PointF
 import android.view.MotionEvent
 import org.osmdroid.views.MapView
 import kotlin.math.atan2
@@ -13,6 +17,12 @@ import kotlin.math.abs
 internal class FreeRotationMapView(context:Context,
     private val canRotate:()->Boolean,
     private val onRotate:()->Unit):MapView(context) {
+    private val pitchMatrix = Matrix()
+    private val inversePitch = Matrix()
+    private var pitch = 0.0
+    val hasPitch get() = pitch != 0.0
+    private var pitchWidth = 0
+    private var pitchHeight = 0
     private var first=-1
     private var second=-1
     private var previous:Float?=null
@@ -60,12 +70,44 @@ internal class FreeRotationMapView(context:Context,
             }
         }
         // Base dispatch still receives the full sequence (pinch, pan, taps).
-        val handled=super.dispatchTouchEvent(event)
+        val handled=if(pitch==0.0) super.dispatchTouchEvent(event) else {
+            val unprojected=MotionEvent.obtain(event)
+            unprojected.transform(inversePitch)
+            try {super.dispatchTouchEvent(unprojected)} finally {unprojected.recycle()}
+        }
         if(turn!=0f && canRotate()) {
             setMapOrientation(MapHeadingPolicy.normalize(mapOrientation+turn),false)
             postInvalidateOnAnimation()
         }
         return handled
+    }
+
+    fun setPitchProjection(value:Double) {
+        if(pitch==value && pitchWidth==width && pitchHeight==height)return
+        pitch=if(height>0)value else 0.0
+        pitchWidth=width
+        pitchHeight=height
+        if(pitch==0.0) {
+            pitchMatrix.reset()
+            inversePitch.reset()
+        } else {
+            pitchMatrix.setValues(HologramCamera(width,height,pitch,0.0,0.0,0.0,512.0).groundMatrix())
+            pitchMatrix.invert(inversePitch)
+        }
+        invalidate()
+    }
+
+    fun toMapScreen(point:Point):PointF {
+        val rotated=projection.rotateAndScalePoint(point.x,point.y,null)
+        val xy=floatArrayOf(rotated.x.toFloat(),rotated.y.toFloat())
+        pitchMatrix.mapPoints(xy)
+        return PointF(xy[0],xy[1])
+    }
+
+    override fun dispatchDraw(canvas:Canvas) {
+        val save=canvas.save()
+        if(pitch!=0.0)canvas.concat(pitchMatrix)
+        try {super.dispatchDraw(canvas)} finally {canvas.restoreToCount(save)}
     }
 
     private fun angle(event:MotionEvent):Float? {

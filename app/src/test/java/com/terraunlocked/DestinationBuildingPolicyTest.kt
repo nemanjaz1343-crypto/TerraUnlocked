@@ -2,7 +2,6 @@ package com.terraunlocked
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.MultiPolygon
@@ -16,10 +15,13 @@ class DestinationBuildingPolicyTest {
         val hidden = building(3, square(3.0, 3.0, 1.0), 4).apply {
             addBooleanProperty("hide_3d", true)
         }
-        assertEquals(DestinationBuilding(2, 70.0),
-            DestinationBuildingPolicy.find(listOf(exterior, hidden, tower), 3.5, 3.5, true))
-        assertEquals(DestinationBuilding(3, 0.0),
-            DestinationBuildingPolicy.find(listOf(exterior, hidden, tower), 3.5, 3.5, false))
+        val selected = DestinationBuildingPolicy.find(listOf(exterior, hidden, tower), 3.5, 3.5, true)
+        assertEquals(2L, selected?.id)
+        assertEquals(70.0, selected?.height ?: -1.0, 1e-9)
+        assertEquals(1, selected?.rings?.size)
+        val flat = DestinationBuildingPolicy.find(listOf(exterior, hidden, tower), 3.5, 3.5, false)
+        assertEquals(3L, flat?.id)
+        assertEquals(0.0, flat?.height ?: -1.0, 1e-9)
     }
 
     @Test fun samplesInACourtyardOrBesideTheFootprintHaveNoBuilding() {
@@ -38,8 +40,6 @@ class DestinationBuildingPolicyTest {
         assertEquals(0.20, DestinationBuildingPolicy.heightScale(14.0), 1e-9)
         assertEquals(0.34, DestinationBuildingPolicy.heightScale(15.0), 1e-9)
         assertEquals(0.64, DestinationBuildingPolicy.heightScale(20.0), 1e-9)
-        assertEquals(1.0, DestinationBuildingPolicy.roofScale(0.0, 18.0, 25.0, 1e8, 1000), 1e-9)
-        assertTrue(DestinationBuildingPolicy.roofScale(100.0, 18.0, 25.0, 1e8, 1000) > 1.0)
     }
 
     private fun building(id: Long, ring: List<Point>, height: Int) =

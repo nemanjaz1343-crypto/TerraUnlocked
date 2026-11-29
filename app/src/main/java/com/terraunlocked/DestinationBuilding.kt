@@ -4,11 +4,10 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.MultiPolygon
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 
-internal data class DestinationBuilding(val id: Long, val height: Double)
+internal data class DestinationBuilding(val id: Long, val height: Double, val rings: List<List<Point>>)
+internal data class BuildingHologram(val objective: ReconObjective, val building: DestinationBuilding)
 
 internal object DestinationBuildingPolicy {
     const val MIN_ZOOM = 14.0
@@ -27,15 +26,15 @@ internal object DestinationBuildingPolicy {
                 is MultiPolygon -> geometry.coordinates()
                 else -> return@mapNotNull null
             }
-            val area = polygons.asSequence()
+            val part = polygons.asSequence()
                 .filter { contains(it, longitude, latitude) }
-                .map { area(it.first()) }
-                .filter { it > 0 }
-                .minOrNull() ?: return@mapNotNull null
+                .map { it to area(it.first()) }
+                .filter { it.second > 0 }
+                .minByOrNull { it.second } ?: return@mapNotNull null
             val height = if (extruded && feature.hasProperty("render_height")) {
                 feature.getNumberProperty("render_height").toDouble().coerceAtLeast(0.0)
             } else 0.0
-            DestinationBuilding(id, height) to area
+            DestinationBuilding(id, height, part.first) to part.second
         }.minByOrNull { it.second }?.first
 
     private fun contains(polygon: List<List<Point>>, longitude: Double, latitude: Double): Boolean =
@@ -72,12 +71,10 @@ internal object DestinationBuildingPolicy {
         else -> NEAR_HEIGHT
     }
 
-    /** At the shared zero-pitch camera, height scales the roof about the viewport center. */
-    fun roofScale(height: Double, zoom: Double, latitude: Double, worldPixels: Double, viewportHeight: Int): Double {
-        val cameraDistance = 1.5 * viewportHeight
-        val metresPerWorld = 2 * PI * 6_378_137.0 * cos(Math.toRadians(latitude)).coerceAtLeast(0.08)
-        if (cameraDistance <= 0 || height <= 0) return 1.0
-        val roofPixels = height * heightScale(zoom) * worldPixels / metresPerWorld
-        return cameraDistance / (cameraDistance - roofPixels.coerceAtMost(cameraDistance * 0.30))
-    }
+    fun contains(feature: Feature, longitude: Double, latitude: Double): Boolean =
+        when (val geometry = feature.geometry()) {
+            is Polygon -> contains(geometry.coordinates(), longitude, latitude)
+            is MultiPolygon -> geometry.coordinates().any { contains(it, longitude, latitude) }
+            else -> false
+        }
 }
