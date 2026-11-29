@@ -24,7 +24,7 @@ object ReconObjectives {
         ReconObjective("bluewaters","Bluewaters Island","ARCH",25.0808,55.1230,"Pedestrian island with views of Ain Dubai and the coast.","https://www.visitdubai.com/en/places-to-visit/bluewaters-island"),
         ReconObjective("marinabeach","Marina Beach / JBR","NATURE",25.0778,55.1301,"Public beach and coastal walk next to JBR.","https://www.visitdubai.com/en/places-to-visit/jumeirah-beach-residence"),
         ReconObjective("skydive","Skydive Dubai Drop Zone","ARCH",25.0901,55.1367,"Airfield peninsula with views over Dubai Marina and the Palm.","https://www.skydivedubai.ae/"),
-        ReconObjective("almas","Almas Tower","ARCH",25.0683,55.1418,"Distinctive lakefront tower in Jumeirah Lakes Towers.","https://www.visitdubai.com/en/places-to-visit/jumeirah-lakes-towers"),
+        ReconObjective("almas","Almas Tower","ARCH",25.0690127,55.1411068,"Distinctive lakefront tower in Jumeirah Lakes Towers.","https://www.visitdubai.com/en/places-to-visit/jumeirah-lakes-towers"),
         ReconObjective("palmgateway","Palm Jumeirah Gateway","ARCH",25.1003,55.1545,"Gateway to Palm Jumeirah and monorail interchange.","https://www.visitdubai.com/en/places-to-visit/palm-jumeirah"),
         ReconObjective("cinemaakil","Cinema Akil","ART",25.1414,55.2264,"Independent cinema in Alserkal's cultural district.","https://artsandculture.google.com/story/ugWBALMS6kwZvg")
     )
