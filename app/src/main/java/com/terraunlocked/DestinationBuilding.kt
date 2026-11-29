@@ -7,7 +7,33 @@ import org.maplibre.geojson.Polygon
 import kotlin.math.abs
 
 internal data class DestinationBuilding(val id: Long, val height: Double, val rings: List<List<Point>>)
-internal data class BuildingHologram(val objective: ReconObjective, val building: DestinationBuilding?)
+internal data class DestinationArea(val polygons: List<List<List<Point>>>)
+internal data class BuildingHologram(
+    val objective: ReconObjective,
+    val building: DestinationBuilding?,
+    val area: DestinationArea? = null
+)
+internal data class FloatingObjective(val objective: ReconObjective, val elevation: Double, val important: Boolean)
+
+internal object DestinationAreaPolicy {
+    fun find(features: List<Feature>, longitude: Double, latitude: Double): DestinationArea? {
+        val match = features.asSequence().flatMap { feature ->
+            polygons(feature).asSequence()
+                .filter { DestinationBuildingPolicy.contains(it, longitude, latitude) }
+                .map { feature to DestinationBuildingPolicy.area(it.first()) }
+        }.filter { it.second > 0 }.minByOrNull { it.second }?.first ?: return null
+        val id = match.id()?.takeUnless { it.isBlank() || it=="0" }
+        val parts = if (id==null) polygons(match) else
+            features.filter { it.id()==id }.flatMap(::polygons).distinct()
+        return DestinationArea(parts)
+    }
+
+    private fun polygons(feature: Feature): List<List<List<Point>>> = when (val geometry=feature.geometry()) {
+        is Polygon -> listOf(geometry.coordinates())
+        is MultiPolygon -> geometry.coordinates()
+        else -> emptyList()
+    }
+}
 
 internal object DestinationBuildingPolicy {
     const val MIN_ZOOM = 14.0
@@ -37,7 +63,7 @@ internal object DestinationBuildingPolicy {
             DestinationBuilding(id, height, part.first) to part.second
         }.minByOrNull { it.second }?.first
 
-    private fun contains(polygon: List<List<Point>>, longitude: Double, latitude: Double): Boolean =
+    fun contains(polygon: List<List<Point>>, longitude: Double, latitude: Double): Boolean =
         polygon.isNotEmpty() && inside(polygon.first(), longitude, latitude) &&
             polygon.drop(1).none { inside(it, longitude, latitude) }
 
@@ -56,7 +82,7 @@ internal object DestinationBuildingPolicy {
         return hit
     }
 
-    private fun area(ring: List<Point>): Double {
+    fun area(ring: List<Point>): Double {
         val origin = ring.first()
         return abs(ring.zipWithNext().sumOf { (a, b) ->
             (a.longitude() - origin.longitude()) * (b.latitude() - origin.latitude()) -

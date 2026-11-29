@@ -23,6 +23,7 @@ import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.android.style.light.Position
+import org.maplibre.geojson.Feature
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -64,6 +65,16 @@ internal class VectorBasemap(
     private var destination: ReconObjective? = null
     private var matchedDestination: ReconObjective? = null
     private var destinationBuilding: DestinationBuilding? = null
+    private var destinationArea: DestinationArea? = null
+    private val jltPark by lazy {
+        runCatching { context.assets.open("jlt-park.geojson").bufferedReader().use {Feature.fromJson(it.readText())} }.getOrNull()
+    }
+    private var floatingCandidates:List<ReconObjective> = emptyList()
+    private val roofs=object:LinkedHashMap<String,DestinationBuilding>(256,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,DestinationBuilding>?) = size>256
+    }
+    private var lastRoofQueryAt=0L
+    private val roofQuery=Runnable {resolveFloatingRoofs()}
     private var requestedPitch = 0.0
     private var lastBuildingQueryAt = 0L
     private var buildingQueryPosted = false
@@ -86,12 +97,14 @@ internal class VectorBasemap(
                     renderedStyle = true
                     updateVisibility(true)
                     scheduleBuildingQuery()
+                    scheduleFloatingRoofs()
                 }
             }
             addOnDidFailLoadingMapListener {
                 style = null
                 styleNight = null
                 destinationBuilding = null
+                destinationArea = null
                 matchedDestination = null
                 renderedStyle = false
                 updateVisibility(false)
@@ -161,6 +174,7 @@ internal class VectorBasemap(
 
     fun destroy() {
         view.removeCallbacks(buildingQuery)
+        view.removeCallbacks(roofQuery)
         if (networkBlocked) MapLibre.setConnected(null)
         view.onDestroy()
     }
@@ -180,6 +194,7 @@ internal class VectorBasemap(
         styleNight = night
         style = null
         destinationBuilding = null
+        destinationArea = null
         matchedDestination = null
         renderedStyle = false
         updateVisibility(false)
@@ -195,13 +210,13 @@ internal class VectorBasemap(
                     .withFilter(Expression.not(Expression.has("hide_3d")))
                     .apply { minZoom = DestinationBuildingPolicy.MIN_ZOOM.toFloat() }, "building")
             }
+            loaded.light?.apply {
+                setAnchor("map")
+                setPosition(Position.fromPosition(1.35f, 305f, if(night)45f else 52f))
+                setColor(if(night)"#d0e3f1" else "#edf6fc")
+                setIntensity(if(night).34f else .43f)
+            }
             if(night) {
-                loaded.light?.apply {
-                    setAnchor("map")
-                    setPosition(Position.fromPosition(1.35f, 305f, 45f))
-                    setColor("#d0e3f1")
-                    setIntensity(.34f)
-                }
                 val streets=LineLayer("terra-warm-street-lights","openmaptiles")
                     .withSourceLayer("transportation")
                     .withFilter(Expression.raw("""["match",["get","class"],["path","primary","secondary","trunk"],true,false]"""))
@@ -234,7 +249,8 @@ internal class VectorBasemap(
                 textHaloWidth(1.25f)
             ).apply { minZoom = 15f }
 
-        style.addLayer(poiLayer("terra-public-poi", publicPlaces, publicName))
+        style.addLayer(poiLayer("terra-public-poi", Expression.all(publicPlaces,Expression.not(parking)), name))
+        style.addLayer(poiLayer("terra-parking", parking, publicName).apply {minZoom=17f})
         if (styleNight == true) {
             style.addLayer(poiLayer("terra-other-poi", Expression.not(publicPlaces), name))
             style.addLayer(poiLayer("terra-transit-poi",
@@ -249,13 +265,17 @@ internal class VectorBasemap(
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
                 is FillLayer -> when {
                     layer.sourceLayer == "water" -> layer.setProperties(fillColor(palette.water))
-                    layer.id == "landuse_residential" -> layer.setProperties(
-                        fillColor(palette.roadEdge), fillOpacity(0.25f)
-                    )
+                    layer.sourceLayer == "transportation" && layer.fillPattern.isNull ->
+                        layer.setProperties(fillColor(palette.road))
+                    layer.sourceLayer == "landuse" && layer.id !in setOf("landuse_park","landuse_pitch","landuse_track",
+                        "landuse_cemetery","landuse_wood","landuse_grass") && layer.fillPattern.isNull ->
+                        layer.setProperties(fillColor(palette.roadEdge), fillOpacity(if(night).22f else .18f))
                     layer.sourceLayer == "park" || layer.id == "landuse_park" -> layer.setProperties(
                         fillColor(palette.green), fillOutlineColor(palette.green)
                     )
-                    layer.id in setOf("landcover_wood", "landcover_grass") &&
+                    ((layer.sourceLayer=="landcover" && setOf("grass","wood","shrub","wetland").any(layer.id::contains)) ||
+                        layer.id in setOf("landuse_pitch","landuse_cemetery",
+                        "landuse_wood","landuse_grass")) &&
                         layer.fillPattern.isNull -> layer.setProperties(fillColor(palette.green))
                 }
                 is FillExtrusionLayer -> if (layer.sourceLayer == "building") {
@@ -271,7 +291,7 @@ internal class VectorBasemap(
                     layer.id == "park_outline" -> layer.setProperties(lineColor(palette.green))
                     layer.id == "highway_path" || layer.id.contains("path_pedestrian") ->
                         layer.setProperties(lineColor(palette.majorRoad))
-                    layer.sourceLayer == "transportation" && isRoad(layer.id) -> {
+                    layer.sourceLayer == "transportation" && layer.id!="terra-warm-street-lights" -> {
                         val color = when {
                             layer.id.endsWith("_casing") || layer.id.endsWith("_subtle") -> palette.roadEdge
                             listOf("motorway", "trunk", "primary", "major").any(layer.id::contains) ->
@@ -281,19 +301,15 @@ internal class VectorBasemap(
                         layer.setProperties(lineColor(color))
                     }
                 }
-                is SymbolLayer -> if (layer.sourceLayer in setOf("place", "transportation_name", "poi")) {
-                    layer.setProperties(textColor(palette.label), textHaloColor(palette.land))
+                is SymbolLayer -> if (layer.sourceLayer in setOf("place", "transportation_name", "poi", "water_name")) {
+                    layer.setProperties(textColor(palette.label),
+                        textHaloColor(if(layer.sourceLayer=="water_name")palette.water else palette.land),
+                        textHaloWidth(if(night).85f else 1f))
                 }
             }
         }
         applyBuildingColors(style)
     }
-
-    private fun isRoad(id: String): Boolean =
-        (id.startsWith("road_") || id.startsWith("bridge_") ||
-            id.startsWith("tunnel_") || id.startsWith("highway_")) &&
-            !id.contains("rail") && !id.contains("pedestrian") &&
-            !id.contains("path") && !id.contains("pier")
 
     private fun softenedHeight(attribute: String): Expression = Expression.raw(
         """["interpolate",["linear"],["zoom"],
@@ -336,7 +352,53 @@ internal class VectorBasemap(
         val projected = camera.project(objective.latitude, objective.longitude,
             (building?.height ?: 0.0) * camera.extrusionScale) ?: return null
         if (projected.x !in 0f..overlayMap.width.toFloat() || projected.y !in 0f..overlayMap.height.toFloat()) return null
-        return BuildingHologram(objective, building)
+        return BuildingHologram(objective, building,destinationArea?.takeIf {objective==matchedDestination})
+    }
+
+    fun prepareFloatingObjectives(objectives:List<ReconObjective>) {
+        if(floatingCandidates==objectives)return
+        floatingCandidates=objectives
+        scheduleFloatingRoofs()
+    }
+
+    private fun roofKey(o:ReconObjective) = "${o.id}:${o.latitude}:${o.longitude}"
+
+    fun floatingObjective(o:ReconObjective,important:Boolean):FloatingObjective {
+        val camera=lastCamera
+        val roof=if(camera!=null && camera.zoom>=DestinationBuildingPolicy.MIN_ZOOM)roofs[roofKey(o)] else null
+        val height=(roof?.height ?: 0.0) *
+            DestinationBuildingPolicy.heightScale(camera?.zoom ?: 0.0)
+        return FloatingObjective(o,height,important)
+    }
+
+    private fun scheduleFloatingRoofs() {
+        if(!showing || (lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM ||
+            floatingCandidates.none {it.category!="NATURE" && !roofs.containsKey(roofKey(it))})return
+        view.removeCallbacks(roofQuery)
+        view.postDelayed(roofQuery,(650L-(SystemClock.uptimeMillis()-lastRoofQueryAt)).coerceAtLeast(120L))
+    }
+
+    private fun resolveFloatingRoofs() {
+        val camera=hologramCamera() ?: return
+        val source=style?.getSourceAs<VectorSource>("openmaptiles") ?: return
+        if((lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM)return
+        val candidates=floatingCandidates.filter {
+            it.category!="NATURE" && !roofs.containsKey(roofKey(it)) &&
+                camera.project(it.latitude,it.longitude,0.0)?.let {p->
+                    p.x in 0f..camera.width.toFloat() && p.y in 0f..(camera.height*1.35f)
+                }==true
+        }.take(40)
+        if(candidates.isEmpty())return
+        lastRoofQueryAt=SystemClock.uptimeMillis()
+        val features=source.querySourceFeatures(arrayOf("building"),null)
+        var changed=false
+        candidates.forEach {o->
+            DestinationBuildingPolicy.find(features,o.longitude,o.latitude,true)?.takeIf {it.height>0}?.let {
+                roofs[roofKey(o)]=it
+                changed=true
+            }
+        }
+        if(changed)overlayMap.invalidate()
     }
 
     fun objectiveAtBuilding(screen: PointF, objectives: List<ReconObjective>): ReconObjective? {
@@ -352,9 +414,9 @@ internal class VectorBasemap(
         val target = destination
         val canResolve = showing && (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM
         if (target == matchedDestination && (target == null || canResolve)) return
-        if ((!canResolve || target == null) && destinationBuilding == null) return
+        if ((!canResolve || target == null) && destinationBuilding == null && destinationArea == null) return
         buildingQueryPosted = true
-        val delay = if (target == null || target != matchedDestination && destinationBuilding != null) 0L
+        val delay = if (target == null || target != matchedDestination && (destinationBuilding != null || destinationArea!=null)) 0L
             else (450L - (SystemClock.uptimeMillis() - lastBuildingQueryAt)).coerceAtLeast(0L)
         view.postDelayed(buildingQuery, delay)
     }
@@ -364,8 +426,9 @@ internal class VectorBasemap(
         val target = destination?.takeIf {
             showing && (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM
         }
-        if (matchedDestination != target && destinationBuilding != null) {
+        if (matchedDestination != target && (destinationBuilding != null || destinationArea!=null)) {
             destinationBuilding = null
+            destinationArea = null
             matchedDestination = null
             overlayMap.invalidate()
         }
@@ -375,10 +438,16 @@ internal class VectorBasemap(
         if(center.x !in -64f..(overlayMap.width+64f) ||
             center.y !in -64f..(overlayMap.height*1.55f))return
         val source = loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
-        val features = source.querySourceFeatures(arrayOf("building"), null)
-        destinationBuilding = DestinationBuildingPolicy.find(features, target.longitude, target.latitude, true)
-            ?.takeIf { it.height > 0.0 }
-        if (destinationBuilding != null) {
+        if(target.category=="NATURE") {
+            val parks=if(target.id=="jltpark")listOfNotNull(jltPark)
+                else source.querySourceFeatures(arrayOf("park"),null)
+            destinationArea=DestinationAreaPolicy.find(parks,target.longitude,target.latitude)
+        } else {
+            destinationBuilding=roofs[roofKey(target)] ?: DestinationBuildingPolicy.find(
+                source.querySourceFeatures(arrayOf("building"), null),target.longitude,target.latitude,true
+            )?.takeIf {it.height>0.0}
+        }
+        if (destinationBuilding != null || destinationArea!=null) {
             matchedDestination = target
             overlayMap.invalidate()
             onBuildingResolved()
@@ -402,7 +471,8 @@ internal class VectorBasemap(
             val visible = when {
                 layer.sourceLayer == "transportation" -> true // One-way arrows.
                 labels == BasemapLabels.NONE -> false
-                layer.id == "terra-public-poi" -> labels == BasemapLabels.PUBLIC || styleNight == true
+                layer.id == "terra-public-poi" || layer.id == "terra-parking" ->
+                    labels == BasemapLabels.PUBLIC || styleNight == true || layer.id == "terra-parking"
                 layer.id == "terra-transit-poi" || layer.id == "poi_transit" -> true
                 layer.sourceLayer == "poi" -> labels == BasemapLabels.ALL
                 else -> true
