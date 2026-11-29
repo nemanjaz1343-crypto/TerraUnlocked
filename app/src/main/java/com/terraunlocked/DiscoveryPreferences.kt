@@ -3,7 +3,7 @@ import android.content.Context
 
 internal object DiscoveryPreferences {
     val interests=linkedMapOf("ARCH" to "Architecture","NATURE" to "Nature",
-        "HERITAGE" to "History","ART" to "Art & culture","FOOD" to "Food & lifestyle",
+        "HERITAGE" to "History","ART" to "Art & culture","FOOD" to "Dining adventures",
         "SPORT" to "Sport & activity","ADVENTURE" to "Adventure","HIDDEN" to "Hidden gems")
     val travelModes=listOf("WALKING","CYCLING / SCOOTER","DRIVING")
     val motivations=listOf("DISCOVERY","CHALLENGES","PHOTOGRAPHY","FITNESS","CULTURE")
@@ -63,7 +63,7 @@ internal object FoodPricePolicy {
     fun label(category:String):String=when(category){
         "FOOD_FAST"->"FAST FOOD"
         "FOOD_CLASSIC"->"CLASSIC / CASUAL"
-        "FOOD_PREMIUM"->"PREMIUM"
+        "FOOD_PREMIUM"->"DINING ADVENTURE"
         "FOOD_UNKNOWN"->"UNCLASSIFIED"
         else->category
     }
