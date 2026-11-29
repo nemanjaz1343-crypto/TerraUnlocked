@@ -547,11 +547,7 @@ class MainActivity : Activity(), SensorEventListener {
                 "SPORT" to "SPORT",
                 "SAVED" to "◆  SAVED",
                 "OTHER" to "◇  OTHER"),
-            "FOOD / PRICE FILTER" to listOf(
-                "FOOD_FAST" to "FAST FOOD",
-                "FOOD_CLASSIC" to "CLASSIC",
-                "FOOD_PREMIUM" to "PREMIUM",
-                "FOOD_UNKNOWN" to "PRICE UNKNOWN"),
+            "DINING ADVENTURES" to listOf("FOOD_PREMIUM" to "DINING ADVENTURES"),
             "EVENTS / UPCOMING" to listOf(
                 "EVENT_DJ" to "DJ / NIGHTLIFE",
                 "EVENT_CONCERT" to "CONCERTS",
@@ -3933,7 +3929,7 @@ class MainActivity : Activity(), SensorEventListener {
                     })
                     card.addView(line)
                     card.addView(label(FoodPricePolicy.label(o.category),9,sage))
-                    card.addView(label(ObjectiveTeasers.forObjective(o),11,sand).apply{
+                    card.addView(label(if(o.id.startsWith("dining_"))o.brief else ObjectiveTeasers.forObjective(o),11,sand).apply{
                         maxLines=2
                         ellipsize=android.text.TextUtils.TruncateAt.END
                     })
@@ -4104,10 +4100,7 @@ class MainActivity : Activity(), SensorEventListener {
             maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
             setPadding(0,dp(3),0,dp(3))
         })
-        if(FoodPricePolicy.isFood(o.category))info.addView(label(
-            if(o.category=="FOOD_UNKNOWN" || o.category=="FOOD_FAST")
-                "PRICE NOT VERIFIED / CHECK MENU" else "SOURCE PRICE TIER / CHECK MENU",
-            9,sage).apply{maxLines=2})
+        if(o.id.startsWith("dining_"))info.addView(label("UNIQUE EXPERIENCE / CHECK VENUE DETAILS",9,sage))
         info.addView(label("CHECK-IN · 100m + PHOTO",9,sage).apply{
             maxLines=2;setPadding(0,0,0,dp(3))
         })
