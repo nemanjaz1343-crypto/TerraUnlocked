@@ -36,11 +36,13 @@ internal class GlobalObjectiveStore(context:Context) {
                 val j=data.optJSONObject(i)?:continue
                 val key=j.optString("key")
                 val items=decode(j.optJSONArray("items"))
-                if(key.matches(Regex("^(food_)?[2-5]_-?[0-9]+_-?[0-9]+$")))
+                if(key.matches(Regex("^(food_)?[2-5]_-?[0-9]+_-?[0-9]+$")) &&
+                    (prefs.getInt("dining_schema",0)==2 || !key.startsWith("food_")))
                     cells[key]=GlobalObjectiveCell(key,j.optLong("at"),items)
             }
             val pins=JSONArray(prefs.getString("pinned","[]"))
             decode(pins).take(160).forEach{pinned[it.objective.id]=it}
+            prefs.edit().putInt("dining_schema",2).apply()
         }
     }
 
