@@ -3,7 +3,10 @@ package com.terraunlocked
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.PixelCopy
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -13,6 +16,8 @@ import org.junit.runner.RunWith
 import org.maplibre.android.maps.MapView
 import org.osmdroid.util.GeoPoint
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class DesignKitReviewInstrumentedTest {
@@ -94,7 +99,7 @@ class DesignKitReviewInstrumentedTest {
                     assertTrue((field("hologramCard").get(activity) as View).layoutParams.width<=map.width*.76f+1)
                 }
                 SystemClock.sleep(if(theme=="EXPEDITION")4_000 else 900)
-                capture(inst,output,key)
+                capture(inst,activity,output,key)
                 var building=false
                 inst.runOnMainSync {building=basemap?.hologramFor(almas)?.building!=null}
                 readiness.appendLine("$key vector=$ready building=$building")
@@ -104,7 +109,7 @@ class DesignKitReviewInstrumentedTest {
                         invoke("showObjective",park)
                     }
                     SystemClock.sleep(1300)
-                    capture(inst,output,"park-selection")
+                    capture(inst,activity,output,"park-selection")
                     val now=System.currentTimeMillis()
                     val sample=TerraEvent("visual-review","Concert preview","EVENT_CONCERT",
                         park.latitude,park.longitude,now+3_600_000,now+7_200_000,
@@ -117,7 +122,7 @@ class DesignKitReviewInstrumentedTest {
                             (field("hologramSelection").get(activity) as ReconObjective).id)
                     }
                     SystemClock.sleep(500)
-                    capture(inst,output,"event-selection")
+                    capture(inst,activity,output,"event-selection")
                 }
             }
             File(output,"map-readiness.txt").writeText(readiness.toString())
@@ -132,9 +137,27 @@ class DesignKitReviewInstrumentedTest {
         }
     }
 
-    private fun capture(inst:android.app.Instrumentation,output:File,name:String) {
-        val screen=checkNotNull(inst.uiAutomation.takeScreenshot())
-        File(output,"design-$name.png").outputStream().use {screen.compress(Bitmap.CompressFormat.PNG,100,it)}
-        screen.recycle()
+    private fun capture(inst:android.app.Instrumentation,activity:MainActivity,output:File,name:String) {
+        val finished=CountDownLatch(1)
+        lateinit var bitmap:Bitmap
+        var result=PixelCopy.ERROR_UNKNOWN
+        inst.runOnMainSync {
+            val window=activity.window
+            val decor=window.decorView
+            bitmap=Bitmap.createBitmap(decor.width,decor.height,Bitmap.Config.ARGB_8888)
+            PixelCopy.request(window,bitmap,{status->
+                result=status
+                finished.countDown()
+            },Handler(Looper.getMainLooper()))
+        }
+        try {
+            assertTrue("Timed out capturing $name",finished.await(5,TimeUnit.SECONDS))
+            assertEquals("Window capture failed for $name",PixelCopy.SUCCESS,result)
+            File(output,"design-$name.png").outputStream().use {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))
+            }
+        } finally {
+            if(finished.count==0L)bitmap.recycle()
+        }
     }
 }

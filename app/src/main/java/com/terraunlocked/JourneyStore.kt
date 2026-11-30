@@ -33,16 +33,25 @@ internal class JourneyStore(context:Context) {
         get()=prefs.getBoolean("enabled",false) && ids().isNotEmpty()
         set(value){prefs.edit().putBoolean("enabled",value).apply()}
 
-    fun ids():List<String> =runCatching {
-        val arr=JSONArray(prefs.getString("objective_ids","[]"))
-        val seen=LinkedHashSet<String>()
-        for(i in 0 until arr.length()) {
-            val id=arr.optString(i,"")
-            if(id.isNotBlank())seen.add(id)
-            if(seen.size>=JourneyPlanner.MAX_STOPS)break
-        }
-        seen.toList()
-    }.getOrDefault(emptyList())
+    private var cachedIdsJson:String?=null
+    private var cachedIds:List<String> = emptyList()
+
+    @Synchronized fun ids():List<String> {
+        val raw=prefs.getString("objective_ids","[]") ?: "[]"
+        if(raw==cachedIdsJson)return cachedIds
+        cachedIds=runCatching {
+            val arr=JSONArray(raw)
+            val seen=LinkedHashSet<String>()
+            for(i in 0 until arr.length()) {
+                val id=arr.optString(i,"")
+                if(id.isNotBlank())seen.add(id)
+                if(seen.size>=JourneyPlanner.MAX_STOPS)break
+            }
+            seen.toList()
+        }.getOrDefault(emptyList())
+        cachedIdsJson=raw
+        return cachedIds
+    }
 
     fun save(ids:List<String>,validIds:Set<String>,start:Boolean=true,
         durable:Boolean=false) {

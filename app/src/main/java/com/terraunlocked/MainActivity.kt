@@ -124,6 +124,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var selectedEventGroup:Pair<GeoPoint,List<TerraEvent>>?=null
     private val designKitArt by lazy {KitObjectiveArtwork(this)}
     private var angleButton:Button?=null
+    private var northButton:Button?=null
     private var mapAttribution:TextView?=null
 
     private fun updateMapAttribution() {
@@ -168,7 +169,17 @@ class MainActivity : Activity(), SensorEventListener {
     private fun applyPitch(pitch:Double) {
         vectorBasemap?.setPitch(pitch)
         atmosphereView?.alpha=if(vectorBasemap?.isAvailable()==true)mapAtmosphereAlpha(pitch) else 0f
-        angleButton?.text=if(tiltedMap)"3D" else "2D"
+        if(angleButton?.text!=(if(tiltedMap)"3D" else "2D"))styleCameraButtons()
+    }
+
+    private fun styleCameraButtons() {
+        val theme=ExpeditionThemes.current
+        northButton?.background=KitChrome.capsule(theme,false,dp(9).toFloat())
+        angleButton?.apply {
+            text=if(tiltedMap)"3D" else "2D"
+            setTextColor(if(tiltedMap)theme.accent else theme.light)
+            background=KitChrome.capsule(theme,tiltedMap,dp(9).toFloat())
+        }
     }
 
     private fun mapAtmosphereAlpha(pitch:Double):Float =
@@ -234,7 +245,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var globalRequestAt=0L
     private var globalRetryAfter=0L
     private var foodRetryAfter=0L
-    private var lastGlobalWasFood=false
+    private var mapResumed=false
+    private var reportWorldRefresh=false
     private val foodWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var foodLoading=false
     private var foodRequestAt=0L
@@ -466,6 +478,7 @@ class MainActivity : Activity(), SensorEventListener {
         val source=if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!}
         if(!::map.isInitialized || !::objectiveStore.isInitialized || !objectiveStore.enabled)
             return source
+        if(source.none {it.kind=="CHECKPOINT"})return source
         val missions=allObjectives().filter{objectiveVisible(it) && objectiveStore.completed(it.id)}
         return source.filterNot{note->note.kind=="CHECKPOINT" && missions.any{o->
             o.name.equals(note.title,true) && GlobalObjectivePolicy.distanceMetres(
@@ -479,20 +492,20 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun scheduleGlobalObjectiveRefresh(delayMs:Long=440L) {
         handler.removeCallbacks(globalRefreshTask)
-        if(::map.isInitialized)handler.postDelayed(globalRefreshTask,delayMs)
+        if(mapResumed && ::map.isInitialized)handler.postDelayed(globalRefreshTask,delayMs)
     }
 
     private fun refreshGlobalObjectiveRegion() {
-        if(!::map.isInitialized || !::objectiveStore.isInitialized)return
+        if(!mapResumed || !::map.isInitialized || !::objectiveStore.isInitialized)return
         val lat=map.mapCenter.latitude
         val lon=map.mapCenter.longitude
         val zoom=map.zoomLevelDouble
-        val oldIds=regionalObjectives.map{it.id}
+        val previous=regionalObjectives
         val legacy=ReconObjectives.all+objectiveStore.customPlaces()
         regionalObjectives=GlobalObjectivePolicy.distinct(
             legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
                 globalObjectiveStore.savedForZoom(zoom))
-        if(regionalObjectives.map{it.id}!=oldIds) {
+        if(regionalObjectives!=previous) {
             map.invalidate()
             refreshOpenObjectives?.invoke()
         }
@@ -537,6 +550,7 @@ class MainActivity : Activity(), SensorEventListener {
             if(now-foodRequestAt>=9000L) {
                 foodRequestAt=now
                 foodLoading=true
+                val requested=forceFoodScan
                 forceFoodScan=false
                 foodWorker.execute{
                     val result=runCatching{
@@ -549,11 +563,13 @@ class MainActivity : Activity(), SensorEventListener {
                         if(isFinishing || isDestroyed)return@post
                         if(result.isSuccess) {
                             foodRetryAfter=0L
-                            if(!tracking)status.text="FOOD / "+result.getOrThrow()+" PLACES LOADED"
+                            if(requested && mapResumed && !tracking && status.text.startsWith("FOOD / SCANNING"))
+                                status.text="FOOD / "+result.getOrThrow()+" PLACES LOADED"
                             scheduleGlobalObjectiveRefresh(350L)
                         } else {
                             foodRetryAfter=System.currentTimeMillis()+120000L
-                            if(!tracking)status.text="FOOD / SOURCE UNAVAILABLE / RETRY"
+                            if(requested && mapResumed && !tracking && status.text.startsWith("FOOD / SCANNING"))
+                                status.text="FOOD / SOURCE UNAVAILABLE / RETRY"
                             scheduleGlobalObjectiveRefresh(120000L)
                         }
                     }
@@ -561,31 +577,36 @@ class MainActivity : Activity(), SensorEventListener {
             } else scheduleGlobalObjectiveRefresh(9000L-(now-foodRequestAt))
         }
         if(globalObjectiveLoading)return
-        val foodOnly=false
-        val target=landmarkTarget?:return
+        val target=landmarkTarget?:run {
+            if(reportWorldRefresh) {
+                reportWorldRefresh=false
+                if(!tracking)status.text="WORLD OBJECTIVES / CACHED MAP"
+            }
+            return
+        }
         val requestZoom=zoom
         if(now-globalRequestAt<9000L) {
             scheduleGlobalObjectiveRefresh(9000L-(now-globalRequestAt))
             return
         }
         globalRequestAt=now
-        lastGlobalWasFood=foodOnly
+        val requested=reportWorldRefresh
+        reportWorldRefresh=false
         globalObjectiveLoading=true
         val executor=globalObjectiveWorker
         executor.execute {
             val fetched=runCatching {
-                val found=globalObjectiveStore.fetchCell(target.first,target.second,requestZoom,foodOnly)
-                globalObjectiveStore.put(target.first,target.second,requestZoom,found,foodOnly)
+                val found=globalObjectiveStore.fetchCell(target.first,target.second,requestZoom,false)
+                globalObjectiveStore.put(target.first,target.second,requestZoom,found,false)
             }
             handler.post {
                 globalObjectiveLoading=false
-                if(fetched.isFailure) {
-                    if(foodOnly)foodRetryAfter=System.currentTimeMillis()+120000L
-                    else globalRetryAfter=System.currentTimeMillis()+120000L
-                    if(!tracking && !isFinishing)
-                        status.text=if(foodOnly)"FOOD / NETWORK UNAVAILABLE / CACHED MAP"
-                            else "WORLD OBJECTIVES / NETWORK UNAVAILABLE / CACHED MAP"
-                } else if(foodOnly)foodRetryAfter=0L else globalRetryAfter=0L
+                globalRetryAfter=if(fetched.isFailure)System.currentTimeMillis()+120000L else 0L
+                if(requested && mapResumed && !tracking && !isFinishing && !isDestroyed &&
+                    status.text.startsWith("WORLD")) {
+                    status.text=if(fetched.isFailure)"WORLD OBJECTIVES / NETWORK UNAVAILABLE / CACHED MAP"
+                        else "WORLD OBJECTIVES / UPDATED"
+                }
                 if(!isFinishing && !isDestroyed)
                     scheduleGlobalObjectiveRefresh(320L)
             }
@@ -801,6 +822,7 @@ class MainActivity : Activity(), SensorEventListener {
                 globalRetryAfter=0L
                 foodRetryAfter=0L
                 globalRequestAt=0L
+                reportWorldRefresh=true
                 scheduleGlobalObjectiveRefresh(0L)
                 status.text="WORLD OBJECTIVES / CHECKING VISIBLE AREA"
             }
@@ -2052,14 +2074,11 @@ class MainActivity : Activity(), SensorEventListener {
                 }.filter{objectiveVisible(it)}
                 // Prefer active, planned, completed and original mission IDs
                 // when two catalogs describe the same real-world destination.
-                val ordered=candidates.sortedWith(compareByDescending<ReconObjective>{
-                    it.id==activeId || it.id==pendingId
-                }.thenByDescending{it.id in journeyIds}
-                    .thenByDescending{objectiveStore.completed(it.id)}
-                    .thenBy{FoodPricePolicy.isFood(it.category)}
-                    .thenBy{discoveryProfile.rank(it,GlobalObjectivePolicy.distanceMetres(
-                        camera.latitude,camera.longitude,it.latitude,it.longitude))}
-                    .thenBy{it.id.startsWith("osm_")})
+                val ordered=ObjectiveViewportOrder.order(candidates,activeId,pendingId,
+                    journeyIds.toSet(),objectiveStore::completed) {
+                    discoveryProfile.rank(it,GlobalObjectivePolicy.distanceMetres(
+                        camera.latitude,camera.longitude,it.latitude,it.longitude))
+                }
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
                 val destinationId=hologramSelection?.id ?: pendingId ?: activeId?.takeUnless {it==dismissedHologramId}
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null) {
@@ -2817,12 +2836,14 @@ class MainActivity : Activity(), SensorEventListener {
                 contentDescription="Return to north without changing tilt"
                 setOnClickListener {returnMapNorth()}
             }
-            addView(north,LinearLayout.LayoutParams(dp(40),dp(42)))
+            northButton=north
+            addView(north,LinearLayout.LayoutParams(dp(44),dp(44)))
             angleButton=action(if(tiltedMap)"3D" else "2D").apply {
                 contentDescription="Toggle overhead and tilted map"
                 setOnClickListener {toggleMapPitch()}
-            }.also {addView(it,LinearLayout.LayoutParams(dp(46),dp(42)).apply {leftMargin=dp(5)})}
+            }.also {addView(it,LinearLayout.LayoutParams(dp(46),dp(44)).apply {leftMargin=dp(5)})}
         }
+        styleCameraButtons()
         mapArea.addView(cameraControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)
             .apply {topMargin=dp(8);rightMargin=dp(8)})
         updateHeadingLockUi()
@@ -4134,6 +4155,7 @@ class MainActivity : Activity(), SensorEventListener {
                     map.controller.setZoom(10.0)
                     status.text="WORLD PLACES / ZOOMED TO REGIONAL DETAIL"
                 }
+                reportWorldRefresh=true
                 scheduleGlobalObjectiveRefresh(0L)
                 status.text="WORLD PLACES / CHECKING NEARBY OPENSTREETMAP"
             }
@@ -4343,6 +4365,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(ExpeditionThemes.current.id==id)return
         ExpeditionThemes.select(this,id)
         updateMapAttribution()
+        styleCameraButtons()
         window.statusBarColor=ExpeditionThemes.current.dark
         window.navigationBarColor=ExpeditionThemes.current.dark
         status.setBackgroundColor(ExpeditionThemes.current.dark)
@@ -5242,7 +5265,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun showDiscoveryProfile(firstRun:Boolean=false) {
+    private fun showDiscoveryProfile() {
         val root=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
             setPadding(dp(14),dp(6),dp(14),dp(6))
@@ -5278,20 +5301,15 @@ class MainActivity : Activity(), SensorEventListener {
         val motivation=choices(DiscoveryPreferences.motivations,discoveryProfile.motivation)
         val enabled=android.widget.CheckBox(this).apply {
             text="Personalize map / recommendations"
-            isChecked=firstRun || discoveryProfile.enabled
+            isChecked=discoveryProfile.enabled
         }
         root.addView(enabled)
         root.addView(label("Optional. Change or disable anytime. Profile is stored locally; tracking is independent.",11,sage))
         val scroll=android.widget.ScrollView(this).apply{addView(root)}
-        fun markSeen(){
-            if(firstRun)getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
-                .edit().putBoolean("seen",true).apply()
-        }
         val dialog=android.app.AlertDialog.Builder(this)
             .setTitle("YOUR TERRA PROFILE")
             .setView(scroll)
             .setPositiveButton("SAVE"){_,_->
-                markSeen()
                 discoveryProfile=DiscoveryPreferences.Profile(enabled.isChecked,
                     checks.filter{it.second.isChecked}.map{it.first}.toSet(),
                     travel.selectedItem.toString(),motivation.selectedItem.toString())
@@ -5304,17 +5322,53 @@ class MainActivity : Activity(), SensorEventListener {
                     refreshOpenObjectives?.invoke()
                 }
             }
-            .setNegativeButton(if(firstRun)"SKIP / SHOW ALL" else "CANCEL"){_,_->
-                if(firstRun){markSeen();setProfileEnabled(false)}
-            }
+            .setNegativeButton("CANCEL",null)
             .create()
-        if(firstRun)dialog.setOnCancelListener{markSeen();setProfileEnabled(false)}
         dialog.show()
     }
 
     private fun showFirstRunGuide() {
         val prefs=getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
-        if(!prefs.getBoolean("seen",false))showDiscoveryProfile(true)
+        if(prefs.getBoolean("seen",false))return
+        val theme=ExpeditionThemes.current
+        val welcome=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(20),dp(17),dp(20),dp(13))
+            background=KitChrome.capsule(theme,false,dp(13).toFloat())
+        }
+        welcome.addView(label("TERRA",23,theme.light).apply {
+            typeface=Typeface.DEFAULT_BOLD
+            letterSpacing=.14f
+        })
+        welcome.addView(label("The world is still unexplored.",15,theme.light).apply {
+            setPadding(0,dp(4),0,dp(12))
+        })
+        welcome.addView(label("Track a walk to reveal the map. Tap an objective to find a place worth exploring.",14,theme.light))
+        welcome.addView(label("Location is optional. Tracking starts only when you tap Track.",12,theme.muted).apply {
+            setPadding(0,dp(8),0,dp(13))
+        })
+        val scroll=ScrollView(this).apply {addView(welcome)}
+        val dialog=android.app.AlertDialog.Builder(this).setView(scroll).create()
+        fun start(customize:Boolean) {
+            prefs.edit().putBoolean("seen",true).apply()
+            dialog.dismiss()
+            if(customize)showDiscoveryProfile()
+        }
+        welcome.addView(action("EXPLORE MAP").apply {
+            background=KitChrome.capsule(theme,true,dp(9).toFloat())
+            minimumHeight=dp(52)
+            textSize=14f
+            setOnClickListener {start(false)}
+        },LinearLayout.LayoutParams(-1,-2))
+        welcome.addView(action("Personalize TERRA").apply {
+            textSize=13f
+            minimumHeight=dp(48)
+            background=null
+            setOnClickListener {start(true)}
+        },LinearLayout.LayoutParams(-1,-2))
+        dialog.setOnCancelListener {prefs.edit().putBoolean("seen",true).apply()}
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
     }
 
     private fun showLocationPermissionHelp() {
@@ -7274,6 +7328,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        mapResumed=true
         if(!::map.isInitialized)return
         map.onResume()
         vectorBasemap?.view?.onResume()
@@ -7345,6 +7400,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     override fun onPause() {
+        mapResumed=false
         saveMapPitch()
         northAnimation?.cancel()
         lastHeadingRotationAt=0L

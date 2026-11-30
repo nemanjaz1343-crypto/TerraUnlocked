@@ -1,0 +1,72 @@
+package com.terraunlocked
+
+import android.content.Context
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class BetaUpgradeInstrumentedTest {
+    private val instrument get()=InstrumentationRegistry.getInstrumentation()
+    private val context get()=instrument.targetContext
+    private val arguments get()=InstrumentationRegistry.getArguments()
+    private val fix=DiscoveryPoint(25.07486672,55.1460069,false,1_799_000_000_000L,8f,1f,95)
+    private val mapped=ReconObjective("osm_node_9876543210","Beta Journey place","POI",
+        25.0749,55.1460,"Beta data fixture","https://www.openstreetmap.org/node/9876543210")
+    private val note=FieldNote(fix.latitude,fix.longitude,"Beta journal","POI","Upgrade fixture",
+        fix.timestamp,attachments=listOf("beta-upgrade-media.txt"))
+
+    private fun requireUpgradeRun() {
+        org.junit.Assume.assumeTrue(arguments.getString("signedUpgrade")=="true")
+    }
+
+    @Test fun seedPreviousRelease() {
+        requireUpgradeRun()
+        assertEquals("0.5.17",context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertTrue(DiscoveryStore(context).load().isEmpty())
+        DiscoveryStore(context).add(fix)
+        FieldNotes(context).save(listOf(note))
+        File(context.filesDir,note.attachments.single()).writeText("TERRA beta fixture")
+        val objective=ObjectiveStore(context)
+        val saved=objective.addPlace("Beta saved place",fix.latitude,fix.longitude,"JLT")
+        objective.active=saved.id
+        GlobalObjectiveStore(context).remember(mapped)
+        val plan=listOf(mapped.id,saved.id,"almas")
+        JourneyStore(context).save(plan,plan.toSet(),durable=true)
+        context.getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE).edit()
+            .putBoolean("seen",true).commit()
+        context.getSharedPreferences("terra_updates",Context.MODE_PRIVATE).edit()
+            .putLong("last_check",System.currentTimeMillis()).commit()
+        context.getSharedPreferences("terra_map_view_v1",Context.MODE_PRIVATE).edit()
+            .putString("lat",fix.latitude.toString()).putString("lon",fix.longitude.toString())
+            .putFloat("zoom",17.2f).commit()
+        context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
+            .putInt("fog_strength",71).putInt("building_transparency",38).commit()
+        ExpeditionThemes.select(context,"VICE_CITY")
+        assertEquals(plan,JourneyStore(context).ids())
+    }
+
+    @Test fun verifyUpdatedRelease() {
+        requireUpgradeRun()
+        assertEquals(arguments.getString("expectedVersion"),
+            context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertEquals(listOf(fix),DiscoveryStore(context).load())
+        assertEquals(listOf(note),FieldNotes(context).load())
+        assertEquals("TERRA beta fixture",File(context.filesDir,note.attachments.single()).readText())
+        val store=ObjectiveStore(context)
+        val saved=store.customPlaces().single()
+        assertEquals("Beta saved place",saved.name)
+        assertEquals(saved.id,store.active)
+        assertEquals(listOf(mapped.id,saved.id,"almas"),JourneyStore(context).ids())
+        assertTrue(JourneyStore(context).enabled)
+        assertEquals(mapped,GlobalObjectiveStore(context).savedObjectives().single())
+        val display=context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        assertEquals(71,display.getInt("fog_strength",0))
+        assertEquals(38,display.getInt("building_transparency",0))
+        ExpeditionThemes.load(context)
+        assertEquals("VICE_CITY",ExpeditionThemes.current.id)
+    }
+}
