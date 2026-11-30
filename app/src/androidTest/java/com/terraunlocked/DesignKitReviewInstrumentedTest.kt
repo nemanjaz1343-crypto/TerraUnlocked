@@ -225,7 +225,7 @@ class DesignKitReviewInstrumentedTest {
                 assertFalse(layerVisible("terra-dotted-paths"))
                 basemap.setFootpathsVisible(true)
                 assertTrue(layerVisible("terra-dotted-paths"))
-                basemap.setNightLighting(NightLighting(),true)
+                basemap.setNightLighting(NightLighting(master=false))
                 assertFalse(layerVisible("terra-decorative-water-lights"))
                 basemap.setPitch(46.0)
                 map.controller.setZoom(map.maxZoomLevel ?: 22.0)

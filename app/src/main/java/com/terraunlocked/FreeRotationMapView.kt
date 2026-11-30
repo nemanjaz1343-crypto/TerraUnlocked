@@ -3,6 +3,8 @@ package com.terraunlocked
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.Point
 import android.graphics.PointF
 import android.view.MotionEvent
@@ -19,7 +21,10 @@ internal class FreeRotationMapView(context:Context,
     private val pitchMatrix = Matrix()
     private val inversePitch = Matrix()
     private var pitch = 0.0
-    val hasPitch get() = pitch != 0.0
+    private val framePitch=Matrix()
+    private val groundToViewport=Matrix()
+    private val viewportToGround=Matrix()
+    private val viewportShader=Matrix()
     private var pitchWidth = 0
     private var pitchHeight = 0
     private data class Fingers(val span:Float,val angle:Float,val x:Float,val y:Float)
@@ -157,9 +162,29 @@ internal class FreeRotationMapView(context:Context,
         return PointF(xy[0],xy[1])
     }
 
+    fun drawGroundPaint(canvas:Canvas,paint:Paint,shader:Shader?=null,local:Matrix?=null) {
+        groundToViewport.set(framePitch)
+        if(mapOrientation!=0f)groundToViewport.preConcat(projection.scaleRotateCanvasMatrix)
+        if(!groundToViewport.invert(viewportToGround))return
+        val save=canvas.save()
+        try {
+            canvas.concat(viewportToGround)
+            if(shader!=null && local!=null) {
+                viewportShader.setConcat(groundToViewport,local)
+                shader.setLocalMatrix(viewportShader)
+                paint.shader=shader
+            }
+            canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+        } finally {
+            paint.shader=null
+            canvas.restoreToCount(save)
+        }
+    }
+
     override fun dispatchDraw(canvas:Canvas) {
         val save=canvas.save()
-        if(pitch!=0.0)canvas.concat(pitchMatrix)
+        framePitch.set(pitchMatrix)
+        if(!framePitch.isIdentity)canvas.concat(framePitch)
         try {super.dispatchDraw(canvas)} finally {canvas.restoreToCount(save)}
     }
 

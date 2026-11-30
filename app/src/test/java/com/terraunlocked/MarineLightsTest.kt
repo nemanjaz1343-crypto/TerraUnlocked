@@ -25,4 +25,17 @@ class MarineLightsTest {
         assertTrue(MarineLights.sample(emptyList(),0.0,0.0,.024,12).isEmpty())
         assertTrue(MarineLights.sample(features,0.0,179.99,.024,12).isEmpty())
     }
+    @Test fun closeZoomPlacesLightsInWideChannelsBeforeApplyingVisibleCap() {
+        val channel=Feature.fromGeometry(Polygon.fromLngLats(listOf(listOf(
+            Point.fromLngLat(-.01,-.00045),Point.fromLngLat(.01,-.00045),
+            Point.fromLngLat(.01,.00045),Point.fromLngLat(-.01,.00045),
+            Point.fromLngLat(-.01,-.00045)))))
+        val limits=MarineLights.sample(listOf(channel),0.0,0.0,.009,6,
+            spacing=80.0,shoreBuffer=28.0,density=2) {it.longitude()>0.0}
+        assertEquals(6,limits.size)
+        assertTrue(limits.all {
+            val point=it.geometry() as Point
+            point.latitude()==0.0 && point.longitude()>0.0
+        })
+    }
 }

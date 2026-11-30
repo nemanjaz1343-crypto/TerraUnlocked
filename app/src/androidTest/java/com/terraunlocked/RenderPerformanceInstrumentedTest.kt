@@ -98,7 +98,7 @@ class RenderPerformanceInstrumentedTest {
                     false,basemap.javaClass.classLoader)}.getOrNull()
                 val booleans=Boolean::class.javaPrimitiveType!!
                 val setLighting=lightingClass?.let {
-                    basemap.javaClass.getDeclaredMethod("setNightLighting",it,booleans)
+                    runCatching {basemap.javaClass.getDeclaredMethod("setNightLighting",it)}.getOrNull()
                 }
                 val constructor=lightingClass?.getDeclaredConstructor(booleans,booleans,booleans,booleans)
                 val cases=if(setLighting==null)listOf(Triple("previous",true,true))
@@ -113,7 +113,7 @@ class RenderPerformanceInstrumentedTest {
                                 .putBoolean("night_building_windows",false)
                                 .putBoolean("night_water_lights",water)
                                 .putBoolean("night_street_accents",streets).apply()
-                            setLighting.invoke(basemap,constructor?.newInstance(water || streets,false,water,streets),false)
+                            setLighting.invoke(basemap,constructor?.newInstance(water || streets,false,water,streets))
                         }
                     }
                     SystemClock.sleep(900)

@@ -2,9 +2,10 @@ package com.terraunlocked
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.BitmapShader
+import android.graphics.Matrix
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.PorterDuff
@@ -36,8 +37,6 @@ internal class FluidRevealPreview {
     // Half-resolution screen-space mask has feathered edges by design and
     // uploads only 1/4 as many pixels per frame as a full-screen ARGB image.
     private val bufferScale=.5f
-    private var screenWidth=0
-    private var screenHeight=0
     private var overscan=0
     private data class Stamp(
         val x:Float,val y:Float,val radius:Float,val at:Long,
@@ -54,6 +53,8 @@ internal class FluidRevealPreview {
         strokeWidth=1.7f
     }
     private var bitmap:Bitmap?=null
+    private var bufferShader:BitmapShader?=null
+    private val bufferToGround=Matrix()
     private var rasterCanvas:Canvas?=null
     private var running=false
     private var waitingForRaster=false
@@ -70,8 +71,6 @@ internal class FluidRevealPreview {
     fun begin(width:Int,height:Int,renderBase:(Canvas)->Unit,
         x:Float,y:Float,radius:Float,reuse:Boolean=false) {
         if(width<=0||height<=0)return
-        screenWidth=width
-        screenHeight=height
         // Cover rotated viewport corners as well as north-up.
         overscan=(maxOf(width,height)/2).coerceAtLeast(1)
         val bw=((width+overscan*2)*bufferScale).toInt().coerceAtLeast(1)
@@ -82,11 +81,14 @@ internal class FluidRevealPreview {
         if(!compatible) {
             old?.recycle()
             bitmap=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888)
+            bufferShader=bitmap?.let {BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)}
             rasterCanvas=bitmap?.let{Canvas(it).apply {
                 scale(bufferScale,bufferScale)
                 translate(overscan.toFloat(),overscan.toFloat())
             }}
         }
+        bufferToGround.setScale(1f/bufferScale,1f/bufferScale)
+        bufferToGround.postTranslate(-overscan.toFloat(),-overscan.toFloat())
         // Consecutive strokes must start with the preceding visible reveal,
         // not with an old permanent mask that hasn't caught up yet.
         if(!keep) {
@@ -178,15 +180,19 @@ internal class FluidRevealPreview {
 
     private var showBitmap=false
 
-    fun draw(canvas:Canvas,accent:Int):Boolean {
+    fun draw(canvas:Canvas,accent:Int,viewport:FreeRotationMapView?):Boolean {
         if(!showBitmap) return false
-        val current=bitmap ?:return false
+        val shader=bufferShader ?:return false
         val now=SystemClock.uptimeMillis()
         advance(now)
         if(!showBitmap)return false
-        canvas.drawBitmap(current,null,
-            RectF(-overscan.toFloat(),-overscan.toFloat(),
-                screenWidth+overscan.toFloat(),screenHeight+overscan.toFloat()),bitmapInk)
+        if(viewport!=null)viewport.drawGroundPaint(canvas,bitmapInk,shader,bufferToGround)
+        else {
+            shader.setLocalMatrix(bufferToGround)
+            bitmapInk.shader=shader
+            canvas.drawPaint(bitmapInk)
+            bitmapInk.shader=null
+        }
         if(running) {
             val pulse=((now-touchedAt)%600L)/600f
             scanner.color=Color.argb((90f*(1f-pulse)).toInt(), 
@@ -202,9 +208,8 @@ internal class FluidRevealPreview {
         cancel()
         bitmap?.recycle()
         bitmap=null
+        bufferShader=null
         rasterCanvas=null
-        screenWidth=0
-        screenHeight=0
     }
 
     fun hasPendingWork():Boolean=showBitmap && needsFrame
