@@ -35,15 +35,31 @@ internal class BuildingHologramView(
     private data class MarkerHit(val marker:FloatingObjective,val point:HologramPoint)
     private var markers:List<FloatingObjective> = emptyList()
     private var markerHits:List<MarkerHit> = emptyList()
+    private var markerLayoutDirty=true
+    private var eventLayoutDirty=true
+    private var layoutCamera:HologramCamera?=null
+    private var layoutScale=-1
 
     private data class EventHit(val ground:GeoPoint,val point:HologramPoint,val events:MutableList<TerraEvent>)
     private var events:List<TerraEvent> = emptyList()
     private var eventHits:List<EventHit> = emptyList()
+    private var eventPulsePending=false
+    private val eventPulse=Runnable {
+        eventPulsePending=false
+        if(isShown && eventHits.isNotEmpty())invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(eventPulse)
+        eventPulsePending=false
+        super.onDetachedFromWindow()
+    }
 
     fun updateEvents(value:List<TerraEvent>) {
         if(events==value)return
         events=value
         eventHits=emptyList()
+        eventLayoutDirty=true
         invalidate()
     }
 
@@ -52,9 +68,32 @@ internal class BuildingHologramView(
             ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(24f)}
             ?.let {it.ground to it.events}
 
+    internal var benchmarkDrawFloating=true
+    internal var benchmarkDrawSelection=true
+    private var publishedCamera:HologramCamera?=null
+    private var publishedNight=false
+    private var publishedTheme=""
+    private var publishedOpacity=-1
+    private var publishedScale=-1
+
+    fun updatePresentation(camera:HologramCamera?) {
+        val theme=ExpeditionThemes.current.id
+        val opacity=MapMarkerPolicy.iconOpacity
+        val scale=MapMarkerPolicy.iconScale
+        if(publishedCamera===camera && publishedNight==night && publishedTheme==theme &&
+            publishedOpacity==opacity && publishedScale==scale)return
+        publishedCamera=camera
+        publishedNight=night
+        publishedTheme=theme
+        publishedOpacity=opacity
+        publishedScale=scale
+        if(current!=null || previous!=null || markers.isNotEmpty() || events.isNotEmpty())invalidate()
+    }
+
     fun updateMarkers(value:List<FloatingObjective>) {
-        if(value.isEmpty() && markers.isEmpty())return
-        if(markers!=value)markerHits=emptyList()
+        if(markers==value)return
+        markerHits=emptyList()
+        markerLayoutDirty=true
         markers=value
         invalidate()
     }
@@ -94,6 +133,9 @@ internal class BuildingHologramView(
     }
 
     fun update(building: BuildingHologram?) {
+        if(current==building)return
+        markerLayoutDirty=true
+        eventLayoutDirty=true
         if (current?.objective?.id != building?.objective?.id) {
             val now = SystemClock.uptimeMillis()
             current?.let {
@@ -132,11 +174,26 @@ internal class BuildingHologramView(
             card?.visibility=INVISIBLE
             markerHits=emptyList()
             eventHits=emptyList()
+            layoutCamera=null
             return
         }
-        drawFloatingMarkers(canvas,camera)
-        drawEvents(canvas,camera,now,animate)
-        if(current==null)card?.visibility=INVISIBLE
+        if(layoutCamera!==camera || layoutScale!=MapMarkerPolicy.iconScale) {
+            layoutCamera=camera
+            layoutScale=MapMarkerPolicy.iconScale
+            markerLayoutDirty=true
+            eventLayoutDirty=true
+        }
+        if(benchmarkDrawFloating) {
+            drawFloatingMarkers(canvas,camera)
+            drawEvents(canvas,camera,now,animate)
+        } else {
+            markerHits=emptyList()
+            eventHits=emptyList()
+            markerLayoutDirty=true
+            eventLayoutDirty=true
+        }
+        if(current==null || !benchmarkDrawSelection)card?.visibility=INVISIBLE
+        if(!benchmarkDrawSelection)return
         if(!animate)previous=null
         previous?.let { drawBuilding(canvas, camera, it, previousPhase, fade, false) }
         current?.let { drawBuilding(canvas, camera, it, HologramPhase.at(if(animate)now-selectedAt else HologramPhase.DURATION), 1f, true) }
@@ -267,46 +324,69 @@ internal class BuildingHologramView(
     }
 
     private fun drawFloatingMarkers(canvas:Canvas,camera:HologramCamera) {
+        if(markerLayoutDirty) {
+            markerHits=layoutMarkers(camera)
+            markerLayoutDirty=false
+        }
+        val alpha=markerAlpha(if(current!=null).88f else 1f)
+        for(hit in markerHits) {
+            val marker=hit.marker
+            val size=dp(if(marker.important)34f else 31f)*layoutScale/100f
+            kitArt.draw(canvas,KitObjectiveCategory.of(marker.objective),hit.point.x,hit.point.y,size,alpha)
+        }
+    }
+
+    private fun layoutMarkers(camera:HologramCamera):List<MarkerHit> {
         val rendered=ArrayList<MarkerHit>()
         val selected=current
         val selectedPoint=selected?.let {
             camera.project(it.objective.latitude,it.objective.longitude,(it.building?.height ?: 0.0)*camera.extrusionScale)
         }
+        val separation=dp(42f)
+        val selectionGap=dp(26f)
+        fun closeTo(a:HologramPoint,b:HologramPoint,threshold:Float):Boolean {
+            val x=a.x-b.x
+            val y=a.y-b.y
+            return x*x+y*y<threshold*threshold
+        }
         for(marker in markers) {
             val o=marker.objective
-            val selectedPin=o.id==selected?.objective?.id
-            if(selectedPin)continue
+            if(o.id==selected?.objective?.id)continue
             val ground=camera.project(o.latitude,o.longitude,marker.elevation) ?: continue
-            val size=dp(if(marker.important)34f else 31f)*MapMarkerPolicy.iconScale/100f
+            val size=dp(if(marker.important)34f else 31f)*layoutScale/100f
             val point=HologramPoint(ground.x,ground.y-size*.43f)
             if(!inViewport(point,size*.5f))continue
-            if(!selectedPin && selectedPoint!=null && hypot(point.x-selectedPoint.x,point.y-selectedPoint.y)<dp(26f))continue
-            if(rendered.any {hypot(point.x-it.point.x,point.y-it.point.y)<dp(42f)})continue
-            kitArt.draw(canvas,KitObjectiveCategory.of(o),point.x,point.y,size,
-                markerAlpha(if(current!=null).88f else 1f))
+            if(selectedPoint!=null && closeTo(point,selectedPoint,selectionGap))continue
+            if(rendered.any {closeTo(point,it.point,separation)})continue
             rendered.add(MarkerHit(marker,point))
         }
-        markerHits=rendered
+        return rendered
     }
 
     private fun inViewport(point:HologramPoint,margin:Float):Boolean =
         point.x in -margin..(width+margin) && point.y in -margin..(height+margin)
 
     private fun drawEvents(canvas:Canvas,camera:HologramCamera,now:Long,animate:Boolean) {
-        val groups=ArrayList<EventHit>()
-        val size=dp(34f)*MapMarkerPolicy.iconScale/100f
-        for(event in events) {
-            val ground=camera.project(event.lat,event.lon,0.0) ?: continue
-            val point=HologramPoint(ground.x,ground.y-size*.43f)
-            if(!inViewport(point,size*.5f))continue
-            val group=groups.firstOrNull {hypot(point.x-it.point.x,point.y-it.point.y)<dp(36f)}
-            if(group!=null)group.events.add(event)
-            else groups.add(EventHit(GeoPoint(event.lat,event.lon),point,mutableListOf(event)))
+        val size=dp(34f)*layoutScale/100f
+        if(eventLayoutDirty) {
+            val groups=ArrayList<EventHit>()
+            for(event in events) {
+                val ground=camera.project(event.lat,event.lon,0.0) ?: continue
+                val point=HologramPoint(ground.x,ground.y-size*.43f)
+                if(!inViewport(point,size*.5f))continue
+                val group=groups.firstOrNull {hypot(point.x-it.point.x,point.y-it.point.y)<dp(36f)}
+                if(group!=null)group.events.add(event)
+                else groups.add(EventHit(GeoPoint(event.lat,event.lon),point,mutableListOf(event)))
+            }
+            eventHits=groups.filterNot {group->group.events.any {"event_"+it.id==current?.objective?.id}}
+            eventLayoutDirty=false
         }
-        eventHits=groups.filterNot {group->group.events.any {"event_"+it.id==current?.objective?.id}}
         val pulse=if(animate)(.88+.12*cos(now%2600L*2.0*Math.PI/2600.0)).toFloat() else 1f
-        for(group in eventHits)kitArt.draw(canvas,"event",group.point.x,group.point.y,size,markerAlpha(pulse))
-        if(animate && eventHits.isNotEmpty() && isShown)postInvalidateDelayed(80L)
+        val alpha=markerAlpha(pulse)
+        for(group in eventHits)kitArt.draw(canvas,"event",group.point.x,group.point.y,size,alpha)
+        if(animate && eventHits.isNotEmpty() && isShown && !eventPulsePending) {
+            eventPulsePending=postDelayed(eventPulse,80L)
+        }
     }
 
     private fun drawArea(canvas:Canvas,camera:HologramCamera,area:DestinationArea,alpha:Float) {

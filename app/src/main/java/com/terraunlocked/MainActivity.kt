@@ -133,11 +133,13 @@ class MainActivity : Activity(), SensorEventListener {
         else "© OpenMapTiles · © OpenStreetMap"
     }
 
+    private val flatHologramProjection=HologramProjectionCache()
+
     private fun hologramCamera():HologramCamera? {
         vectorBasemap?.hologramCamera()?.let{return it}
         if(!::map.isInitialized || map.width==0 || map.height==0)return null
         val center=map.mapCenter
-        return HologramCamera(map.width,map.height,0.0,VectorCameraPolicy.bearing(map.mapOrientation),
+        return flatHologramProjection.get(map.width,map.height,0.0,VectorCameraPolicy.bearing(map.mapOrientation),
             center.latitude,center.longitude,map.projection.worldMapSize)
     }
 
@@ -2090,6 +2092,7 @@ class MainActivity : Activity(), SensorEventListener {
                     hologramHost.isLaidOut && hologramCard!=null
                 }?.let {BuildingHologram(it,null)}
                 buildingHologram?.update(hologram)
+                buildingHologram?.updatePresentation(hologramCamera())
                 val floating=basemap?.isAvailable()==true && mode=="VIEW" && movingObjectiveId==null
                 val floatingTargets=if(floating)all.filter { o->
                     o.id!=hologram?.objective?.id || hologram?.building==null && hologram?.area==null

@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HologramCameraTest {
+    @org.junit.Test fun reuseProjectionUntilPoseOrViewportChanges() {
+        val cache=HologramProjectionCache()
+        val first=cache.get(900,1400,46.0,27.0,25.07,55.14,48e6,.5)
+        org.junit.Assert.assertSame(first,cache.get(900,1400,46.0,27.0,25.07,55.14,48e6,.5))
+        val resized=cache.get(901,1400,46.0,27.0,25.07,55.14,48e6,.5)
+        org.junit.Assert.assertNotSame(first,resized)
+        org.junit.Assert.assertNotSame(resized,cache.get(901,1400,46.0,28.0,25.07,55.14,48e6,.5))
+    }
+
     @Test fun tiltedGroundProjectionMatchesMapOverlayWarpAtDifferentHeadings() {
         val width = 900
         val height = 1400
