@@ -74,7 +74,13 @@ jobs:
           TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
         run: gradle :app:assembleRelease :app:assembleReleaseAndroidTest --stacktrace
       - name: Install the verified Android signing tools
-        run: sdkmanager "build-tools;35.0.0"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/build-tools-r35-linux.zip"
+          curl -fLsS --retry 3 --max-time 90 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$archive"
+          printf '%s  %s\n' 'bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88' "$archive" | sha256sum -c
+          unzip -qo "$archive" -d "$RUNNER_TEMP/terra-build-tools"
+          printf 'TERRA_APKSIGNER=%s\n' "$RUNNER_TEMP/terra-build-tools/android-15/apksigner" >> "$GITHUB_ENV"
       - name: Enable KVM
         run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Verify fresh install and in-place update
