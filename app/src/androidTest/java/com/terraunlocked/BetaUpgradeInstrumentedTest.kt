@@ -33,9 +33,31 @@ class BetaUpgradeInstrumentedTest {
         val objective=ObjectiveStore(context)
         val saved=objective.addPlace("Beta saved place",fix.latitude,fix.longitude,"JLT")
         objective.active=saved.id
+        // Instrumentation exits immediately. Explicitly flush each fixture store
+        // before a process restart so the upgrade checks data already on disk.
+        assertTrue(context.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
+            .edit().putString("active",saved.id).commit())
         GlobalObjectiveStore(context).remember(mapped)
+        val pins=context.getSharedPreferences("terra_global_objectives_v1",Context.MODE_PRIVATE)
+        val pinned=checkNotNull(pins.getString("pinned",null))
+        assertTrue(pins.edit().putString("pinned",pinned).commit())
         val plan=listOf(mapped.id,saved.id,"almas")
         JourneyStore(context).save(plan,plan.toSet(),durable=true)
+        prepareViewport()
+        val discoveries=context.getSharedPreferences("terra_discoveries_v1",Context.MODE_PRIVATE)
+        assertTrue(discoveries.edit().putString("points",discoveries.getString("points","[]")).commit())
+        val notes=context.getSharedPreferences("terra_notes_v1",Context.MODE_PRIVATE)
+        assertTrue(notes.edit().putString("notes",notes.getString("notes","[]")).commit())
+        assertEquals(plan,JourneyStore(context).ids())
+    }
+
+    @Test fun prepareBaselineMap() {
+        requireUpgradeRun()
+        assertEquals("0.5.17",context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        prepareViewport()
+    }
+
+    private fun prepareViewport() {
         context.getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE).edit()
             .putBoolean("seen",true).commit()
         context.getSharedPreferences("terra_updates",Context.MODE_PRIVATE).edit()
@@ -46,13 +68,28 @@ class BetaUpgradeInstrumentedTest {
         context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
             .putInt("fog_strength",71).putInt("building_transparency",38).commit()
         ExpeditionThemes.select(context,"VICE_CITY")
-        assertEquals(plan,JourneyStore(context).ids())
+        val theme=context.getSharedPreferences("terra_ui_theme",Context.MODE_PRIVATE)
+        assertTrue(theme.edit().putString("selected","VICE_CITY").commit())
+    }
+
+    @Test fun verifyOnDiskBeforeUpgrade() {
+        requireUpgradeRun()
+        assertEquals("0.5.17",context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertProfile()
+        val raw=context.getSharedPreferences("terra_global_objectives_v1",Context.MODE_PRIVATE)
+            .getString("pinned","").orEmpty()
+        assertTrue(raw.contains(mapped.id))
     }
 
     @Test fun verifyUpdatedRelease() {
         requireUpgradeRun()
         assertEquals(arguments.getString("expectedVersion"),
             context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertProfile()
+        assertEquals(mapped,GlobalObjectiveStore(context).savedObjectives().single())
+    }
+
+    private fun assertProfile() {
         assertEquals(listOf(fix),DiscoveryStore(context).load())
         assertEquals(listOf(note),FieldNotes(context).load())
         assertEquals("TERRA beta fixture",File(context.filesDir,note.attachments.single()).readText())
@@ -62,7 +99,6 @@ class BetaUpgradeInstrumentedTest {
         assertEquals(saved.id,store.active)
         assertEquals(listOf(mapped.id,saved.id,"almas"),JourneyStore(context).ids())
         assertTrue(JourneyStore(context).enabled)
-        assertEquals(mapped,GlobalObjectiveStore(context).savedObjectives().single())
         val display=context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         assertEquals(71,display.getInt("fog_strength",0))
         assertEquals(38,display.getInt("building_transparency",0))

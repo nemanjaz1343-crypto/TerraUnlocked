@@ -75,9 +75,11 @@ pan_sample() {
 }
 adb install "$work/previous.apk"
 adb install -t "$work/test.apk"
-instrument seedPreviousRelease
+instrument prepareBaselineMap
 launch baseline
 pan_sample baseline
+instrument seedPreviousRelease
+instrument verifyOnDiskBeforeUpgrade
 adb install -r "$candidate"
 instrument verifyUpdatedRelease
 launch upgraded
