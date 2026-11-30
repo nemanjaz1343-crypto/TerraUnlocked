@@ -28,4 +28,9 @@ internal object MistPolicy {
         val u=upper.coerceIn(0,a.coerceAtMost(254))
         return ((a-u)*255.0/(255-u)).roundToInt().coerceIn(0,255)
     }
+    fun uniformAlpha(alpha:Int,confidence:Float):Int =
+        (alpha.coerceIn(0,255)*(1f-confidence.coerceIn(0f,1f))).roundToInt()
+
+    fun remainingAlpha(alpha:Int,uniform:Int):Int =
+        if(uniform>=255)0 else baseAlpha(alpha,uniform)
 }
