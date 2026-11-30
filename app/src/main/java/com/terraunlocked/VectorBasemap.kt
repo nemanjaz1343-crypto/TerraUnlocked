@@ -226,7 +226,7 @@ internal class VectorBasemap(
             // Use vector features at world zoom as well as street zoom.
             loaded.layers.filterIsInstance<RasterLayer>()
                 .forEach { loaded.removeLayer(it.id) }
-            loaded.getSourceAs<VectorSource>("openmaptiles")?.setPrefetchZoomDelta(2)
+            loaded.getSourceAs<VectorSource>("openmaptiles")?.setPrefetchZoomDelta(4)
             addDottedPaths(loaded)
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
