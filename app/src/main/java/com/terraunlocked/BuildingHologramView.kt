@@ -247,7 +247,7 @@ internal class BuildingHologramView(
     ) {
         val o = scene.objective
         val metres = (scene.building?.height ?: 0.0) * camera.extrusionScale
-        val projected = camera.project(o.latitude, o.longitude, metres)
+        val projected = camera.project(scene.building?.anchor?.latitude() ?: o.latitude, scene.building?.anchor?.longitude() ?: o.longitude, metres)
         if (projected==null || !inViewport(projected,dp(36f))) {
             if(interactive)card?.visibility=INVISIBLE
             return
@@ -297,7 +297,7 @@ internal class BuildingHologramView(
         if(interactive)selectedMarkerHit=selectedTip
         kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
             dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha))
-        val ground=camera.project(o.latitude,o.longitude,0.0) ?: roof
+        val ground=camera.project(scene.building?.anchor?.latitude() ?: o.latitude,scene.building?.anchor?.longitude() ?: o.longitude,0.0) ?: roof
         stroke(dp(4f),alpha*phase.roof*.16f)
         canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
         stroke(dp(1.3f),alpha*phase.roof*.56f)
@@ -380,7 +380,7 @@ internal class BuildingHologramView(
         val rendered=ArrayList<MarkerHit>()
         val selected=current
         val selectedPoint=selected?.let {
-            camera.project(it.objective.latitude,it.objective.longitude,(it.building?.height ?: 0.0)*camera.extrusionScale)
+            camera.project(it.building?.anchor?.latitude() ?: it.objective.latitude,it.building?.anchor?.longitude() ?: it.objective.longitude,(it.building?.height ?: 0.0)*camera.extrusionScale)
         }
         val separation=dp(42f)
         val selectionGap=dp(26f)
@@ -392,7 +392,7 @@ internal class BuildingHologramView(
         for(marker in markers) {
             val o=marker.objective
             if(o.id==selected?.objective?.id)continue
-            val ground=camera.project(o.latitude,o.longitude,marker.elevation) ?: continue
+            val ground=camera.project(marker.anchor?.latitude() ?: o.latitude,marker.anchor?.longitude() ?: o.longitude,marker.elevation) ?: continue
             val size=dp(if(marker.important)34f else 31f)*layoutScale/100f
             val point=HologramPoint(ground.x,ground.y-size*.43f)
             if(!inViewport(point,size*.5f))continue
@@ -455,8 +455,8 @@ internal class BuildingHologramView(
         // Search a point above the same geographic roof anchor, then adapt the short
         // screen-space lead only when the viewport or near-vertical view needs it.
         if (camera.pitch < 5.0 || endY >= roof.y) return HologramPoint(roof.x, endY)
-        val lat = scene.objective.latitude
-        val lon = scene.objective.longitude
+        val lat = scene.building?.anchor?.latitude() ?: scene.objective.latitude
+        val lon = scene.building?.anchor?.longitude() ?: scene.objective.longitude
         val base = (scene.building?.height ?: 0.0) * camera.extrusionScale
         var low = base
         var high = base + 1800.0
