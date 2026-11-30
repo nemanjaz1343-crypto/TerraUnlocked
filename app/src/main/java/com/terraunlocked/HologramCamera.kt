@@ -67,3 +67,28 @@ internal data class HologramPhase(val roof: Float, val beam: Float, val label: F
         )
     }
 }
+
+/** One immutable projection per visible camera pose, shared by all overlays on that map. */
+internal class HologramProjectionCache {
+    private var projection:HologramCamera?=null
+    private var latitude=Double.NaN
+    private var longitude=Double.NaN
+    private var worldPixels=Double.NaN
+    private var bearing=Double.NaN
+
+    fun get(width:Int,height:Int,pitch:Double,bearing:Double,latitude:Double,longitude:Double,
+        worldPixels:Double,extrusionScale:Double=1.0):HologramCamera {
+        projection?.let {
+            if(it.width==width && it.height==height && it.pitch==pitch && it.extrusionScale==extrusionScale &&
+                this.latitude==latitude && this.longitude==longitude &&
+                this.worldPixels==worldPixels && this.bearing==bearing)return it
+        }
+        return HologramCamera(width,height,pitch,bearing,latitude,longitude,worldPixels,extrusionScale).also {
+            projection=it
+            this.latitude=latitude
+            this.longitude=longitude
+            this.worldPixels=worldPixels
+            this.bearing=bearing
+        }
+    }
+}
