@@ -180,6 +180,10 @@ internal object FogCachePolicy {
         val blend=t*t*(3f-2f*t)
         return (255f+(alpha-255f)*blend).toInt().coerceIn(0,255)
     }
+    fun staleFootprint(zoomDelta:Double,width:Float,height:Float,
+        viewportWidth:Int,viewportHeight:Int):Boolean =
+        zoomDelta < -.65 && (width<viewportWidth*1.15f || height<viewportHeight*1.15f)
+
     fun blurRadius(radiusPx:Float):Int =
         (radiusPx*.65f/6f).toInt().coerceIn(0,16)
 
