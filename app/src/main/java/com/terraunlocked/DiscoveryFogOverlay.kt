@@ -164,10 +164,13 @@ class DiscoveryFogOverlay(
     private var nightMist=false
     fun setAtmosphere(night:Boolean) {
         nightMist=night
-        val base=ExpeditionThemes.current.dark
-        val color=if(night && ExpeditionThemes.current.id!="VICE_CITY") Color.rgb(4,7,11)
-            else if(night) Color.rgb(Color.red(base)/2,Color.green(base)/2,Color.blue(base)/2)
-            else Color.rgb((Color.red(base)+45).coerceAtMost(255),(Color.green(base)+45).coerceAtMost(255),(Color.blue(base)+45).coerceAtMost(255))
+        val color=if(ExpeditionThemes.current.id=="VICE_CITY") {
+            if(night)0xff081827.toInt() else 0xff263e4c.toInt()
+        } else {
+            if(night)0xff101f18.toInt() else 0xff3c4a37.toInt()
+        }
+        bitmapRoutePaint.colorFilter=android.graphics.PorterDuffColorFilter(
+            ExpeditionThemes.current.gold,android.graphics.PorterDuff.Mode.SRC_IN)
         fogPaint.color=color
         maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
     }
@@ -368,8 +371,8 @@ class DiscoveryFogOverlay(
         val dy=((ca*h+sa*w-h)*.5f).coerceAtLeast(0f)+8f
         val extent=android.graphics.RectF(-dx,-dy,w+dx,h+dy)
         if(mapView is FreeRotationMapView && mapView.hasPitch)extent.union(android.graphics.RectF(canvas.clipBounds))
-        fogPaint.alpha=opacity.coerceIn(0,255)
-        maskPaint.alpha=opacity.coerceIn(0,255)
+        fogPaint.alpha=(opacity.coerceIn(0,255)*.36f).toInt()
+        maskPaint.alpha=fogPaint.alpha
         val fog=organicMask
         val shader=fogShader
         if(fog==null || shader==null || fog.isRecycled) {

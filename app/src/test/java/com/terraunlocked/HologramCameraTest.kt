@@ -42,11 +42,11 @@ class HologramCameraTest {
 
     @Test fun activationLightsTheRoofThenSendsOnePulseBeforeShowingTheName() {
         assertEquals(HologramPhase(0f, 0f, 0f), HologramPhase.at(0))
-        assertTrue(HologramPhase.at(90).roof > 0f)
-        assertEquals(0f, HologramPhase.at(90).beam, 0f)
-        assertTrue(HologramPhase.at(300).beam in 0.1f..0.9f)
-        assertEquals(0f, HologramPhase.at(500).label, 0f)
-        assertEquals(HologramPhase(1f, 1f, 1f), HologramPhase.at(700))
-        assertEquals(HologramPhase.at(700), HologramPhase.at(30000))
+        assertTrue(HologramPhase.at(35).roof > 0f)
+        assertEquals(0f, HologramPhase.at(35).beam, 0f)
+        assertTrue(HologramPhase.at(110).beam in 0.1f..0.9f)
+        assertEquals(0f, HologramPhase.at(153).label, 0f)
+        assertEquals(HologramPhase(1f, 1f, 1f), HologramPhase.at(240))
+        assertEquals(HologramPhase.at(240), HologramPhase.at(30000))
     }
 }

@@ -29,8 +29,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 143
-        versionName = "0.5.14"
+        versionCode = 144
+        versionName = "0.5.15"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -46,4 +46,14 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+
+// Keep instrumented visual-review captures with the existing uploaded test reports.
+val collectDesignReview by tasks.registering(Copy::class) {
+    from(layout.buildDirectory.dir("outputs/connected_android_test_additional_output"))
+    include("**/design-*.png", "**/map-readiness.txt")
+    into(layout.buildDirectory.dir("reports/androidTests/design-review"))
+}
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    finalizedBy(collectDesignReview)
 }

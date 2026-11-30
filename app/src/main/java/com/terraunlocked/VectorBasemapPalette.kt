@@ -1,50 +1,56 @@
 package com.terraunlocked
 
-/** Colors for the map itself, matched to the four existing Display palettes. */
+/** Semantic colors from Design Kit v1. */
 internal class VectorBasemapPalette(
-    land: Int,
-    water: Int,
-    green: Int,
-    building: Int,
-    road: Int,
-    majorRoad: Int,
-    roadEdge: Int,
-    label: Int
+    land:Int,
+    water:Int,
+    green:Int,
+    building:Int,
+    roof:Int,
+    shadow:Int,
+    sand:Int,
+    road:Int,
+    majorRoad:Int,
+    path:Int,
+    label:Int,
+    selection:Int,
+    secondary:Int
 ) {
-    val land = opaque(land)
-    val water = opaque(water)
-    val green = opaque(green)
-    val building = opaque(building)
-    val road = opaque(road)
-    val majorRoad = opaque(majorRoad)
-    val roadEdge = opaque(roadEdge)
-    val label = opaque(label)
+    val land=opaque(land)
+    val water=opaque(water)
+    val green=opaque(green)
+    val building=opaque(building)
+    val roof=opaque(roof)
+    val shadow=opaque(shadow)
+    val sand=opaque(sand)
+    val road=opaque(road)
+    val majorRoad=opaque(majorRoad)
+    val path=opaque(path)
+    val label=opaque(label)
+    val selection=opaque(selection)
+    val secondary=opaque(secondary)
+    val roadEdge=this.shadow
 
     companion object {
-        private fun opaque(rgb: Int) = rgb or 0xff000000.toInt()
+        private fun opaque(rgb:Int)=rgb or 0xff000000.toInt()
+        private val VICE_CITY_DAY=VectorBasemapPalette(
+            0xCFD8D8, 0x46B0BB, 0x6F9D78, 0x7895A9, 0xB9CBD3, 0x536F87, 0xF0C99C,
+            0xE5E5D8, 0xD5A96E, 0xCFDADE, 0x254458, 0x38CDD9, 0xF59ABF)
+        private val VICE_CITY_NIGHT=VectorBasemapPalette(
+            0x122337, 0x12536C, 0x315A50, 0x35516D, 0x57768D, 0x1D334B, 0x9C7868,
+            0x3C4C59, 0xE4A36E, 0x33495D, 0xC3DCE7, 0x4DEEFF, 0xEE80CD)
+        private val EXPEDITION_DAY=VectorBasemapPalette(
+            0xB3AA8F, 0x61B5AD, 0x637D46, 0x9C9684, 0xD0C6AA, 0x686C60, 0xE8D2A4,
+            0xD5C9AA, 0xA88C61, 0xC4B89D, 0x304339, 0xE7BB62, 0xA9DB71)
+        private val EXPEDITION_NIGHT=VectorBasemapPalette(
+            0x202C2E, 0x284C53, 0x304B3C, 0x535755, 0x77766A, 0x323A3D, 0x8D7956,
+            0x5E6053, 0xC9A15E, 0x525C50, 0xDFE5CF, 0xF4C66D, 0xA5D86C)
 
-        fun forTheme(theme: String, night: Boolean): VectorBasemapPalette = if (night) {
-            when (theme) {
-                "EXPLORER" -> VectorBasemapPalette(
-                    0x10273A, 0x092F39, 0x29453E, 0x4B687C, 0x465D69, 0x786B54, 0x2D4452, 0xD0E8F1)
-                "CIVIL" -> VectorBasemapPalette(
-                    0x11283C, 0x093441, 0x2A453F, 0x506D83, 0x4A606C, 0x7D715A, 0x304655, 0xD3EAF4)
-                "VICE_CITY" -> VectorBasemapPalette(
-                    0x102439, 0x0B303D, 0x293F3B, 0x4E6780, 0x465E6E, 0x786853, 0x2C4254, 0xD6E9F8)
-                else -> VectorBasemapPalette(
-                    0x0D2335, 0x082C37, 0x26433C, 0x486579, 0x435966, 0x756952, 0x2B4351, 0xD2EAF3)
+        fun forTheme(theme:String,night:Boolean):VectorBasemapPalette =
+            if(ExpeditionThemes.canonicalId(theme)=="VICE_CITY") {
+                if(night)VICE_CITY_NIGHT else VICE_CITY_DAY
+            } else {
+                if(night)EXPEDITION_NIGHT else EXPEDITION_DAY
             }
-        } else {
-            when (theme) {
-                "EXPLORER" -> VectorBasemapPalette(
-                    0xD9E0E1, 0x8BB0B2, 0x9CAF9F, 0x97ABB7, 0xE9EDEF, 0xC4CFD3, 0xA0B1B6, 0x233D48)
-                "CIVIL" -> VectorBasemapPalette(
-                    0xDBE2E5, 0x8FB5B8, 0xA3B5A8, 0xA0B1BE, 0xEDF0F1, 0xC8D3D9, 0xA6B5BD, 0x253D4A)
-                "VICE_CITY" -> VectorBasemapPalette(
-                    0xD9E1E6, 0x86AEB7, 0x9AAEA5, 0x95A9BB, 0xE8EDF0, 0xC0CED8, 0xA3B2BF, 0x263E51)
-                else -> VectorBasemapPalette(
-                    0xD5DFE2, 0x83ADAF, 0x97AD9F, 0x91A7B6, 0xE6EBED, 0xC2CFD5, 0xA1B2BA, 0x213B49)
-            }
-        }
     }
 }

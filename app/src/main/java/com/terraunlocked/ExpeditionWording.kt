@@ -32,7 +32,7 @@ internal object ExpeditionWording {
         "TASKS","TASK","TASKS","ADVENTURE",
         "NOTES","SAVED PLACES","ACTIVITY","START")
     fun forId(id:String?):Terms=when(id) {
-        "EXPLORER"->explorer
+        "EXPLORER","EXPEDITION"->explorer
         "CIVIL"->civil
         else->military
     }

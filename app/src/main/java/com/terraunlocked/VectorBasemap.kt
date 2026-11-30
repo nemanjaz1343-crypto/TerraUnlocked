@@ -16,11 +16,14 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.HillshadeLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.RasterDemSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.android.style.light.Position
 import org.maplibre.geojson.Feature
@@ -56,7 +59,7 @@ internal class VectorBasemap(
     private var theme = ExpeditionThemes.current.id
     private var labels = BasemapLabels.PUBLIC
     private var style: Style? = null
-    private var styleNight: Boolean? = null
+    private var styleRequested = false
     private var styleGeneration = 0
     private var lastCamera: CameraPosition? = null
     private var showing = false
@@ -102,7 +105,7 @@ internal class VectorBasemap(
             }
             addOnDidFailLoadingMapListener {
                 style = null
-                styleNight = null
+                styleRequested = false
                 destinationBuilding = null
                 destinationArea = null
                 matchedDestination = null
@@ -126,6 +129,7 @@ internal class VectorBasemap(
         val themeChanged = theme != selectedTheme
         theme = selectedTheme
         enabled = requested
+        val lightChanged = night != nightMode
         night = nightMode
         labels = labelMode
         if (networkBlocked != offline) {
@@ -139,13 +143,10 @@ internal class VectorBasemap(
         }
         view.visibility = View.VISIBLE
         if (!wasEnabled) syncCamera()
-        if (styleNight != night) {
-            loadStyle()
-        } else {
-            if (!wasEnabled || themeChanged) style?.let(::applyPalette)
-            if (!wasEnabled || labelsChanged) style?.let(::applyLabels)
-            if (!wasEnabled && renderedStyle) updateVisibility(true)
-        }
+        if (!styleRequested) loadStyle()
+        if (!wasEnabled || themeChanged || lightChanged) style?.let(::applyPalette)
+        if (!wasEnabled || labelsChanged || lightChanged) style?.let(::applyLabels)
+        if (!wasEnabled && renderedStyle) updateVisibility(true)
     }
 
     fun syncCamera() {
@@ -169,7 +170,7 @@ internal class VectorBasemap(
     }
 
     fun retryStyle() {
-        if (enabled && styleNight == null) loadStyle()
+        if (enabled && !styleRequested) loadStyle()
     }
 
     fun destroy() {
@@ -189,48 +190,44 @@ internal class VectorBasemap(
 
     private fun loadStyle() {
         val map = renderer ?: return
-        if (!enabled || styleNight == night) return
+        if (!enabled || styleRequested) return
         val generation = ++styleGeneration
-        styleNight = night
+        styleRequested = true
         style = null
         destinationBuilding = null
         destinationArea = null
         matchedDestination = null
         renderedStyle = false
         updateVisibility(false)
-        val styleName = if (night) "dark" else "liberty"
-        map.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/$styleName")) { loaded ->
+        map.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/liberty")) { loaded ->
             if (generation != styleGeneration) return@setStyle
             // Use vector features at world zoom as well as street zoom.
             loaded.layers.filterIsInstance<RasterLayer>()
                 .forEach { loaded.removeLayer(it.id) }
-            if (night && loaded.getLayer("building") != null) {
-                loaded.addLayerAbove(FillExtrusionLayer("terra-night-buildings", "openmaptiles")
-                    .withSourceLayer("building")
-                    .withFilter(Expression.not(Expression.has("hide_3d")))
-                    .apply { minZoom = DestinationBuildingPolicy.MIN_ZOOM.toFloat() }, "building")
-            }
-            loaded.light?.apply {
-                setAnchor("map")
-                setPosition(Position.fromPosition(1.35f, 305f, if(night)45f else 52f))
-                setColor(if(night)"#d0e3f1" else "#edf6fc")
-                setIntensity(if(night).34f else .43f)
-            }
-            if(night) {
-                val streets=LineLayer("terra-warm-street-lights","openmaptiles")
-                    .withSourceLayer("transportation")
-                    .withFilter(Expression.raw("""["match",["get","class"],["path","primary","secondary","trunk"],true,false]"""))
-                    .withProperties(lineColor("#e5bd79"),lineWidth(1f),lineOpacity(.30f),
-                        lineDasharray(arrayOf(.45f,12f)),lineCap(Property.LINE_CAP_ROUND))
-                    .apply {minZoom=15f}
-                if(loaded.getLayer("building")!=null)loaded.addLayerBelow(streets,"building")
-                else loaded.addLayer(streets)
-            }
+            val streets=LineLayer("terra-warm-street-lights","openmaptiles")
+                .withSourceLayer("transportation")
+                .withFilter(Expression.raw("""["match",["get","class"],["path","primary","secondary","trunk"],true,false]"""))
+                .withProperties(lineColor("#e5bd79"),lineWidth(1f),lineOpacity(.30f),
+                    lineDasharray(arrayOf(.45f,12f)),lineCap(Property.LINE_CAP_ROUND))
+                .apply {minZoom=15f}
+            if(loaded.getLayer("building")!=null)loaded.addLayerBelow(streets,"building")
+            else loaded.addLayer(streets)
+            addTerrainRelief(loaded)
             addPoiLabels(loaded)
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
         }
+    }
+
+    private fun addTerrainRelief(style:Style) {
+        val water=style.layers.filterIsInstance<FillLayer>().firstOrNull {it.sourceLayer=="water"} ?: return
+        val tiles=TileSet("2.2.0","https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png").apply {
+            encoding="terrarium"
+            setMaxZoom(14f)
+        }
+        style.addSource(RasterDemSource("terra-elevation",tiles,256))
+        style.addLayerBelow(HillshadeLayer("terra-relief","terra-elevation").apply {minZoom=8f},water.id)
     }
 
     private fun addPoiLabels(style: Style) {
@@ -251,20 +248,32 @@ internal class VectorBasemap(
 
         style.addLayer(poiLayer("terra-public-poi", Expression.all(publicPlaces,Expression.not(parking)), name))
         style.addLayer(poiLayer("terra-parking", parking, publicName).apply {minZoom=17f})
-        if (styleNight == true) {
-            style.addLayer(poiLayer("terra-other-poi", Expression.not(publicPlaces), name))
-            style.addLayer(poiLayer("terra-transit-poi",
-                Expression.raw("""["in",["get","class"],["literal",["airport","bus","rail"]]]"""), name))
-        }
     }
 
     private fun applyPalette(style: Style) {
         val palette = VectorBasemapPalette.forTheme(theme, night)
+        style.light?.apply {
+            setAnchor("map")
+            setPosition(Position.fromPosition(1.35f,305f,if(night)45f else 52f))
+            setColor(if(night)"#d0e3f1" else "#edf6fc")
+            setIntensity(if(night).58f else .72f)
+        }
         style.layers.forEach { layer ->
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
+                is HillshadeLayer -> if(layer.id=="terra-relief") layer.setProperties(
+                    visibility(if(theme=="EXPEDITION")Property.VISIBLE else Property.NONE),
+                    hillshadeIlluminationAnchor(Property.HILLSHADE_ILLUMINATION_ANCHOR_MAP),
+                    hillshadeIlluminationDirection(305f),
+                    hillshadeExaggeration(if(night).36f else .48f),
+                    hillshadeShadowColor(palette.shadow),
+                    hillshadeHighlightColor(palette.sand),
+                    hillshadeAccentColor(palette.roadEdge)
+                )
                 is FillLayer -> when {
                     layer.sourceLayer == "water" -> layer.setProperties(fillColor(palette.water))
+                    layer.id.contains("sand") || layer.id.contains("beach") ->
+                        layer.setProperties(fillColor(palette.sand))
                     layer.sourceLayer == "transportation" && layer.fillPattern.isNull ->
                         layer.setProperties(fillColor(palette.road))
                     layer.sourceLayer == "landuse" && layer.id !in setOf("landuse_park","landuse_pitch","landuse_track",
@@ -287,15 +296,17 @@ internal class VectorBasemap(
                     )
                 }
                 is LineLayer -> when {
+                    layer.id=="terra-warm-street-lights" ->
+                        layer.setProperties(visibility(if(night)Property.VISIBLE else Property.NONE))
                     layer.id.startsWith("waterway") -> layer.setProperties(lineColor(palette.water))
                     layer.id == "park_outline" -> layer.setProperties(lineColor(palette.green))
                     layer.id == "highway_path" || layer.id.contains("path_pedestrian") ->
-                        layer.setProperties(lineColor(palette.majorRoad))
-                    layer.sourceLayer == "transportation" && layer.id!="terra-warm-street-lights" -> {
+                        layer.setProperties(lineColor(palette.path))
+                    layer.sourceLayer == "transportation" -> {
                         val color = when {
                             layer.id.endsWith("_casing") || layer.id.endsWith("_subtle") -> palette.roadEdge
                             listOf("motorway", "trunk", "primary", "major").any(layer.id::contains) ->
-                                palette.majorRoad
+                                if(night) roadLighting(palette.road,palette.majorRoad) else palette.majorRoad
                             else -> palette.road
                         }
                         layer.setProperties(lineColor(color))
@@ -310,6 +321,9 @@ internal class VectorBasemap(
         }
         applyBuildingColors(style)
     }
+
+    private fun roadLighting(base:Int,light:Int):Int =
+        androidx.core.graphics.ColorUtils.blendARGB(base,light,.56f)
 
     private fun softenedHeight(attribute: String): Expression = Expression.raw(
         """["interpolate",["linear"],["zoom"],
@@ -432,16 +446,22 @@ internal class VectorBasemap(
             matchedDestination = null
             overlayMap.invalidate()
         }
-        if (target == null || target == matchedDestination) return
+        if (target == null || target == matchedDestination || target.category in EventPolicy.categories) return
         lastBuildingQueryAt = SystemClock.uptimeMillis()
         val center = renderer?.projection?.toScreenLocation(LatLng(target.latitude,target.longitude)) ?: return
         if(center.x !in -64f..(overlayMap.width+64f) ||
             center.y !in -64f..(overlayMap.height*1.55f))return
         val source = loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
-        if(target.category=="NATURE") {
-            val parks=if(target.id=="jltpark")listOfNotNull(jltPark)
-                else source.querySourceFeatures(arrayOf("park"),null)
-            destinationArea=DestinationAreaPolicy.find(parks,target.longitude,target.latitude)
+        val category=KitObjectiveCategory.of(target)
+        if(target.category=="NATURE" || category=="park" || category=="beach" || category=="water") {
+            val areas=when {
+                target.id=="jltpark" -> listOfNotNull(jltPark)
+                category=="water" -> source.querySourceFeatures(arrayOf("water"),null)
+                category=="beach" -> source.querySourceFeatures(arrayOf("landcover","park"),
+                    Expression.raw("""["any",["==",["get","class"],"sand"],["==",["get","subclass"],"beach"],["==",["get","class"],"beach"]]"""))
+                else -> source.querySourceFeatures(arrayOf("park"),null)
+            }
+            destinationArea=DestinationAreaPolicy.find(areas,target.longitude,target.latitude)
         } else {
             destinationBuilding=roofs[roofKey(target)] ?: DestinationBuildingPolicy.find(
                 source.querySourceFeatures(arrayOf("building"), null),target.longitude,target.latitude,true
@@ -459,7 +479,7 @@ internal class VectorBasemap(
         style.layers.forEach { layer ->
             when {
                 layer is FillLayer && layer.sourceLayer == "building" ->
-                    layer.setProperties(fillColor(color),fillOutlineColor(color))
+                    layer.setProperties(fillColor(VectorBasemapPalette.forTheme(theme,night).roof),fillOutlineColor(color))
                 layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillExtrusionColor(color))
             }
@@ -472,8 +492,8 @@ internal class VectorBasemap(
                 layer.sourceLayer == "transportation" -> true // One-way arrows.
                 labels == BasemapLabels.NONE -> false
                 layer.id == "terra-public-poi" || layer.id == "terra-parking" ->
-                    labels == BasemapLabels.PUBLIC || styleNight == true || layer.id == "terra-parking"
-                layer.id == "terra-transit-poi" || layer.id == "poi_transit" -> true
+                    labels == BasemapLabels.PUBLIC || night || layer.id == "terra-parking"
+                layer.id == "poi_transit" -> true
                 layer.sourceLayer == "poi" -> labels == BasemapLabels.ALL
                 else -> true
             }
