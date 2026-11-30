@@ -2621,6 +2621,7 @@ class MainActivity : Activity(), SensorEventListener {
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
         val measureBar=LinearLayout(this).apply {
+            contentDescription=ExpeditionWording.measure
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
             visibility=View.GONE
@@ -2872,11 +2873,6 @@ class MainActivity : Activity(), SensorEventListener {
         mapArea.addView(cameraControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)
             .apply {topMargin=dp(8);rightMargin=dp(8)})
         mapChrome.addAll(listOf(headingToggle,cameraControls,journalDrawer))
-        mapArea.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_->
-            val params=measureBar.layoutParams as FrameLayout.LayoutParams
-            val margin=if(mapControlsHidden)dp(58) else maxOf(headingToggle.bottom,cameraControls.bottom,dp(50))+dp(8)
-            if(params.topMargin!=margin)measureBar.layoutParams=params.apply {topMargin=margin}
-        }
         mapControlsToggle=action("⌃").apply {
             textSize=18f
             setTextColor(Color.WHITE)
@@ -4803,7 +4799,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(16),dp(16),dp(16),dp(16))
             background=KitChrome.capsule(theme,false,dp(14).toFloat())
         }
-        panel.addView(label(terms.journal,21,ink).apply {
+        panel.addView(label("My Places",21,ink).apply {
             setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL),Typeface.NORMAL)
         })
         val search=EditText(this).apply {

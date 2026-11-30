@@ -71,6 +71,7 @@ internal class VectorBasemap(
     private var renderedMarineIds=emptyList<String>()
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
+        ["!=",["get","brunnel"],"tunnel"],
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
     private val sampleWater=Runnable {refreshWaterLights()}
 
@@ -252,7 +253,6 @@ internal class VectorBasemap(
             // Use vector features at world zoom as well as street zoom.
             loaded.layers.filterIsInstance<RasterLayer>()
                 .forEach { loaded.removeLayer(it.id) }
-            footpathFilters.clear()
             addStreetAndPathLayers(loaded)
             addWaterLights(loaded)
             addTerrainRelief(loaded)
@@ -286,6 +286,11 @@ internal class VectorBasemap(
             style.addLayer(streets)
             style.addLayer(dotted)
         }
+        style.layers.filterIsInstance<LineLayer>().filter {
+            it.id in setOf("highway_path","road_path_pedestrian","bridge_path_pedestrian")
+        }.forEach {layer->
+            layer.filter?.let {layer.setFilter(Expression.all(it,Expression.not(pathFilter)))}
+        }
         applyFootpaths(style)
     }
 
@@ -298,15 +303,7 @@ internal class VectorBasemap(
     private fun applyFootpaths(style:Style) {
         val dotted=style.getLayer("terra-dotted-paths")
         dotted?.setProperties(visibility(if(footpathsVisible)Property.VISIBLE else Property.NONE))
-        // Keep the source pedestrian streets, trails and steps separately from the dotted overlay.
-        style.layers.filterIsInstance<LineLayer>().filter {it.id=="highway_path"}.forEach {
-            val filter=it.filter
-            if(footpathFilters[it.id]==null && filter!=null)footpathFilters[it.id]=filter
-            footpathFilters[it.id]?.let {original->it.setFilter(Expression.all(original,Expression.not(pathFilter)))}
-        }
     }
-
-    private val footpathFilters=mutableMapOf<String,Expression>()
 
     fun setNightLighting(lighting:NightLighting,fog:Boolean) {
         if(nightLighting==lighting && fogEnabled==fog)return
@@ -372,12 +369,13 @@ internal class VectorBasemap(
         val source=loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
         val camera=lastCamera ?: return
         val center=camera.target ?: return
-        val corner=map.projection.fromScreenLocation(PointF(0f,0f))
-        val other=map.projection.fromScreenLocation(PointF(view.width.toFloat(),view.height.toFloat()))
-        val span=maxOf(kotlin.math.abs(corner.latitude-center.latitude),
-            kotlin.math.abs(corner.longitude-center.longitude),
-            kotlin.math.abs(other.latitude-center.latitude),
-            kotlin.math.abs(other.longitude-center.longitude)).coerceAtMost(.035)
+        val width=view.width.toFloat()
+        val height=view.height.toFloat()
+        val corners=listOf(PointF(0f,0f),PointF(width,0f),PointF(0f,height),PointF(width,height))
+        val span=corners.maxOf {
+            val point=map.projection.fromScreenLocation(it)
+            maxOf(kotlin.math.abs(point.latitude-center.latitude),kotlin.math.abs(point.longitude-center.longitude))
+        }.coerceAtMost(.035)
         val vice=theme=="VICE_CITY"
         val candidates=MarineLights.sample(source.querySourceFeatures(arrayOf("water"),oceanFilter),
             center.latitude,center.longitude,span,if(vice)20 else 12)

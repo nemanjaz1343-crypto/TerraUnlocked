@@ -33,13 +33,14 @@ internal object MarineLights {
     private const val METRES_PER_DEGREE=111_320.0
     private const val LATITUDE_STEP=160.0/METRES_PER_DEGREE
     private const val SHORE_BUFFER=75.0
+    private val variants=listOf("warm","cool","amber")
 
     fun sample(features:List<Feature>, latitude:Double, longitude:Double, span:Double, limit:Int):List<Feature> {
         if(abs(latitude)>75 || abs(longitude)+span>=180 || span<=0.0)return emptyList()
         val ocean=features.flatMap(::polygons).filter {polygon->
             polygon.isNotEmpty() && polygon.all { ring ->
                 ring.size>=4 && ring.first()==ring.last() &&
-                    ring.zipWithNext().none { (a,b)->abs(a.longitude()-b.longitude())>180 }
+                    (1 until ring.size).none {abs(ring[it-1].longitude()-ring[it].longitude())>180}
             }
         }.map {polygon->
             val outer=polygon.first()
@@ -62,11 +63,13 @@ internal object MarineLights {
                 if(ocean.none {part->
                     lon in part.west..part.east && lat in part.south..part.north &&
                         DestinationBuildingPolicy.contains(part.rings,lon,lat) &&
-                        part.rings.all {ring->ring.zipWithNext().all { (a,b)->
-                            distanceToEdge(a,b,lat,lon,lonScale)>SHORE_BUFFER
-                        }}
+                        part.rings.all {ring->
+                            (1 until ring.size).all {index->
+                                farFromEdge(ring[index-1],ring[index],lat,lon,lonScale)
+                            }
+                        }
                 })continue
-                val variant=listOf("warm","cool","amber")[seed/7%3]
+                val variant=variants[seed/7%3]
                 candidates.add(seed to Feature.fromGeometry(Point.fromLngLat(lon,lat),null,"ocean-$row-$column").apply {
                     addStringProperty("sprite","terra-water-$variant")
                 })
@@ -85,13 +88,15 @@ internal object MarineLights {
         else -> emptyList()
     }
 
-    private fun distanceToEdge(a:Point,b:Point,lat:Double,lon:Double,lonScale:Double):Double {
+    private fun farFromEdge(a:Point,b:Point,lat:Double,lon:Double,lonScale:Double):Boolean {
         val x=(a.longitude()-lon)*lonScale
         val y=(a.latitude()-lat)*METRES_PER_DEGREE
         val dx=(b.longitude()-a.longitude())*lonScale
         val dy=(b.latitude()-a.latitude())*METRES_PER_DEGREE
         val length=dx*dx+dy*dy
         val t=if(length==0.0)0.0 else (-(x*dx+y*dy)/length).coerceIn(0.0,1.0)
-        return hypot(x+t*dx,y+t*dy)
+        val east=x+t*dx
+        val north=y+t*dy
+        return east*east+north*north>SHORE_BUFFER*SHORE_BUFFER
     }
 }
