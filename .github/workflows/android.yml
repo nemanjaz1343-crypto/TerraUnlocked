@@ -82,13 +82,6 @@ jobs:
           printf '%s  %s\n' 'bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88' "$archive" | sha256sum -c
           unzip -qo "$archive" -d "$RUNNER_TEMP/terra-build-tools"
           printf 'TERRA_APKSIGNER=%s\n' "$RUNNER_TEMP/terra-build-tools/android-15/apksigner" >> "$GITHUB_ENV"
-      - name: Fetch exact phase-one performance baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh run download 46408219877 -n terra-verified-signed-candidate --dir "$RUNNER_TEMP/terra-phase-one"
-          echo "TERRA_RENDER_BASELINE=$RUNNER_TEMP/terra-phase-one/TerraUnlocked-v0.5.18.apk" >> "$GITHUB_ENV"
       - name: Enable KVM
         run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Verify fresh install and in-place update

@@ -86,6 +86,14 @@ class TerraArchive(private val context:Context) {
             zip.putNextEntry(ZipEntry("anchors.json"))
             zip.write(anchors.toString().toByteArray(Charsets.UTF_8))
             zip.closeEntry()
+            val display=context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+            val lighting=JSONObject()
+            for(key in listOf(NightLighting.MASTER,NightLighting.WINDOWS,NightLighting.WATER,NightLighting.STREETS)) {
+                lighting.put(key,display.getBoolean(key,true))
+            }
+            zip.putNextEntry(ZipEntry("night_lighting.json"))
+            zip.write(lighting.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
             val names=FieldNotes(context).load().flatMap {
                 it.attachments + (if(it.kind=="PHOTO"||it.kind=="VOICE") listOf(it.body) else emptyList())
             }.distinct()
@@ -240,6 +248,7 @@ class TerraArchive(private val context:Context) {
         val entryNames=HashSet<String>()
         var entryCount=0
         var anchors:JSONObject?=null
+        var lighting:JSONObject?=null
         var journey:JSONObject?=null
         var objectiveState:JSONObject?=null
         var globalObjectives:String?=null
@@ -252,6 +261,8 @@ class TerraArchive(private val context:Context) {
                 }
                 if(name=="anchors.json") {
                     anchors=JSONObject(boundedText(zip,100_000L))
+                } else if(name=="night_lighting.json") {
+                    lighting=JSONObject(boundedText(zip,2048L))
                 } else if(name=="journey.json") {
                     journey=JSONObject(boundedText(zip,100_000L))
                 } else if(name=="global_objectives.json") {
@@ -342,6 +353,14 @@ class TerraArchive(private val context:Context) {
                 .map{it.id}.toSet()
             JourneyStore(context).save(ids,valid,
                 plan.optBoolean("enabled",false),durable=true)
+        }
+        lighting?.let {values->
+            val editor=context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
+            for(key in listOf(NightLighting.MASTER,NightLighting.WINDOWS,NightLighting.WATER,NightLighting.STREETS)) {
+                val value=values.opt(key)
+                if(value is Boolean)editor.putBoolean(key,value)
+            }
+            check(editor.commit()) {"Could not persist restored night lighting"}
         }
         } finally {stageDir.deleteRecursively()}
     }

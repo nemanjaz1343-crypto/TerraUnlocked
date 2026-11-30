@@ -2872,6 +2872,11 @@ class MainActivity : Activity(), SensorEventListener {
         mapArea.addView(cameraControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)
             .apply {topMargin=dp(8);rightMargin=dp(8)})
         mapChrome.addAll(listOf(headingToggle,cameraControls,journalDrawer))
+        mapArea.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_->
+            val params=measureBar.layoutParams as FrameLayout.LayoutParams
+            val margin=if(mapControlsHidden)dp(58) else maxOf(headingToggle.bottom,cameraControls.bottom,dp(50))+dp(8)
+            if(params.topMargin!=margin)measureBar.layoutParams=params.apply {topMargin=margin}
+        }
         mapControlsToggle=action("⌃").apply {
             textSize=18f
             setTextColor(Color.WHITE)
@@ -4405,6 +4410,7 @@ class MainActivity : Activity(), SensorEventListener {
         ExpeditionThemes.select(this,id)
         updateMapAttribution()
         styleCameraButtons()
+        updateMapChrome()
         window.statusBarColor=ExpeditionThemes.current.dark
         window.navigationBarColor=ExpeditionThemes.current.dark
         status.setBackgroundColor(ExpeditionThemes.current.dark)
@@ -6112,9 +6118,9 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
-        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
         vectorBasemap?.setNightLighting(NightLighting.read(
-            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)),fogEnabled)
+            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)),fogEnabled && fogOverlay.opacity>0)
+        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
     }
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
@@ -6723,6 +6729,7 @@ class MainActivity : Activity(), SensorEventListener {
                             showStrength(value)
                             getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
                                 .edit().putInt("fog_strength",value).apply()
+                            updateVectorBasemap()
                             map.invalidate()
                         }
                         override fun onStartTrackingTouch(bar:SeekBar?) {}

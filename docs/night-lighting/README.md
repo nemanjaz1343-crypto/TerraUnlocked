@@ -1,0 +1,7 @@
+# TERRA v0.5.21 night lighting
+
+- MapLibre shades existing building extrusions vertically using its native directional light and building height metadata. Water and sand use real feature fills and short, softly blurred edges. Shore color is illustrative. The package contains no bathymetry.
+- Street accents use the existing MapLibre accent layer on major streets at z15 and above. The switch hides this layer while keeping roads visible.
+- Decorative water sprites use the three kit PNGs. SVG originals are under `lights/`. Positions use a stable geographic grid, matching loaded ocean polygons and excluding their holes and a 75 m perimeter. Sampling waits for the camera to settle. The effect is available at z13–17.5, at pitch up to 25°, with fog off. The cap is 12 lights for Vice City and six for Expedition.
+- Building windows are disabled. MapLibre's native extrusion pattern shader feeds the same opaque sprite to roofs and walls. The pattern also takes precedence over the building color, so applying the kit would cover roofs with windows and change building grading. The six PNG prototypes and editable SVG masters are under `patterns/`. There is no production facade overlay.
+- The signed upgrade workflow uses GitHub release v0.5.20 as its exact baseline. The performance run compares the previous APK, grading only, street accents, water lights, both effects and master off again. It produces a JSON summary of three runs per configuration. The debug emulator test captures actual application windows in both themes and time modes.
