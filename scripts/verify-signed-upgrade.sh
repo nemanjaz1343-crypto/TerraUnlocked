@@ -14,14 +14,14 @@ curl --fail --silent --show-error --location --retry 3 --max-time 90 \
 printf '%s  %s\n' 'f18a0e5cd5aa459b03f145fca303d3363526d79d2eb9adb3e73ff54846755f18' "$work/previous.apk" | sha256sum -c
 
 die() { echo "::error::$*" >&2; exit 1; }
-signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-[[ -x "$signer" ]] || die "Android apksigner was not found"
+signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+[[ -x "$signer" ]] || die "Android 35 build tools are required for APK verification"
 echo "Signing tool: ${signer##*/build-tools/}"
 find app/build/outputs/apk -type f -name '*.apk' -print
 [[ -f "$candidate" ]] || die "Expected signed app APK is missing"
 cert() {
   "$signer" verify --print-certs "$1" |
-    awk 'tolower($0) ~ /signer #1 certificate sha-256 digest/ {print $NF}'
+    awk 'tolower($0) ~ /certificate sha-256 digest:/ && length($NF)==64 {print $NF}'
 }
 previous_cert=$(cert "$work/previous.apk") || die "Previous APK verification failed"
 [[ -n "$previous_cert" ]] || die "Previous certificate digest was not reported"
