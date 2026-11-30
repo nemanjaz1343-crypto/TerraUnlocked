@@ -1,0 +1,55 @@
+name: Publish verified TERRA v0.5.21
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-terra-0521.yml'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the verified signed Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.5.21
+          apk=TerraUnlocked-v0.5.21.apk
+          target=b62e7fcc338661c337e524a448c2abb66b4a672a
+          digest=31ffedbef6d9f53bdc2d1d123c5e94484d24afad9840c3f24d7597afa27d4b8f
+          api="https://api.github.com/repos/$GH_REPO/releases/latest"
+          latest=$(curl -fLsS "$api" | jq -r '.tag_name')
+          [[ "$latest" == v0.5.20 || "$latest" == "$tag" ]]
+          cd "$RUNNER_TEMP"
+          gh run download 46466912644 --name terra-verified-signed-candidate
+          printf '%s  %s\n' "$digest" "$apk" | sha256sum -c
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$apk" --draft --target "$target" \
+              --title 'TERRA v0.5.21' \
+              --notes 'MapLibre night palettes and lighting controls, a clearer map interface and a terrain-anchored GPS marker. Signed Android upgrade from v0.5.20 and clean installation verified on an API 35 emulator. Physical-device verification pending.'
+          fi
+          [[ "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" == "$target" ]]
+          if [[ "$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$apk\") | .name")" == '' ]]; then
+            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]
+            gh release upload "$tag" "$apk"
+          fi
+          mkdir draft-verification
+          gh release download "$tag" -p "$apk" -D draft-verification
+          cmp "$apk" "draft-verification/$apk"
+          gh release edit "$tag" --draft=false --latest
+          for attempt in {1..12}; do
+            curl -fLsS -H 'Cache-Control: no-cache' "$api" > latest.json
+            [[ "$(jq -r '.tag_name' latest.json)" == "$tag" ]] && break
+            sleep 5
+          done
+          [[ "$(jq -r '.tag_name' latest.json)" == "$tag" ]]
+          url=$(jq -er --arg name "$apk" '.assets[] | select(.name == $name and .state == "uploaded") | .browser_download_url' latest.json)
+          curl -fLsS --retry 3 "$url" -o public.apk
+          cmp "$apk" public.apk
+          printf 'Verified %s and public download %s\n' "$tag" "$url"

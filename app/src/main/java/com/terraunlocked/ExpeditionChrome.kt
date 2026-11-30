@@ -313,16 +313,16 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
             }
             if(slot==5)
                 ExpeditionArt.rule(c,3*d+slot*step,11*d,3*d+slot*step,h-10*d,ExpeditionArt.muted,.45f*d)
-            ExpeditionArt.icon(c,icons[i],x,h*.36f,21*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else ExpeditionThemes.current.secondary)
+            ExpeditionArt.icon(c,icons[i],x,h*.36f,19*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else ExpeditionThemes.current.secondary)
             if(i==0 && gpsSearching){
                 // Two widening radar rings show that Android has not delivered its first fix.
                 val ring=Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style=Paint.Style.STROKE;strokeWidth=1.2f*d
                     color=Color.argb(((1f-scanPhase)*210).toInt(),230,193,107)
                 }
-                c.drawCircle(x,17*d,(10f+10f*scanPhase)*d,ring)
+                c.drawCircle(x,h*.36f,(10f+10f*scanPhase)*d,ring)
                 ring.alpha=((scanPhase)*135).toInt()
-                c.drawCircle(x,17*d,(10f+10f*((scanPhase+0.5f)%1f))*d,ring)
+                c.drawCircle(x,h*.36f,(10f+10f*((scanPhase+0.5f)%1f))*d,ring)
             }
             ExpeditionArt.label(c,if(i==0 && gpsSearching)"GPS…" else if(i==0 && trackingActive)"STOP" else labels[i],x,h-8*d,8.5f*d,if(i==selected)ExpeditionArt.light else ExpeditionThemes.current.secondary,false,.2f*d)
             if(i==0 && trackingActive){

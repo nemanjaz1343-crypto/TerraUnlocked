@@ -137,6 +137,124 @@ class DesignKitReviewInstrumentedTest {
         }
     }
 
+    @Test fun nightLightingScenesAndSwitches() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val app=inst.targetContext
+        val output=InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+            ?.let(::File) ?: File(app.getExternalFilesDir(null) ?: app.filesDir,"design-review")
+        output.mkdirs()
+        app.getSharedPreferences("terra_first_run_v1",0).edit().putBoolean("seen",true).commit()
+        app.getSharedPreferences("terra_updates",0).edit().putLong("last_check",System.currentTimeMillis()).commit()
+        val prefs=app.getSharedPreferences("terra_display_options_v1",0)
+        val originalTheme=ExpeditionThemes.current.id
+        val originalPrefs=prefs.all
+        val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val type=MainActivity::class.java
+        fun field(name:String)=type.getDeclaredField(name).apply {isAccessible=true}
+        val map=field("map").get(activity) as FreeRotationMapView
+        val basemap=field("vectorBasemap").get(activity) as VectorBasemap
+        val fog=field("fogOverlay").get(activity) as DiscoveryFogOverlay
+        val moveTheme=type.getDeclaredMethod("applyKitTheme",String::class.java).apply {isAccessible=true}
+        val adaptive=type.getDeclaredMethod("applyAdaptiveMapStyle",Boolean::class.javaPrimitiveType)
+            .apply {isAccessible=true}
+        fun style():org.maplibre.android.maps.Style {
+            val field=VectorBasemap::class.java.getDeclaredField("style").apply {isAccessible=true}
+            return field.get(basemap) as org.maplibre.android.maps.Style
+        }
+        fun layerVisible(id:String)=style().getLayer(id)?.visibility?.value=="visible"
+        fun waitFor(check:()->Boolean):Boolean {
+            var ready=false
+            for(attempt in 1..85) {
+                SystemClock.sleep(300)
+                inst.runOnMainSync {ready=check()}
+                if(ready)break
+            }
+            return ready
+        }
+        try {
+            for(theme in listOf("VICE_CITY","EXPEDITION")) {
+                inst.runOnMainSync {
+                    val center=if(theme=="VICE_CITY")GeoPoint(25.0794,55.1320) else GeoPoint(25.1097,56.3613)
+                    moveTheme.invoke(activity,theme)
+                    map.controller.setCenter(center)
+                    map.controller.setZoom(16.45)
+                    map.setMapOrientation(18f,false)
+                    field("fogEnabled").setBoolean(activity,false)
+                    fog.fogVisible=false
+                    fog.currentPosition=if(theme=="VICE_CITY")GeoPoint(25.0790,55.1346)
+                        else GeoPoint(25.1108,56.3588)
+                    basemap.setPitch(22.0)
+                    map.invalidate()
+                }
+                assertTrue("Vector map readiness for $theme",waitFor {basemap.isAvailable()})
+                for(night in listOf(false,true)) {
+                    inst.runOnMainSync {
+                        prefs.edit().putString("map_light",if(night)"NIGHT" else "DAY").apply()
+                        adaptive.invoke(activity,true)
+                    }
+                    for((name,lighting) in listOf(
+                        "off" to NightLighting(master=false),
+                        "streets" to NightLighting(water=false,windows=false),
+                        "water" to NightLighting(streets=false,windows=false),
+                        "on" to NightLighting(windows=false)
+                    )) {
+                        if(!night && name!="off" && name!="on")continue
+                        inst.runOnMainSync {
+                            prefs.edit().putBoolean(NightLighting.MASTER,lighting.master)
+                                .putBoolean(NightLighting.WATER,lighting.water)
+                                .putBoolean(NightLighting.STREETS,lighting.streets)
+                                .putBoolean(NightLighting.WINDOWS,lighting.windows).apply()
+                            adaptive.invoke(activity,true)
+                            assertEquals(night && lighting.master && lighting.streets,
+                                layerVisible("terra-warm-street-lights"))
+                        }
+                        if(night && lighting.water && lighting.master) {
+                            assertTrue("Loaded coastal geometry should place decorative water sprites for $theme",
+                                waitFor {layerVisible("terra-decorative-water-lights")})
+                        } else {
+                            inst.runOnMainSync {assertFalse(layerVisible("terra-decorative-water-lights"))}
+                        }
+                        SystemClock.sleep(650)
+                        capture(inst,activity,output,"lighting-${theme.lowercase()}-${if(night)"night" else "day"}-$name")
+                    }
+                }
+            }
+            inst.runOnMainSync {
+                basemap.setFootpathsVisible(false)
+                assertFalse(layerVisible("terra-dotted-paths"))
+                basemap.setFootpathsVisible(true)
+                assertTrue(layerVisible("terra-dotted-paths"))
+                basemap.setNightLighting(NightLighting(),true)
+                assertFalse(layerVisible("terra-decorative-water-lights"))
+                basemap.setPitch(46.0)
+                map.controller.setZoom(map.maxZoomLevel ?: 22.0)
+                map.setMapOrientation(42f,false)
+                map.invalidate()
+            }
+            SystemClock.sleep(650)
+            inst.runOnMainSync {
+                fog.fogVisible=true
+                map.controller.setZoom(16.0)
+                map.invalidate()
+            }
+            capture(inst,activity,output,"lighting-fast-zoom-out")
+        } finally {
+            inst.runOnMainSync {
+                prefs.edit().apply {
+                    val previously=originalPrefs["map_light"] as? String
+                    if(previously==null)remove("map_light") else putString("map_light",previously)
+                    for(key in listOf(NightLighting.MASTER,NightLighting.WATER,NightLighting.STREETS,NightLighting.WINDOWS)) {
+                        val saved=originalPrefs[key] as? Boolean
+                        if(saved==null)remove(key) else putBoolean(key,saved)
+                    }
+                }.apply()
+                ExpeditionThemes.select(app,originalTheme)
+                activity.finish()
+            }
+        }
+    }
+
     private fun capture(inst:android.app.Instrumentation,activity:MainActivity,output:File,name:String) {
         val finished=CountDownLatch(1)
         lateinit var bitmap:Bitmap

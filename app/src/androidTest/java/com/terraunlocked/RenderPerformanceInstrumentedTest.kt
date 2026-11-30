@@ -44,7 +44,8 @@ class RenderPerformanceInstrumentedTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("terraRenderBench")=="true")
         val context=inst.targetContext
         val version=context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty()
-        val center=GeoPoint(25.0690,55.1419)
+        val nightBench=InstrumentationRegistry.getArguments().getString("terraNightBench")=="true"
+        val center=if(nightBench)GeoPoint(25.0794,55.1320) else GeoPoint(25.0690,55.1419)
         prefs(context,"terra_first_run_v1").edit().putBoolean("seen",true).commit()
         prefs(context,"terra_updates").edit().putLong("last_check",System.currentTimeMillis()).commit()
         prefs(context,"terra_map_view_v1").edit().putString("lat",center.latitude.toString())
@@ -87,6 +88,42 @@ class RenderPerformanceInstrumentedTest {
                 }
             }
             assertTrue("MapLibre style must load on both builds before comparative measurement",ready)
+            if(nightBench) {
+                inst.runOnMainSync {
+                    field("fogEnabled").setBoolean(activity,false)
+                    fog.fogVisible=false
+                    basemap.setPitch(22.0)
+                }
+                val lightingClass=runCatching {Class.forName("com.terraunlocked.NightLighting",
+                    false,basemap.javaClass.classLoader)}.getOrNull()
+                val booleans=Boolean::class.javaPrimitiveType!!
+                val setLighting=lightingClass?.let {
+                    basemap.javaClass.getDeclaredMethod("setNightLighting",it,booleans)
+                }
+                val constructor=lightingClass?.getDeclaredConstructor(booleans,booleans,booleans,booleans)
+                val cases=if(setLighting==null)listOf(Triple("previous",true,true))
+                    else listOf(Triple("grading",false,false),Triple("streets",false,true),
+                        Triple("water",true,false),Triple("ambient",true,true),Triple("off_again",false,false))
+                drive(activity,map,center,null,"warmup",version,true)
+                for((name,water,streets) in cases) {
+                    inst.runOnMainSync {
+                        if(setLighting!=null) {
+                            prefs(context,"terra_display_options_v1").edit()
+                                .putBoolean("night_ambient_enabled",water || streets)
+                                .putBoolean("night_building_windows",false)
+                                .putBoolean("night_water_lights",water)
+                                .putBoolean("night_street_accents",streets).apply()
+                            setLighting.invoke(basemap,constructor?.newInstance(water || streets,false,water,streets),false)
+                        }
+                    }
+                    SystemClock.sleep(900)
+                    repeat(3) {run->
+                        drive(activity,map,center,activity.window,"${name}_${run+1}",version,true)
+                        SystemClock.sleep(500)
+                    }
+                }
+                return
+            }
             inst.runOnMainSync {selects.invoke(activity,pin)}
             // Warm the exact trajectory before either version records samples.
             drive(activity,map,center,null,"warmup",version)
@@ -128,7 +165,7 @@ class RenderPerformanceInstrumentedTest {
     }
 
     private fun drive(activity:MainActivity,map:FreeRotationMapView,center:GeoPoint,
-        window:Window?,probe:String,version:String) {
+        window:Window?,probe:String,version:String,zoomAndIdle:Boolean=false) {
         val samples=ArrayList<Frame>()
         var dropped=0
         val worker=HandlerThread("terra-metrics").apply {start()}
@@ -168,9 +205,12 @@ class RenderPerformanceInstrumentedTest {
                 }
                 val elapsed=(nanos-started).coerceAtLeast(0)
                 val phase=2*Math.PI*(elapsed.coerceAtMost(duration)/duration.toDouble())
-                map.controller.setCenter(GeoPoint(center.latitude+.00135*sin(phase),center.longitude-.00125*sin(phase*2)))
-                map.setMapOrientation((26+17*cos(phase)).toFloat(),false)
-                map.invalidate()
+                if(!zoomAndIdle || elapsed<3_400_000_000L) {
+                    map.controller.setCenter(GeoPoint(center.latitude+.00135*sin(phase),center.longitude-.00125*sin(phase*2)))
+                    map.setMapOrientation((26+17*cos(phase)).toFloat(),false)
+                    if(zoomAndIdle)map.controller.setZoom(16.5+.32*cos(phase))
+                    map.invalidate()
+                }
                 steps++
                 if(elapsed<duration)Choreographer.getInstance().postFrameCallback(this)
                 else {
