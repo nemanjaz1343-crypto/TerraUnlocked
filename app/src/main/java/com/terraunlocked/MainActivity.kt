@@ -71,7 +71,7 @@ class MainActivity : Activity(), SensorEventListener {
             it.visibility=if(mapControlsHidden)View.GONE else View.VISIBLE
         }
         mapControlsToggle?.apply {
-            text=if(mapControlsHidden)"⌄" else "⌃"
+            text=if(mapControlsHidden)"⌃" else "⌄"
             contentDescription=if(mapControlsHidden)"Show map controls" else "Hide map controls"
             background=KitChrome.capsule(ExpeditionThemes.current,false,dp(9).toFloat())
         }
@@ -511,7 +511,6 @@ class MainActivity : Activity(), SensorEventListener {
                 showEventDetails(active,(selected+1)%active.size,point)
             }
         }
-        button("CLOSE"){popup.dismiss()}
         info.addView(label("INFO",9,sage))
         fun detail(name:String,value:String){
             info.addView(label(name,9,sage).apply{setPadding(0,dp(4),0,0)})
@@ -2900,7 +2899,7 @@ class MainActivity : Activity(), SensorEventListener {
         mapArea.addView(cameraControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)
             .apply {topMargin=dp(8);rightMargin=dp(8)})
         mapChrome.add(journalDrawer)
-        mapControlsToggle=action("⌃").apply {
+        mapControlsToggle=action("⌄").apply {
             textSize=18f
             setTextColor(Color.WHITE)
             setOnClickListener {
@@ -2909,7 +2908,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }.also {
             mapArea.addView(it,FrameLayout.LayoutParams(dp(44),dp(44),
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {topMargin=dp(8)})
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {bottomMargin=dp(8)})
         }
         updateHeadingLockUi()
         root.addView(mapArea,LinearLayout.LayoutParams(-1,0,1f))
@@ -4558,12 +4557,6 @@ class MainActivity : Activity(), SensorEventListener {
             background=null
             setOnClickListener {openDetails()}
         },LinearLayout.LayoutParams(dp(44),dp(44)))
-        body.addView(action("×").apply {
-            contentDescription="Clear selected place"
-            textSize=16f
-            background=null
-            setOnClickListener {closeHologramCard(false)}
-        },LinearLayout.LayoutParams(dp(44),dp(44)))
         hostObjectiveCard(body)
     }
 
@@ -4576,14 +4569,38 @@ class MainActivity : Activity(), SensorEventListener {
         val saved=o.id.startsWith("saved_")
         val stopIndex=(if(mode=="JOURNEY_PLAN")journeyDraft else journeyStore.ids()).indexOf(o.id)
         val completed=objectiveStore.completed(o.id)
-        val body=LinearLayout(this).apply {
+        // One rounded background; measure against the map, keeping the action
+        // row fully visible while longer information can scroll naturally.
+        val body=object:LinearLayout(this) {
+            override fun onMeasure(w:Int,h:Int) {
+                val maximum=minOf((map.height-dp(24)).coerceAtLeast(1),
+                    (map.height*.84f).toInt().coerceAtLeast(1),dp(560))
+                val cap=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)maximum
+                    else minOf(maximum,View.MeasureSpec.getSize(h))
+                super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(15),dp(8),dp(15),dp(12))
+            setPadding(dp(12),dp(8),dp(12),dp(12))
             background=KitChrome.capsule(palette,false,dp(12).toFloat())
-            foreground=HologramCorners(resources.displayMetrics.density,palette.accent)
+            foreground=null
+            clipChildren=true
+            clipToPadding=true
             isClickable=true
             visibility=View.INVISIBLE
         }
+        val info=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(0,0,dp(3),dp(4))
+        }
+        val roll=ScrollView(this).apply {
+            addView(info,android.widget.FrameLayout.LayoutParams(-1,-2))
+            isFillViewport=false
+            isVerticalScrollBarEnabled=true
+            overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            contentDescription="Place information"
+        }
+        body.addView(roll,LinearLayout.LayoutParams(-1,-2,1f))
         val header=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         val statusLabel=label("",10,palette.accent).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
         fun updateCardStatus() {
@@ -4594,12 +4611,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
         updateCardStatus()
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
-        header.minimumHeight=dp(28)
-        body.addView(header)
-        body.addView(label(o.name,18,palette.light).apply {
+        header.minimumHeight=dp(26)
+        info.addView(header)
+        info.addView(label(o.name,18,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            maxLines=2
-            ellipsize=android.text.TextUtils.TruncateAt.END
+            setPadding(0,0,0,dp(6))
         })
         val district=when(o.id){
             "almas","jltpark"->"Jumeirah Lakes Towers"
@@ -4616,17 +4632,6 @@ class MainActivity : Activity(), SensorEventListener {
             if(result[0]<1000f)"${result[0].toInt()} m"
             else "%.1f km".format(java.util.Locale.US,result[0]/1000f)
         }
-        val info=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(0,0,dp(7),dp(4))
-        }
-        val roll=object:android.widget.ScrollView(this) {
-            override fun onMeasure(w:Int,h:Int) {
-                val cap=minOf((map.height*.34f).toInt(),dp(210),map.height-dp(190)).coerceAtLeast(dp(32))
-                super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
-            }
-        }.apply {addView(info);isFillViewport=false}
-        body.addView(roll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8)})
         info.addView(districtLabel)
         distance?.let {info.addView(label("Distance  "+it,12,palette.light))}
         info.addView(label("Check-in  ·  Within 100 m + photo",11,palette.accent))
@@ -4635,7 +4640,6 @@ class MainActivity : Activity(), SensorEventListener {
         })
         val expandedInfo=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            visibility=View.GONE
         }
         val coordinates=String.format(java.util.Locale.US,"%.5f, %.5f",o.latitude,o.longitude)
         expandedInfo.addView(label(coordinates,11,palette.muted))
@@ -4676,7 +4680,6 @@ class MainActivity : Activity(), SensorEventListener {
             val options=buildList {
                 if(primaryIsPhoto)add(5 to "Deactivate")
                 else if(!completed)add(6 to "Photo + Complete")
-                add(7 to if(expandedInfo.visibility==View.VISIBLE)"Hide details" else "More details")
                 add(1 to if(stopIndex>=0)"Remove from "+terms.journey else "Add to "+terms.journey)
                 add(2 to terms.journeyHeading)
                 if(saved)add(3 to "Move pin")
@@ -4686,11 +4689,6 @@ class MainActivity : Activity(), SensorEventListener {
                 when(id){
                     5->toggleActive()
                     6->photoAction()
-                    7->{
-                        val expand=expandedInfo.visibility!=View.VISIBLE
-                        expandedInfo.visibility=if(expand)View.VISIBLE else View.GONE
-                        if(expand)roll.post {roll.smoothScrollTo(0,expandedInfo.top)}
-                    }
                     1->{
                         val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
                         status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
@@ -4723,12 +4721,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
         actions.addView(more,LinearLayout.LayoutParams(dp(44),dp(44)).apply {leftMargin=dp(5)})
         body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
-        body.addView(label("×  Close",11,palette.muted).apply {
-            gravity=Gravity.END or Gravity.CENTER_VERTICAL
-            minimumHeight=dp(32)
-            contentDescription="Close location details"
-            setOnClickListener {closeHologramCard(false)}
-        },LinearLayout.LayoutParams(-1,-2))
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
@@ -4792,7 +4784,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val scroll=ScrollView(this).apply {
             background=KitChrome.capsule(theme,false,dp(13).toFloat())
-            foreground=HologramCorners(resources.displayMetrics.density,theme.accent)
+            clipToOutline=true
             addView(rows)
         }
         val popup=PopupWindow(scroll,minOf(dp(218),map.width-dp(16)).coerceAtLeast(1),
@@ -5317,52 +5309,85 @@ class MainActivity : Activity(), SensorEventListener {
      * LOCATE is separate from TRACK. A one-shot permission only centres the
      * camera; it never adds any visited territory or starts background GPS.
      */
-    private fun locateOnce() {
+    private var locateGeneration=0
+    private var locateToken:com.google.android.gms.tasks.CancellationTokenSource?=null
+    private var locateSources:PlatformLocationSources?=null
+    private var locateTimeout:Runnable?=null
+
+    private fun cancelLocate() {
+        locateGeneration++
+        locateToken?.cancel();locateToken=null
+        locateSources?.stop();locateSources=null
+        locateTimeout?.let{handler.removeCallbacks(it)}
+        locateTimeout=null
+    }
+
+    private fun locateOnce(recenter:Boolean=true) {
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=
             PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+            if(recenter)requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION),14)
             return
         }
-        status.text="LOCATE / SEARCHING FOR POSITION"
-        try {
-            val token=com.google.android.gms.tasks.CancellationTokenSource()
-            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,token.token)
-                .addOnSuccessListener {fix->
-                    if(isFinishing || isDestroyed)return@addOnSuccessListener
-                    val age=if(fix!=null)
-                        (android.os.SystemClock.elapsedRealtimeNanos()-
-                            fix.elapsedRealtimeNanos)/1000000L else Long.MAX_VALUE
-                    val now=System.currentTimeMillis()
-                    val measuredAt=now-age.coerceIn(0L,120000L)
-                    if(fix!=null && fix.hasAccuracy() &&
-                        GpsDisplayPolicy.validCoordinate(fix.latitude,fix.longitude) &&
-                        age in 0..25000L && GpsDisplayPolicy.accepts(false,fix.accuracy,
-                            measuredAt,now,lastKnownFixTime)) {
-                        fogOverlay.currentPosition=GeoPoint(fix.latitude,fix.longitude)
-                        fogOverlay.positionAccuracy=fix.accuracy
-                        followUser=true
-                        lastKnownFixTime=measuredAt
-                        getSharedPreferences("terra_last_fix",Context.MODE_PRIVATE).edit()
-                            .putLong("time",measuredAt)
-                            .putLong("latBits",java.lang.Double.doubleToRawLongBits(fix.latitude))
-                            .putLong("lonBits",java.lang.Double.doubleToRawLongBits(fix.longitude))
-                            .putFloat("accuracy",fix.accuracy).apply()
-                        val next=LocateZoomPolicy.next(map.zoomLevelDouble,
-                            map.maxZoomLevel.toDouble())
-                        map.controller.setZoom(next)
-                        map.controller.animateTo(fogOverlay.currentPosition)
-                        status.text="LOCATE / POSITION FOUND / ZOOM %.1f / NOT RECORDING"
-                            .format(java.util.Locale.US,next)
-                        refresh()
-                    } else status.text="LOCATE / NO FRESH FIX / TRY OUTDOORS"
-                }
-                .addOnFailureListener {error->
-                    if(!isFinishing)status.text="LOCATE / UNAVAILABLE / CHECK LOCATION SERVICES"
-                }
-        } catch(error:SecurityException) {
-            status.text="LOCATE / PERMISSION REVOKED"
+        val manager=getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+        val enabled=runCatching {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+        if(!enabled) {
+            if(recenter) {
+                status.text="LOCATE / ENABLE PHONE LOCATION"
+                startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            }
+            return
         }
+        cancelLocate()
+        val generation=locateGeneration
+        if(recenter)status.text="LOCATE / SEARCHING FOR POSITION"
+        fun accept(fix:android.location.Location?) {
+            if(generation!=locateGeneration || !mapResumed || isFinishing || isDestroyed ||
+                fix==null || !fix.hasAccuracy())return
+            val age=(android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1000000L
+            val now=System.currentTimeMillis()
+            val measuredAt=now-age.coerceIn(0L,120000L)
+            if(age !in 0L..25000L || !GpsDisplayPolicy.validCoordinate(fix.latitude,fix.longitude) ||
+                !GpsDisplayPolicy.accepts(false,fix.accuracy,measuredAt,now,lastKnownFixTime))return
+            cancelLocate()
+            val position=GeoPoint(fix.latitude,fix.longitude)
+            fogOverlay.currentPosition=position
+            fogOverlay.positionAccuracy=fix.accuracy
+            lastKnownFixTime=measuredAt
+            getSharedPreferences("terra_last_fix",Context.MODE_PRIVATE).edit()
+                .putLong("time",measuredAt)
+                .putLong("latBits",java.lang.Double.doubleToRawLongBits(fix.latitude))
+                .putLong("lonBits",java.lang.Double.doubleToRawLongBits(fix.longitude))
+                .putFloat("accuracy",fix.accuracy).apply()
+            if(recenter && followUser && !MapTouchPolicy.drawsWithRawTouch(mode)) {
+                val next=LocateZoomPolicy.next(map.zoomLevelDouble,map.maxZoomLevel.toDouble())
+                map.controller.setZoom(next)
+                map.controller.animateTo(position)
+            }
+            if(!tracking)status.text="POSITION FOUND / ±"+fix.accuracy.toInt()+"m / NOT RECORDING"
+            refresh()
+        }
+        // Fused and direct GNSS run concurrently for a bounded foreground
+        // acquisition. Network-only estimates must not unlock exploration.
+        locateSources=PlatformLocationSources(this,{fix,source->
+            if(source=="GNSS")accept(fix)
+        },{})
+        locateSources?.start()
+        val token=com.google.android.gms.tasks.CancellationTokenSource()
+        locateToken=token
+        try {
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,token.token)
+                .addOnSuccessListener {fix->accept(fix)}
+        } catch(_:SecurityException) {}
+        locateTimeout=Runnable {
+            if(generation==locateGeneration) {
+                cancelLocate()
+                if(recenter)status.text="LOCATE / NO PRECISE FIX / CHECK OPEN SKY"
+            }
+        }.also {handler.postDelayed(it,25000L)}
     }
 
     private fun showDiscoveryProfile() {
@@ -7339,6 +7364,7 @@ class MainActivity : Activity(), SensorEventListener {
             showLocationPermissionHelp()
             return
         }
+        cancelLocate()
         tracking=true
         lastVerifiedGpsElapsed=android.os.SystemClock.elapsedRealtime()
         expeditionBottom?.trackingActive=true
@@ -7408,7 +7434,7 @@ class MainActivity : Activity(), SensorEventListener {
             else showLocationPermissionHelp()
         }
         if (code==14) {
-            if(grants.isNotEmpty() && grants[0]==PackageManager.PERMISSION_GRANTED)
+            if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)
                 locateOnce()
             else showLocationPermissionHelp()
         }
@@ -7503,6 +7529,9 @@ class MainActivity : Activity(), SensorEventListener {
         if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(trackingReceiver,filter,Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(trackingReceiver,filter)
         receiverRegistered=true
+        if(!tracking && fixAge>25000L &&
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)
+            locateOnce(recenter=false)
         sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
             sensors.registerListener(this,it,SensorManager.SENSOR_DELAY_GAME)
         }
@@ -7516,7 +7545,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if(measure)toggleRuler(false)
-        else if(hologramCard!=null)closeHologramCard()
+        else if(hologramCard!=null)closeHologramCard(false)
         else if(mapControlsHidden) {
             mapControlsHidden=false
             updateMapChrome()
@@ -7525,6 +7554,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onPause() {
         mapResumed=false
+        cancelLocate()
         saveMapPitch()
         northAnimation?.cancel()
         lastHeadingRotationAt=0L
