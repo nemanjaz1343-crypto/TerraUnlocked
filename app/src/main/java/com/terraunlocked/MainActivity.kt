@@ -141,7 +141,40 @@ class MainActivity : Activity(), SensorEventListener {
     private var selectedEventGroup:Pair<GeoPoint,List<TerraEvent>>?=null
     private val designKitArt by lazy {KitObjectiveArtwork(this)}
     private var angleButton:Button?=null
-    private var northButton:Button?=null
+    private var northButton:android.widget.ImageButton?=null
+    private var compassMapAngle=Float.NaN
+    private var compassDeviceAngle=Float.NaN
+    private data class CardCamera(val center:GeoPoint,val zoom:Double,val angle:Float,
+        val tilted:Boolean,val pitch:Double,val following:Boolean)
+    private var cameraBeforeCard:CardCamera?=null
+
+    private fun restoreCardCamera(restore:Boolean=true) {
+        val previous=cameraBeforeCard ?: return
+        cameraBeforeCard=null
+        if(!restore || !::map.isInitialized)return
+        northAnimation?.cancel()
+        map.controller.stopAnimation(false)
+        tiltedMap=previous.tilted
+        freePitch=previous.pitch
+        applyPitch(if(tiltedMap)freePitch else 0.0)
+        applyMapAngle(previous.angle)
+        followUser=previous.following
+        if(::followButton.isInitialized)followButton.text=if(followUser)"LOCATE ●" else "LOCATE ○"
+        map.controller.animateTo(previous.center,previous.zoom,420L)
+    }
+
+    private fun updateMiniCompass() {
+        if(!::map.isInitialized)return
+        val angle=map.mapOrientation
+        val device=filteredHeading ?: Float.NaN
+        if(compassMapAngle!=angle || (device.isFinite() &&
+                (!compassDeviceAngle.isFinite() ||
+                kotlin.math.abs(MapHeadingPolicy.shortestTurn(compassDeviceAngle,device))>=1f))) {
+            compassMapAngle=angle
+            compassDeviceAngle=device
+            northButton?.invalidate()
+        }
+    }
     private fun showMapCredits() {
         val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain")
         val urls=arrayOf("https://www.openstreetmap.org/copyright",
@@ -163,7 +196,7 @@ class MainActivity : Activity(), SensorEventListener {
             center.latitude,center.longitude,map.projection.worldMapSize)
     }
 
-    private fun closeHologramCard(keepSelection:Boolean=true) {
+    private fun closeHologramCard(keepSelection:Boolean=true,restoreCamera:Boolean=true) {
         objectiveActionsMenu?.dismiss()
         hologramCard?.let{hologramHost.removeView(it)}
         hologramCard=null
@@ -174,6 +207,7 @@ class MainActivity : Activity(), SensorEventListener {
         compactHologram=false
         selectedEventGroup=null
         buildingHologram?.attachCard(null)
+        if(restoreCamera)restoreCardCamera()
         refresh()
     }
 
@@ -196,7 +230,10 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun styleCameraButtons() {
         val theme=ExpeditionThemes.current
-        northButton?.background=KitChrome.capsule(theme,false,dp(9).toFloat())
+        northButton?.apply {
+            background=KitChrome.capsule(theme,false,dp(9).toFloat())
+            invalidate()
+        }
         angleButton?.apply {
             text=if(tiltedMap)"3D" else "2D"
             setTextColor(if(tiltedMap)theme.accent else theme.light)
@@ -411,7 +448,8 @@ class MainActivity : Activity(), SensorEventListener {
         val selected=index.coerceIn(0,active.lastIndex)
         val e=active[selected]
         val point=anchor?:GeoPoint(e.lat,e.lon)
-        objectiveBubble?.dismiss()
+        objectiveBubble?.let {it.setOnDismissListener(null);it.dismiss()}
+        objectiveBubble=null
         val width=minOf(dp(280),(map.width*.80f).toInt()).coerceAtLeast(1)
         val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val body=LinearLayout(this).apply{
@@ -461,6 +499,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         button("⌖ FOCUS MAP"){
+            restoreCardCamera(false)
             popup.dismiss();followUser=false
             map.controller.setCenter(GeoPoint(e.lat,e.lon))
         }
@@ -486,7 +525,7 @@ class MainActivity : Activity(), SensorEventListener {
         stack.addView(body,LinearLayout.LayoutParams(-1,-2))
         objectiveBubble=popup
         popup.setOnDismissListener{
-            if(objectiveBubble===popup)objectiveBubble=null
+            if(objectiveBubble===popup){objectiveBubble=null;restoreCardCamera()}
         }
         popup.showAtLocation(map,Gravity.CENTER,0,0)
         stack.alpha=0f
@@ -1565,6 +1604,7 @@ class MainActivity : Activity(), SensorEventListener {
             canRotate={mapRotationMode==MapRotationMode.FREE && mode=="VIEW"},
             canTilt={vectorBasemap?.isAvailable()==true},
             onRotate={northAnimation?.cancel();followUser=false
+                updateMiniCompass()
                 if(::followButton.isInitialized)followButton.text="LOCATE ○"
             },
             onTilt={dy->
@@ -2533,7 +2573,7 @@ class MainActivity : Activity(), SensorEventListener {
             mapArea.addView(basemap.view,FrameLayout.LayoutParams(-1,-1))
             map.overlays.add(0,object:Overlay() {
                 override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
-                    if(!shadow)basemap.syncCamera()
+                    if(!shadow){basemap.syncCamera();updateMiniCompass()}
                 }
             })
         }
@@ -2805,9 +2845,47 @@ class MainActivity : Activity(), SensorEventListener {
             })
         val cameraControls=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL
-            val north=action("N").apply {
-                textSize=10f
-                contentDescription="Return to north without changing tilt"
+            val north=object:android.widget.ImageButton(this@MainActivity) {
+                private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
+                private val needle=android.graphics.Path()
+                override fun onDraw(canvas:Canvas) {
+                    super.onDraw(canvas)
+                    val theme=ExpeditionThemes.current
+                    val cx=width/2f;val cy=height/2f
+                    val radius=minOf(width,height)*.36f
+                    ink.style=Paint.Style.STROKE
+                    ink.strokeWidth=resources.displayMetrics.density
+                    ink.color=theme.muted
+                    canvas.drawCircle(cx,cy,radius,ink)
+                    val save=canvas.save()
+                    canvas.rotate(if(compassMapAngle.isFinite())compassMapAngle else 0f,cx,cy)
+                    ink.style=Paint.Style.FILL
+                    needle.rewind()
+                    needle.moveTo(cx,cy-radius*.93f)
+                    needle.lineTo(cx-radius*.33f,cy+radius*.05f)
+                    needle.lineTo(cx+radius*.33f,cy+radius*.05f)
+                    needle.close()
+                    ink.color=0xFFFF786D.toInt()
+                    canvas.drawPath(needle,ink)
+                    needle.rewind()
+                    needle.moveTo(cx,cy+radius*.84f)
+                    needle.lineTo(cx-radius*.30f,cy+radius*.14f)
+                    needle.lineTo(cx+radius*.30f,cy+radius*.14f)
+                    needle.close()
+                    ink.color=theme.light
+                    canvas.drawPath(needle,ink)
+                    canvas.restoreToCount(save)
+                    if(compassDeviceAngle.isFinite()) {
+                        val direction=compassMapAngle+compassDeviceAngle
+                        val rad=Math.toRadians(direction.toDouble())
+                        ink.color=theme.accent
+                        canvas.drawCircle(cx+(kotlin.math.sin(rad)*radius).toFloat(),
+                            cy-(kotlin.math.cos(rad)*radius).toFloat(),radius*.13f,ink)
+                    }
+                }
+            }.apply {
+                setPadding(0,0,0,0)
+                contentDescription="Live compass. Tap to return map north."
                 setOnClickListener {returnMapNorth()}
             }
             northButton=north
@@ -4398,6 +4476,11 @@ class MainActivity : Activity(), SensorEventListener {
         .coerceAtLeast(1)
 
     private fun focusMapOn(point:GeoPoint) {
+        if(cameraBeforeCard==null) {
+            val center=map.mapCenter
+            cameraBeforeCard=CardCamera(GeoPoint(center.latitude,center.longitude),
+                map.zoomLevelDouble,map.mapOrientation,tiltedMap,freePitch,followUser)
+        }
         followUser=false
         if(::followButton.isInitialized)followButton.text="LOCATE ○"
         map.controller.stopAnimation(false)
@@ -4417,6 +4500,7 @@ class MainActivity : Activity(), SensorEventListener {
         val width=if(compact)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
             else minOf(dp(278),(map.width*.78f).toInt())
         val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.CENTER
+        body.clipToOutline=true
         hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2,gravity))
         body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
         buildingHologram?.attachCard(if(compact)body else null,centered=!compact)
@@ -4486,7 +4570,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showObjectiveDetails(o:ReconObjective) {
         globalObjectiveStore.remember(o)
         objectiveBubble?.dismiss()
-        closeHologramCard()
+        closeHologramCard(restoreCamera=hologramSelection?.id!=o.id)
         hologramSelection=o
         val palette=ExpeditionThemes.current
         val saved=o.id.startsWith("saved_")
@@ -4510,13 +4594,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         updateCardStatus()
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(action("×").apply {
-            contentDescription="Collapse location details"
-            textSize=20f
-            setTextColor(palette.accent)
-            background=null
-            setOnClickListener {showObjective(o)}
-        },LinearLayout.LayoutParams(dp(44),dp(44)))
+        header.minimumHeight=dp(28)
         body.addView(header)
         body.addView(label(o.name,18,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -4544,7 +4622,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val roll=object:android.widget.ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(map.height*.34f).toInt().coerceIn(dp(44),dp(210))
+                val cap=minOf((map.height*.34f).toInt(),dp(210),map.height-dp(190)).coerceAtLeast(dp(32))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
             }
         }.apply {addView(info);isFillViewport=false}
@@ -4587,6 +4665,10 @@ class MainActivity : Activity(), SensorEventListener {
             closeHologramCard()
             requestObjectiveProofPhoto(o)
         }
+        actions.addView(cardButton("⌄") {showObjective(o)}.apply {
+            textSize=20f
+            contentDescription="Collapse location details"
+        },LinearLayout.LayoutParams(dp(44),dp(44)).apply {rightMargin=dp(5)})
         actions.addView(cardButton(if(primaryIsPhoto)"PHOTO CHECK-IN" else if(active)"✓ FOLLOWING" else "FOLLOW PLACE",
             true,if(primaryIsPhoto)photoAction else toggleActive),LinearLayout.LayoutParams(0,dp(44),1f))
         val more=cardButton("⋯") { }.apply {contentDescription="More location actions"}
@@ -4616,7 +4698,8 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                     2->{closeHologramCard();showOperations()}
                     3->{
-                        closeHologramCard(false)
+                        closeHologramCard(false,restoreCamera=false)
+                        restoreCardCamera(false)
                         movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
                         movingPreview=GeoPoint(o.latitude,o.longitude)
                         mode="MOVE";followUser=false
@@ -4640,6 +4723,12 @@ class MainActivity : Activity(), SensorEventListener {
         }
         actions.addView(more,LinearLayout.LayoutParams(dp(44),dp(44)).apply {leftMargin=dp(5)})
         body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
+        body.addView(label("×  Close",11,palette.muted).apply {
+            gravity=Gravity.END or Gravity.CENTER_VERTICAL
+            minimumHeight=dp(32)
+            contentDescription="Close location details"
+            setOnClickListener {closeHologramCard(false)}
+        },LinearLayout.LayoutParams(-1,-2))
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
@@ -7119,6 +7208,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.setMapOrientation(MapHeadingPolicy.normalize(angle),false)
         // false suppresses BOTH layout and invalidation in osmdroid 6.1.20.
         // Invalidate explicitly; a sensor tick must never request layout.
+        updateMiniCompass()
         map.postInvalidateOnAnimation()
     }
 
@@ -7206,6 +7296,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(lastCompassHeading<0 || (change>=1 && now-lastCompassPaintElapsed>=150L)) {
             lastCompassHeading=degrees
             lastCompassPaintElapsed=now
+            updateMiniCompass()
             compassView.text="▲ N %03d°".format(degrees)
             expeditionHeader?.bearing=degrees
         }

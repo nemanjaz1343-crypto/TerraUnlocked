@@ -155,7 +155,7 @@ internal object FogRasterizer {
                 // Drawing this translucent bitmap requires no GPU saveLayer
                 // and no full-screen DST_OUT pass for ordinary pan/zoom.
                 val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,
-                    minOf(x,y,mw-1-x,mh-1-y))
+                    minOf(x,y,mw-1-x,mh-1-y),12)
                 pixels[y*mw+x]=(fogAlpha shl 24) or 0x00FFFFFF
                 val leave=y-blur
                 val enter=y+blur+1
@@ -170,12 +170,16 @@ internal object FogRasterizer {
 
 /** Pure geometry gates for deciding when a cached mask can be reused. */
 internal object FogCachePolicy {
-    fun edgeFogAlpha(alpha:Int,edgeDistance:Int):Int =
-        when {
-            edgeDistance<=0 -> 255
-            edgeDistance==1 -> (alpha+255)/2
-            else -> alpha
-        }
+    fun edgeFogAlpha(alpha:Int,edgeDistance:Int,feather:Int=2):Int {
+        val span=feather.coerceAtLeast(1)
+        if(edgeDistance<=0)return 255
+        if(edgeDistance>=span)return alpha
+        // Fade to the uniform fog at the mask boundary instead of exposing
+        // a straight rectangular edge when an old raster shrinks on zoom-out.
+        val t=edgeDistance.toFloat()/span
+        val blend=t*t*(3f-2f*t)
+        return (255f+(alpha-255f)*blend).toInt().coerceIn(0,255)
+    }
     fun blurRadius(radiusPx:Float):Int =
         (radiusPx*.65f/6f).toInt().coerceIn(0,16)
 

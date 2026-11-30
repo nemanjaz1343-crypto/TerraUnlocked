@@ -89,6 +89,62 @@ class BetaUpgradeInstrumentedTest {
         assertEquals(mapped,GlobalObjectiveStore(context).savedObjectives().single())
     }
 
+    @Test fun verifyCardCameraRestoration() {
+        requireUpgradeRun()
+        val inst=instrument
+        context.getSharedPreferences("terra_map_orientation_v1",0).edit()
+            .putString("rotation_mode","FREE").commit()
+        val activity=inst.startActivitySync(android.content.Intent(context,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val type=MainActivity::class.java
+        fun field(name:String)=type.getDeclaredField(name).apply {isAccessible=true}
+        fun invoke(name:String,arg:ReconObjective) {
+            type.getDeclaredMethod(name,ReconObjective::class.java)
+                .apply {isAccessible=true}.invoke(activity,arg)
+        }
+        val map=field("map").get(activity) as FreeRotationMapView
+        val original=org.osmdroid.util.GeoPoint(25.0715,55.1415)
+        val place=ReconObjectives.all.single {it.id=="almas"}
+        try {
+            inst.runOnMainSync {
+                field("followUser").setBoolean(activity,false)
+                map.controller.stopAnimation(false)
+                map.controller.setZoom(16.5)
+                map.controller.setCenter(original)
+                map.setMapOrientation(23f,false)
+                invoke("showObjective",place)
+                invoke("expandObjective",place)
+                assertNotNull(field("cameraBeforeCard").get(activity))
+            }
+            android.os.SystemClock.sleep(900)
+            inst.runOnMainSync {
+                assertTrue(map.zoomLevelDouble>16.5)
+                invoke("showObjective",place)
+                assertNull(field("cameraBeforeCard").get(activity))
+            }
+            android.os.SystemClock.sleep(900)
+            inst.runOnMainSync {
+                assertEquals(16.5,map.zoomLevelDouble,.05)
+                assertEquals(original.latitude,map.mapCenter.latitude,.0002)
+                assertEquals(original.longitude,map.mapCenter.longitude,.0002)
+                assertEquals(23f,map.mapOrientation,.1f)
+                invoke("expandObjective",place)
+            }
+            android.os.SystemClock.sleep(800)
+            inst.runOnMainSync { activity.onBackPressed() }
+            android.os.SystemClock.sleep(900)
+            inst.runOnMainSync {
+                assertNull(field("hologramCard").get(activity))
+                assertNull(field("cameraBeforeCard").get(activity))
+                assertEquals(16.5,map.zoomLevelDouble,.05)
+                assertEquals(original.latitude,map.mapCenter.latitude,.0002)
+                assertEquals(original.longitude,map.mapCenter.longitude,.0002)
+            }
+        } finally {
+            inst.runOnMainSync {activity.finish()}
+        }
+    }
+
     private fun assertProfile() {
         assertEquals(listOf(fix),DiscoveryStore(context).load())
         assertEquals(listOf(note),FieldNotes(context).load())

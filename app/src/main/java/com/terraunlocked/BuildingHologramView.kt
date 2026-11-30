@@ -302,7 +302,7 @@ internal class BuildingHologramView(
         canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
         stroke(dp(1.3f),alpha*phase.roof*.56f)
         canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
-        if(interactive && centeredCard)return
+        if(centeredCard)return
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
         if(panel!=null) {
             val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
