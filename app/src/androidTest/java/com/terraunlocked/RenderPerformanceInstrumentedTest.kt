@@ -236,7 +236,10 @@ class RenderPerformanceInstrumentedTest {
                 if(!zoomAndIdle || elapsed<3_400_000_000L) {
                     map.controller.setCenter(GeoPoint(center.latitude+.00135*sin(phase),center.longitude-.00125*sin(phase*2)))
                     map.setMapOrientation((26+17*cos(phase)).toFloat(),false)
-                    if(zoomAndIdle)map.controller.setZoom(16.5+.32*cos(phase))
+                    if(zoomAndIdle) {
+                        val wideZoom=InstrumentationRegistry.getArguments().getString("terraMistBench")=="true"
+                        map.controller.setZoom(if(wideZoom)17.0+1.6*cos(phase*2) else 16.5+.32*cos(phase))
+                    }
                     map.invalidate()
                 }
                 steps++
