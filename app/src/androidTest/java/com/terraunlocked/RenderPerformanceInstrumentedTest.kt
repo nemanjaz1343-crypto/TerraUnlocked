@@ -45,7 +45,7 @@ class RenderPerformanceInstrumentedTest {
         val context=inst.targetContext
         val version=context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty()
         val nightBench=InstrumentationRegistry.getArguments().getString("terraNightBench")=="true"
-        val center=if(nightBench)GeoPoint(25.0830,55.1280) else GeoPoint(25.0690,55.1419)
+        val center=if(nightBench)GeoPoint(25.0794,55.1320) else GeoPoint(25.0690,55.1419)
         prefs(context,"terra_first_run_v1").edit().putBoolean("seen",true).commit()
         prefs(context,"terra_updates").edit().putLong("last_check",System.currentTimeMillis()).commit()
         prefs(context,"terra_map_view_v1").edit().putString("lat",center.latitude.toString())
@@ -90,6 +90,7 @@ class RenderPerformanceInstrumentedTest {
             assertTrue("MapLibre style must load on both builds before comparative measurement",ready)
             if(nightBench) {
                 inst.runOnMainSync {
+                    field("fogEnabled").setBoolean(activity,false)
                     fog.fogVisible=false
                     basemap.setPitch(22.0)
                 }
@@ -103,11 +104,17 @@ class RenderPerformanceInstrumentedTest {
                 val cases=if(setLighting==null)listOf(Triple("previous",true,true))
                     else listOf(Triple("grading",false,false),Triple("streets",false,true),
                         Triple("water",true,false),Triple("ambient",true,true),Triple("off_again",false,false))
-                drive(activity,map,center,null,"warmup",version)
+                drive(activity,map,center,null,"warmup",version,true)
                 for((name,water,streets) in cases) {
                     inst.runOnMainSync {
-                        if(setLighting!=null)setLighting.invoke(basemap,
-                            constructor?.newInstance(water || streets,false,water,streets),false)
+                        if(setLighting!=null) {
+                            prefs(context,"terra_display_options_v1").edit()
+                                .putBoolean("night_ambient_enabled",water || streets)
+                                .putBoolean("night_building_windows",false)
+                                .putBoolean("night_water_lights",water)
+                                .putBoolean("night_street_accents",streets).apply()
+                            setLighting.invoke(basemap,constructor?.newInstance(water || streets,false,water,streets),false)
+                        }
                     }
                     SystemClock.sleep(900)
                     repeat(3) {run->

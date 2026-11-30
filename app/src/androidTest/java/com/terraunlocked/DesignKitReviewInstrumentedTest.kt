@@ -175,13 +175,15 @@ class DesignKitReviewInstrumentedTest {
         try {
             for(theme in listOf("VICE_CITY","EXPEDITION")) {
                 inst.runOnMainSync {
-                    val center=if(theme=="VICE_CITY")GeoPoint(25.0844,55.1272) else GeoPoint(25.1097,56.3630)
+                    val center=if(theme=="VICE_CITY")GeoPoint(25.0794,55.1320) else GeoPoint(25.1097,56.3613)
                     moveTheme.invoke(activity,theme)
                     map.controller.setCenter(center)
-                    map.controller.setZoom(16.65)
+                    map.controller.setZoom(16.45)
                     map.setMapOrientation(18f,false)
+                    field("fogEnabled").setBoolean(activity,false)
                     fog.fogVisible=false
-                    fog.currentPosition=center
+                    fog.currentPosition=if(theme=="VICE_CITY")GeoPoint(25.0790,55.1346)
+                        else GeoPoint(25.1108,56.3588)
                     basemap.setPitch(22.0)
                     map.invalidate()
                 }
@@ -199,7 +201,11 @@ class DesignKitReviewInstrumentedTest {
                     )) {
                         if(!night && name!="off" && name!="on")continue
                         inst.runOnMainSync {
-                            basemap.setNightLighting(lighting,false)
+                            prefs.edit().putBoolean(NightLighting.MASTER,lighting.master)
+                                .putBoolean(NightLighting.WATER,lighting.water)
+                                .putBoolean(NightLighting.STREETS,lighting.streets)
+                                .putBoolean(NightLighting.WINDOWS,lighting.windows).apply()
+                            adaptive.invoke(activity,true)
                             assertEquals(night && lighting.master && lighting.streets,
                                 layerVisible("terra-warm-street-lights"))
                         }
@@ -238,6 +244,10 @@ class DesignKitReviewInstrumentedTest {
                 prefs.edit().apply {
                     val previously=originalPrefs["map_light"] as? String
                     if(previously==null)remove("map_light") else putString("map_light",previously)
+                    for(key in listOf(NightLighting.MASTER,NightLighting.WATER,NightLighting.STREETS,NightLighting.WINDOWS)) {
+                        val saved=originalPrefs[key] as? Boolean
+                        if(saved==null)remove(key) else putBoolean(key,saved)
+                    }
                 }.apply()
                 ExpeditionThemes.select(app,originalTheme)
                 activity.finish()
