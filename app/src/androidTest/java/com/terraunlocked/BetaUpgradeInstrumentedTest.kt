@@ -122,6 +122,14 @@ class BetaUpgradeInstrumentedTest {
                 assertTrue(card.clipToOutline)
                 assertNull(card.foreground)
                 assertTrue(card.height<=map.height)
+                val footer=card.getChildAt(card.childCount-1) as android.view.ViewGroup
+                assertTrue("Direct icon row must fit inside card padding",
+                    footer.bottom<=card.height-card.paddingBottom+1)
+                assertTrue(footer.childCount>=3)
+                val followRow=card.getChildAt(card.childCount-2) as android.view.ViewGroup
+                assertTrue(followRow.bottom<=footer.top)
+                for(i in 0 until footer.childCount)
+                    assertTrue(footer.getChildAt(i).contentDescription?.isNotBlank()==true)
                 val toggle=field("mapControlsToggle").get(activity) as android.view.View
                 val params=toggle.layoutParams as android.widget.FrameLayout.LayoutParams
                 assertEquals(android.view.Gravity.BOTTOM,
