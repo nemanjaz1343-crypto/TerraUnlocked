@@ -21,13 +21,13 @@ jobs:
           set -euo pipefail
           tag=v0.5.21
           apk=TerraUnlocked-v0.5.21.apk
-          target=b62e7fcc338661c337e524a448c2abb66b4a672a
-          digest=31ffedbef6d9f53bdc2d1d123c5e94484d24afad9840c3f24d7597afa27d4b8f
+          target=main
+          digest=68e842fca7561621cbc27ca824267a7a02fbc7d451f02e38c520794ea9c5178a
           api="https://api.github.com/repos/$GH_REPO/releases/latest"
           latest=$(curl -fLsS "$api" | jq -r '.tag_name')
           [[ "$latest" == v0.5.20 || "$latest" == "$tag" ]]
           cd "$RUNNER_TEMP"
-          gh run download 46466912644 --name terra-verified-signed-candidate
+          gh run download 46467394880 --name terra-verified-signed-candidate
           printf '%s  %s\n' "$digest" "$apk" | sha256sum -c
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" "$apk" --draft --target "$target" \
