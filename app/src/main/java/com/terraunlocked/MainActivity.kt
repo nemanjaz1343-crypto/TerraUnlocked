@@ -4668,6 +4668,11 @@ class MainActivity : Activity(), SensorEventListener {
             }==true
         right.addView(label(if(completed)"✓  Complete" else if(within)"✓  Within 100 m" else "○  Within 100 m",12,
             if(completed || within)palette.secondary else palette.light))
+        val accurate=lastKnownFixTime>0L &&
+            System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
+            fogOverlay.positionAccuracy>0f && fogOverlay.positionAccuracy<=35f
+        right.addView(label(if(completed || accurate)"✓  GPS ≤35 m" else "○  GPS ≤35 m",12,
+            if(completed || accurate)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,0)})
         right.addView(label(if(completed)"✓  Photo verified" else "○  Photo required",12,
             if(completed)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,dp(5))})
         right.addView(label(if(completed)"COMPLETED" else if(objectiveStore.active==o.id)"FOLLOWING" else "NOT FOLLOWING",10,palette.accent))
