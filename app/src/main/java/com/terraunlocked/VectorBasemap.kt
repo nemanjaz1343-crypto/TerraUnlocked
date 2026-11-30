@@ -16,11 +16,14 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.HillshadeLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.RasterDemSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.android.style.light.Position
 import org.maplibre.geojson.Feature
@@ -226,11 +229,22 @@ internal class VectorBasemap(
                 if(loaded.getLayer("building")!=null)loaded.addLayerBelow(streets,"building")
                 else loaded.addLayer(streets)
             }
+            addTerrainRelief(loaded)
             addPoiLabels(loaded)
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
         }
+    }
+
+    private fun addTerrainRelief(style:Style) {
+        val water=style.layers.filterIsInstance<FillLayer>().firstOrNull {it.sourceLayer=="water"} ?: return
+        val tiles=TileSet("2.2.0","https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png").apply {
+            encoding="terrarium"
+            setMaxZoom(14f)
+        }
+        style.addSource(RasterDemSource("terra-elevation",tiles,256))
+        style.addLayerBelow(HillshadeLayer("terra-relief","terra-elevation").apply {minZoom=8f},water.id)
     }
 
     private fun addPoiLabels(style: Style) {
@@ -263,6 +277,15 @@ internal class VectorBasemap(
         style.layers.forEach { layer ->
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
+                is HillshadeLayer -> if(layer.id=="terra-relief") layer.setProperties(
+                    visibility(if(theme=="EXPEDITION")Property.VISIBLE else Property.NONE),
+                    hillshadeIlluminationAnchor(Property.HILLSHADE_ILLUMINATION_ANCHOR_MAP),
+                    hillshadeIlluminationDirection(305f),
+                    hillshadeExaggeration(if(night).36f else .48f),
+                    hillshadeShadowColor(palette.shadow),
+                    hillshadeHighlightColor(palette.sand),
+                    hillshadeAccentColor(palette.roadEdge)
+                )
                 is FillLayer -> when {
                     layer.sourceLayer == "water" -> layer.setProperties(fillColor(palette.water))
                     layer.id.contains("sand") || layer.id.contains("beach") ->
@@ -297,7 +320,7 @@ internal class VectorBasemap(
                         val color = when {
                             layer.id.endsWith("_casing") || layer.id.endsWith("_subtle") -> palette.roadEdge
                             listOf("motorway", "trunk", "primary", "major").any(layer.id::contains) ->
-                                palette.majorRoad
+                                if(night) roadLighting(palette.road,palette.majorRoad) else palette.majorRoad
                             else -> palette.road
                         }
                         layer.setProperties(lineColor(color))
@@ -312,6 +335,9 @@ internal class VectorBasemap(
         }
         applyBuildingColors(style)
     }
+
+    private fun roadLighting(base:Int,light:Int):Int =
+        androidx.core.graphics.ColorUtils.blendARGB(base,light,.56f)
 
     private fun softenedHeight(attribute: String): Expression = Expression.raw(
         """["interpolate",["linear"],["zoom"],

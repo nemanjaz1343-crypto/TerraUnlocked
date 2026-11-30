@@ -122,6 +122,13 @@ class MainActivity : Activity(), SensorEventListener {
     private var selectedEventGroup:Pair<GeoPoint,List<TerraEvent>>?=null
     private val designKitArt by lazy {KitObjectiveArtwork(this)}
     private var angleButton:Button?=null
+    private var mapAttribution:TextView?=null
+
+    private fun updateMapAttribution() {
+        mapAttribution?.text=if(ExpeditionThemes.current.id=="EXPEDITION")
+            "© OpenMapTiles · © OpenStreetMap · Mapzen terrain"
+        else "© OpenMapTiles · © OpenStreetMap"
+    }
 
     private fun hologramCamera():HologramCamera? {
         vectorBasemap?.hologramCamera()?.let{return it}
@@ -2493,6 +2500,8 @@ class MainActivity : Activity(), SensorEventListener {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openfreemap.org/")))
             }
         }
+        mapAttribution=attribution
+        updateMapAttribution()
         basemapLabels=BasemapLabels.restore(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getString("basemap_labels",null))
         vectorBasemap=try {
@@ -4257,6 +4266,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun applyKitTheme(id:String) {
         if(ExpeditionThemes.current.id==id)return
         ExpeditionThemes.select(this,id)
+        updateMapAttribution()
         window.statusBarColor=ExpeditionThemes.current.dark
         window.navigationBarColor=ExpeditionThemes.current.dark
         status.setBackgroundColor(ExpeditionThemes.current.dark)

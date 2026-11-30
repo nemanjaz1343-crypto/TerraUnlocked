@@ -38,6 +38,9 @@ class DesignKitReviewInstrumentedTest {
         app.getSharedPreferences("terra_first_run_v1",0).edit().putBoolean("seen",true).commit()
         app.getSharedPreferences("terra_updates",0).edit().putLong("last_check",System.currentTimeMillis()).commit()
         app.getSharedPreferences("terra_map_orientation_v1",0).edit().putString("rotation_mode","FREE").commit()
+        val settings=app.getSharedPreferences("terra_display_options_v1",0)
+        val originalLight=settings.getString("map_light",null)
+        settings.edit().putString("map_light","DAY").commit()
         val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val type=MainActivity::class.java
@@ -47,19 +50,17 @@ class DesignKitReviewInstrumentedTest {
         }
         val map=field("map").get(activity) as FreeRotationMapView
         val basemap=field("vectorBasemap").get(activity) as? VectorBasemap
-        val settings=app.getSharedPreferences("terra_display_options_v1",0)
         val originalTheme=ExpeditionThemes.current.id
-        val originalLight=settings.getString("map_light",null)
         val readiness=StringBuilder()
         try {
             val almas=ReconObjectives.all.single {it.id=="almas"}
             val park=ReconObjectives.all.single {it.id=="jltpark"}
             for(theme in listOf("VICE_CITY","EXPEDITION"))for(night in listOf(false,true)) {
-                val center=if(theme=="VICE_CITY")GeoPoint(almas.latitude,almas.longitude) else GeoPoint(24.798,55.881)
+                val center=if(theme=="VICE_CITY")GeoPoint(almas.latitude,almas.longitude) else GeoPoint(24.7808,56.1132)
                 val key=theme.lowercase()+"-"+(if(night)"night" else "day")
                 inst.runOnMainSync {
                     settings.edit().putString("map_light",if(night)"NIGHT" else "DAY").apply()
-                    map.controller.setZoom(17.8)
+                    map.controller.setZoom(if(theme=="VICE_CITY")17.8 else 15.9)
                     map.controller.setCenter(center)
                     map.setMapOrientation(28f,false)
                     map.invalidate()
@@ -75,7 +76,7 @@ class DesignKitReviewInstrumentedTest {
                     assertEquals(before.longitude,map.mapCenter.longitude,.0001)
                 }
                 var ready=false
-                repeat(16) {
+                repeat(40) {
                     if(!ready) {
                         SystemClock.sleep(300)
                         inst.runOnMainSync {ready=basemap?.isAvailable()==true}
@@ -87,9 +88,11 @@ class DesignKitReviewInstrumentedTest {
                     assertEquals(28f,map.mapOrientation,.01f)
                     assertTrue((field("hologramCard").get(activity) as View).layoutParams.width<=map.width*.76f+1)
                 }
-                SystemClock.sleep(800)
+                SystemClock.sleep(900)
                 capture(inst,output,key)
-                readiness.appendLine("$key vector=$ready")
+                var building=false
+                inst.runOnMainSync {building=basemap?.hologramFor(almas)?.building!=null}
+                readiness.appendLine("$key vector=$ready building=$building")
                 if(theme=="VICE_CITY" && night) {
                     inst.runOnMainSync {
                         map.controller.setCenter(GeoPoint(park.latitude,park.longitude))
