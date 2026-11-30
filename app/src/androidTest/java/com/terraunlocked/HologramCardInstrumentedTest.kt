@@ -41,16 +41,16 @@ class HologramCardInstrumentedTest {
                 card.layout(0,0,350,card.measuredHeight)
                 assertEquals(2,title.lineCount)
                 val buttons=views.filterIsInstance<Button>()
-                assertFalse(buttons.any{it.text=="PHOTO + COMPLETE"})
+                assertFalse(buttons.any{it.text=="PHOTO CHECK-IN"})
                 assertTrue(buttons.any{it.text=="⋯"})
-                val active=buttons.single{it.text=="SET ACTIVE"}
+                val active=buttons.single{it.text=="FOLLOW PLACE"}
                 active.performClick()
                 val store=field("objectiveStore").get(activity) as ObjectiveStore
                 assertEquals(objective.id,store.active)
                 val activeCard=field("hologramCard").get(activity) as View
                 val activeButtons=descendants(activeCard).filterIsInstance<Button>().toList()
-                assertTrue(activeButtons.any{it.text=="PHOTO + COMPLETE"})
-                assertFalse(activeButtons.any{it.text=="SET ACTIVE"})
+                assertTrue(activeButtons.any{it.text=="PHOTO CHECK-IN"})
+                assertFalse(activeButtons.any{it.text=="FOLLOW PLACE"})
                 activeButtons.single{it.text=="×"}.performClick()
                 store.active=null
                 val collapsed=field("hologramCard").get(activity) as View
@@ -112,7 +112,7 @@ class HologramCardInstrumentedTest {
             assertTrue(panel.left>=0 && panel.right<=w)
             assertTrue(panel.top>=0 && panel.bottom<=h)
             val buttons=descendants(panel).filterIsInstance<Button>().toList()
-            assertEquals(listOf("Checkpoint","Photo","Search","Quick pin","Ruler","Memory"),
+            assertEquals(listOf("Mark as visited","Photo","Search","Drop a pin","Measure Distance","Write a note"),
                 buttons.map {it.text.toString()})
             assertTrue(buttons.all {it.measuredHeight>=44*density})
         }

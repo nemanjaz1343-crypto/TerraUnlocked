@@ -582,7 +582,7 @@ class MainActivity : Activity(), SensorEventListener {
         val target=landmarkTarget?:run {
             if(reportWorldRefresh) {
                 reportWorldRefresh=false
-                if(!tracking)status.text="WORLD OBJECTIVES / CACHED MAP"
+                if(!tracking)status.text="PLACES TO EXPLORE / CACHED MAP"
             }
             return
         }
@@ -606,8 +606,8 @@ class MainActivity : Activity(), SensorEventListener {
                 globalRetryAfter=if(fetched.isFailure)System.currentTimeMillis()+120000L else 0L
                 if(requested && mapResumed && !tracking && !isFinishing && !isDestroyed &&
                     status.text.startsWith("WORLD")) {
-                    status.text=if(fetched.isFailure)"WORLD OBJECTIVES / NETWORK UNAVAILABLE / CACHED MAP"
-                        else "WORLD OBJECTIVES / UPDATED"
+                    status.text=if(fetched.isFailure)"OFFLINE / SHOWING SAVED MAP RESULTS"
+                        else "PLACES TO EXPLORE / UPDATED"
                 }
                 if(!isFinishing && !isDestroyed)
                     scheduleGlobalObjectiveRefresh(320L)
@@ -698,7 +698,7 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(profileToggle,LinearLayout.LayoutParams(-1,dp(40)))
         panel.addView(contents)
         val sets=listOf(
-            "OBJECTIVES" to listOf(
+            "DISCOVERIES" to listOf(
                 "NATURE" to "▲  NATURE",
                 "HERITAGE" to "⌂  HERITAGE",
                 "ARCH" to "⌗  ARCH",
@@ -716,11 +716,11 @@ class MainActivity : Activity(), SensorEventListener {
             "TRANSPORT" to listOf(
                 "METRO" to "Ⓜ  METRO",
                 "TAXI" to "▣  TAXI (${taxiStands.size})"),
-            "PATH INTELLIGENCE" to listOf(
+            "TRAILS" to listOf(
                 "ESTIMATES" to "⌁  PATH ESTIMATES"),
             "PERSONAL" to listOf(
                 "ANCHORS" to "⌖  HOME / WORK",
-                "JOURNAL" to "▤  FIELD PINS")
+                "JOURNAL" to "▤  MY PINS")
         )
         fun render(){
             contents.removeAllViews()
@@ -816,7 +816,7 @@ class MainActivity : Activity(), SensorEventListener {
                 scheduleEventRefresh(0L)
             }
         },LinearLayout.LayoutParams(-1,dp(40)))
-        panel.addView(action("↻  RETRY WORLD OBJECTIVES").apply {
+        panel.addView(action("↻  RETRY PLACES TO EXPLORE").apply {
             applyExpeditionStyle(this)
             textSize=11f
             setOnClickListener {
@@ -826,7 +826,7 @@ class MainActivity : Activity(), SensorEventListener {
                 globalRequestAt=0L
                 reportWorldRefresh=true
                 scheduleGlobalObjectiveRefresh(0L)
-                status.text="WORLD OBJECTIVES / CHECKING VISIBLE AREA"
+                status.text="PLACES TO EXPLORE / CHECKING VISIBLE AREA"
             }
         },LinearLayout.LayoutParams(-1,dp(42)).apply {
             setMargins(dp(2),dp(4),dp(2),0)
@@ -1214,7 +1214,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var timeMachinePopup:PopupWindow?=null
     private lateinit var objectiveStore:ObjectiveStore
     private lateinit var journeyStore:JourneyStore
-    private val terms get()=ExpeditionWording.current
+    private val terms get()=ExpeditionWording
     private val metroStations=mutableListOf<TransitStation>()
     private val taxiStandStore by lazy { TaxiStandStore(this) }
     private val taxiStands=mutableListOf<TaxiStand>()
@@ -1304,9 +1304,9 @@ class MainActivity : Activity(), SensorEventListener {
             mode="VIEW"
             expeditionPalette?.visibility=View.GONE
             radialMenu?.dismiss()
-            status.text="RULER / TAP TWO POINTS OR MARKERS"
+            status.text="Tap two points to measure distance"
         } else {
-            status.text="RULER / OFF"
+            status.text="Distance measurement closed"
         }
         updateRulerCaption()
         refresh()
@@ -1322,8 +1322,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun updateRulerCaption() {
         val caption=when(measurePoints.size) {
-            0 -> "RULER  /  SELECT START"
-            1 -> "RULER  /  SELECT END"
+            0 -> "Tap the starting point"
+            1 -> "Tap the end point"
             else -> {
                 val metres=gap(measurePoints[0],measurePoints[1])
                 if(metres>=1000f) "DISTANCE  /  %.2f km".format(java.util.Locale.US,metres/1000f)
@@ -1521,8 +1521,8 @@ class MainActivity : Activity(), SensorEventListener {
         val cachedTemperature=weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
         expeditionHeader=ExpeditionHeaderView(this,
             onTheme={showKitThemes()},
-            onMissions={showObjectives()},
-            onOperations={showOperations()},
+            onExplore={showObjectives()},
+            onExpeditions={showOperations()},
             onMap={chooseMapSource()},
             onSolar={showSolarDetails()},
             onNorth={status.text=when(mapRotationMode) {
@@ -2606,7 +2606,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         rulerBar=measureBar
-        val rulerText=label("RULER  /  SELECT START",11,sand).apply{
+        val rulerText=label("Tap the starting point",11,sand).apply{
             isSingleLine=true
             ellipsize=android.text.TextUtils.TruncateAt.END
         }
@@ -2643,15 +2643,15 @@ class MainActivity : Activity(), SensorEventListener {
         }
         previewBar=previewControls
         previewControls.addView(action("× CANCEL").apply {setOnClickListener {clearMapPreview()}},LinearLayout.LayoutParams(0,dp(48),1f))
-        previewControls.addView(action("⌖ SET OBJECTIVE").apply {setOnClickListener {
+        previewControls.addView(action("⌖ USE AS DESTINATION").apply {setOnClickListener {
             val point=previewLocation ?: return@setOnClickListener
             val chosen=pendingObjective
             val target=chosen ?: objectiveStore.addPlace(
-                previewLabel.ifBlank{"Map target"},point.latitude,point.longitude,"Map search target")
+                previewLabel.ifBlank{"Map destination"},point.latitude,point.longitude,"Map search destination")
             objectiveStore.active=target.id
             objectiveStore.enabled=true
             clearMapPreview()
-            status.text="ACTIVE OBJECTIVE / "+target.name.take(32)
+            status.text="ACTIVE DESTINATION / "+target.name.take(32)
             refresh()
         }},LinearLayout.LayoutParams(0,dp(48),1.2f))
         previewControls.addView(action("＋ SAVE PIN").apply {setOnClickListener {
@@ -2789,7 +2789,7 @@ class MainActivity : Activity(), SensorEventListener {
             applyExpeditionStyle(this)
             setOnClickListener{slideJournal(false);showExpeditionJournal()}
         },LinearLayout.LayoutParams(-1,dp(46)))
-        drawerPanel.addView(action("⌖  KNOWN LOCATIONS").apply {
+        drawerPanel.addView(action("⌖  "+terms.savedPlaces).apply {
             applyExpeditionStyle(this)
             setOnClickListener{slideJournal(false);showKnownLocations()}
         },LinearLayout.LayoutParams(-1,dp(46)))
@@ -3385,16 +3385,16 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(10),dp(10),dp(10),dp(10))
             setBackgroundColor(ExpeditionThemes.current.surface)
         }
-        panel.addView(label("FIELD INVENTORY / ${notes.size}",12,sand))
+        panel.addView(label(terms.journal+" / "+notes.size,12,sand))
         for(kind in listOf("CHECKPOINT","POI")) {
-            panel.addView(action("+ $kind").apply {setOnClickListener {
+            panel.addView(action("+ ${terms.noteKind(kind)}").apply {setOnClickListener {
                 poiPopup?.dismiss()
                 val c=map.mapCenter
                 showNoteEditor(GeoPoint(c.latitude,c.longitude),kind)
             }})
         }
         notes.takeLast(5).reversed().forEach { note ->
-            panel.addView(action("${note.kind}: ${note.title.take(15)}").apply {
+            panel.addView(action("${terms.noteKind(note.kind)}: ${note.title.take(15)}").apply {
                 setOnClickListener {
                     poiPopup?.dismiss()
                     map.controller.animateTo(GeoPoint(note.latitude,note.longitude))
@@ -3416,7 +3416,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(17),dp(16),dp(17),dp(15))
             background=tacticalPanel()
         }
-        layout.addView(label(terms.journal+" / NEW "+kind,13,ink).apply {
+        layout.addView(label(terms.journal+" / NEW "+terms.noteKind(kind),13,ink).apply {
             setTypeface(null,Typeface.BOLD)
         })
         val preview=label("◆  SELECT MARKER",14,sepia)
@@ -3800,7 +3800,7 @@ class MainActivity : Activity(), SensorEventListener {
             val latitude=mapCoords.groupValues[1].toDoubleOrNull()
             val longitude=mapCoords.groupValues[2].toDoubleOrNull()
             if(latitude!=null&&longitude!=null&&latitude in -90.0..90.0&&longitude in -180.0..180.0) {
-                showFoundLocation("Google Maps target",latitude,longitude);return
+                showFoundLocation("Google Maps destination",latitude,longitude);return
             }
         }
         if(url!=null && ("google.com/maps" in url || "maps.google." in url)) {
@@ -3870,7 +3870,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.controller.setZoom(18.0)
         map.controller.animateTo(previewLocation)
         previewBar?.visibility=View.VISIBLE
-        status.text="TARGET PREVIEW / "+name.take(35)
+        status.text="DESTINATION PREVIEW / "+name.take(35)
         refresh()
     }
     private fun validObjectiveIds():Set<String> =
@@ -3955,7 +3955,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(journeyDraft.isEmpty() && journeyStore.ids().isNotEmpty()) {
             android.app.AlertDialog.Builder(this)
                 .setTitle("REMOVE SAVED "+terms.journey+"?")
-                .setMessage("Only the stop list will be removed. Completed missions and exploration are kept.")
+                .setMessage("Only the stop list will be removed. Completed places and exploration are kept.")
                 .setNegativeButton("KEEP",null)
                 .setPositiveButton("REMOVE"){_,_->
                     if(objectiveStore.active in journeyStore.ids())objectiveStore.active=null
@@ -4156,11 +4156,11 @@ class MainActivity : Activity(), SensorEventListener {
             setOnClickListener {
                 if(map.zoomLevelDouble<7.0) {
                     map.controller.setZoom(10.0)
-                    status.text="WORLD PLACES / ZOOMED TO REGIONAL DETAIL"
+                    status.text="ZOOMED IN TO FIND NEARBY PLACES"
                 }
                 reportWorldRefresh=true
                 scheduleGlobalObjectiveRefresh(0L)
-                status.text="WORLD PLACES / CHECKING NEARBY OPENSTREETMAP"
+                status.text="LOOKING FOR NEARBY PLACES"
             }
         }
         panel.addView(lookup,LinearLayout.LayoutParams(-1,dp(40)).apply {
@@ -4189,7 +4189,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val detail=if(query.isNotBlank())
                     "NO MATCHING PLACES. TRY A DIFFERENT SEARCH."
                     else if(map.zoomLevelDouble<7.0)
-                    "ZOOM INTO A CITY FOR LIVE INTEREST LOCATIONS."
+                    "ZOOM IN TO FIND NEARBY PLACES."
                     else if(offline)
                     "OFFLINE / NO CACHED PLACES IN THIS AREA."
                     else if(globalObjectiveLoading)
@@ -4467,13 +4467,13 @@ class MainActivity : Activity(), SensorEventListener {
         contents.addView(label(listOfNotNull(detail,distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         body.addView(action("›").apply {
-            contentDescription="Open objective details"
+            contentDescription="Open place details"
             textSize=21f
             background=null
             setOnClickListener {openDetails()}
         },LinearLayout.LayoutParams(dp(44),dp(44)))
         body.addView(action("×").apply {
-            contentDescription="Clear objective selection"
+            contentDescription="Clear selected place"
             textSize=16f
             background=null
             setOnClickListener {closeHologramCard(false)}
@@ -4585,7 +4585,7 @@ class MainActivity : Activity(), SensorEventListener {
             closeHologramCard()
             requestObjectiveProofPhoto(o)
         }
-        actions.addView(cardButton(if(primaryIsPhoto)"PHOTO + COMPLETE" else if(active)"✓ ACTIVE" else "SET ACTIVE",
+        actions.addView(cardButton(if(primaryIsPhoto)"PHOTO CHECK-IN" else if(active)"✓ FOLLOWING" else "FOLLOW PLACE",
             true,if(primaryIsPhoto)photoAction else toggleActive),LinearLayout.LayoutParams(0,dp(44),1f))
         val more=cardButton("⋯") { }.apply {contentDescription="More location actions"}
         more.setOnClickListener {
@@ -4760,12 +4760,12 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(16),dp(16),dp(16),dp(16))
             background=tacticalPanel()
         }
-        panel.addView(label(terms.journal+" / PLACES",16,ink).apply {
+        panel.addView(label(terms.journal,16,ink).apply {
             setTypeface(Typeface.SERIF,Typeface.BOLD)
         })
         panel.addView(label("${notes.size} PLACES / ${notes.count{it.visits.isNotEmpty()}} REVISITED",11,sepia))
         val search=EditText(this).apply {
-            hint="Search the field journal";setSingleLine(true);textSize=14f
+            hint="Search my places";setSingleLine(true);textSize=14f
             setTextColor(ink);setHintTextColor(sepia)
         }
         panel.addView(search)
@@ -4776,7 +4776,7 @@ class MainActivity : Activity(), SensorEventListener {
             list.removeAllViews()
             val entries=notes.filter{it.title.contains(query,true)||it.body.contains(query,true)}
                 .sortedByDescending{maxOf(it.time,it.visits.lastOrNull()?:0L)}
-            if(entries.isEmpty())list.addView(label("No records yet. Add a pin on the map.",12,sepia))
+            if(entries.isEmpty())list.addView(label("Save a pin, photo or note to see it here.",12,sepia))
             entries.forEach {entry->
                 val date=java.text.SimpleDateFormat("dd MMM yyyy",java.util.Locale.getDefault()).format(java.util.Date(entry.time))
                 val photos=entry.attachments.count{!it.endsWith(".m4a")}+(if(entry.kind=="PHOTO")1 else 0)
@@ -5346,7 +5346,7 @@ class MainActivity : Activity(), SensorEventListener {
         welcome.addView(label("The world is still unexplored.",15,theme.light).apply {
             setPadding(0,dp(4),0,dp(12))
         })
-        welcome.addView(label("Track a walk to reveal the map. Tap an objective to find a place worth exploring.",14,theme.light))
+        welcome.addView(label("Track a walk to reveal the map. Tap a place to see what you can explore there.",14,theme.light))
         welcome.addView(label("Location is optional. Tracking starts only when you tap Track.",12,theme.muted).apply {
             setPadding(0,dp(8),0,dp(13))
         })
@@ -5393,7 +5393,7 @@ class MainActivity : Activity(), SensorEventListener {
             .setTitle("CHECK-IN NEEDS RELIABLE GPS")
             .setMessage(reason+"\n\nGo outdoors if possible, keep "+
                 "location services enabled and wait for a better fix. "+
-                "Your objective remains incomplete until verified; "+
+                "Your check-in needs to be verified; "+
                 "your existing progress is safe.")
             .setPositiveButton("RETRY"){_,_->requestObjectiveProofPhoto(o)}
             .setNegativeButton("LATER",null).show()
@@ -5655,7 +5655,7 @@ class MainActivity : Activity(), SensorEventListener {
                 d[0]<250f
             }
         }
-        panel.addView(label("YOUR FIELD NOTES NEARBY / "+memoCount,11,sage))
+        panel.addView(label("YOUR NOTES NEARBY / "+memoCount,11,sage))
         lateinit var dialog:android.app.AlertDialog
         fun option(title:String,click:()->Unit) {
             panel.addView(action(title).apply{
@@ -5668,7 +5668,7 @@ class MainActivity : Activity(), SensorEventListener {
                 topMargin=dp(5)
             })
         }
-        option("✎  WRITE A MALL FIELD NOTE") {
+        option("✎  ADD A NOTE") {
             showNoteEditor(point,"MALL")
         }
         option("◈  SAVE AS A DESTINATION") {
@@ -6113,7 +6113,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.controller.animateTo(GeoPoint(note.latitude,note.longitude))
         movePinBar?.visibility=View.VISIBLE
         pinMoveReticle?.invalidate()
-        status.text="MOVE PIN / TOUCH OR DRAG TARGET, THEN CONFIRM"
+        status.text="MOVE PIN / TOUCH OR DRAG PIN, THEN CONFIRM"
     }
     /**
      * Long-press Journal or choose Known Locations in its drawer.
@@ -6130,7 +6130,7 @@ class MainActivity : Activity(), SensorEventListener {
                 (if(saved)"  /  SAVED" else "  /  NOT SET")
         }.toTypedArray()
         android.app.AlertDialog.Builder(this)
-            .setTitle("KNOWN LOCATIONS / "+terms.savedPlaces)
+            .setTitle(terms.savedPlaces)
             .setItems(choices) {_,index-> showKnownLocationActions(names[index]) }
             .setNegativeButton("CLOSE",null).show()
     }
@@ -6153,7 +6153,7 @@ class MainActivity : Activity(), SensorEventListener {
                         if(lat!=null && lon!=null) {
                             followUser=false
                             map.controller.animateTo(GeoPoint(lat,lon))
-                            status.text="$name / TARGET"
+                            status.text="$name / DESTINATION"
                         } else {
                             status.text="$name / NOT YET SET"
                             showKnownLocationActions(name)
@@ -6188,7 +6188,7 @@ class MainActivity : Activity(), SensorEventListener {
         } else {
             val lat=prefs.getString(name+"_lat",null)?.toDoubleOrNull()
             val lon=prefs.getString(name+"_lon",null)?.toDoubleOrNull()
-            if(lat!=null&&lon!=null) {followUser=false;map.controller.animateTo(GeoPoint(lat,lon));status.text=name+" / TARGET"}
+            if(lat!=null&&lon!=null) {followUser=false;map.controller.animateTo(GeoPoint(lat,lon));status.text=name+" / DESTINATION"}
             else status.text=name+" / NOT SET"
         }
     }
@@ -6335,7 +6335,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun confirmExplorationReset() {
         android.app.AlertDialog.Builder(this)
             .setTitle("RESET EXPLORATION?")
-            .setMessage("All GPS discoveries, manually revealed areas and drawn paths will be permanently erased.\n\nSaved objectives, pins, field notes, attachments and settings will remain untouched. GPS tracking will stop.")
+            .setMessage("All GPS discoveries, manually revealed areas and drawn paths will be permanently erased.\n\nSaved places, pins, notes, attachments and settings will remain untouched. GPS tracking will stop.")
             .setNegativeButton("CANCEL",null)
             .setPositiveButton("CONTINUE") {_,_->
                 val warning=android.app.AlertDialog.Builder(this)
@@ -6917,7 +6917,7 @@ class MainActivity : Activity(), SensorEventListener {
                                     .setMessage("Selected archive contains:\n"+
                                         summary.describe()+"\n\n"+
                                         "Restoring replaces your current map, "+
-                                        "Journal, Journey and objective progress. "+
+                                        "Saved places, expeditions and check-ins. "+
                                         "A recovery snapshot will be staged first. "+
                                         "Export a separate backup before continuing.")
                                     .setNegativeButton("CANCEL",null)
@@ -7227,7 +7227,7 @@ class MainActivity : Activity(), SensorEventListener {
         expeditionBottom?.trackingActive=true
         expeditionBottom?.gpsSearching=true
         trackButton.text="STOP GPS"
-        status.text="RECON ACTIVE / BACKGROUND ENABLED"
+        status.text="TRACKING ACTIVE / BACKGROUND ENABLED"
         if(android.os.Build.VERSION.SDK_INT>=29 && !backgroundGpsGranted()) {
             val prefs=getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE)
             if(!prefs.getBoolean("background_explained",false)) {

@@ -1,27 +1,19 @@
 package com.terraunlocked
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ExpeditionWordingTest {
-    @Test fun threeThemesMapToOneConsistentConcept() {
-        assertEquals("MISSIONS",ExpeditionWording.forId("MILITARY").heading)
-        assertEquals("OPERATION",ExpeditionWording.forId("MILITARY").journey)
-        assertEquals("DISCOVERIES",ExpeditionWording.forId("EXPLORER").heading)
-        assertEquals("DISCOVERY",ExpeditionWording.forId("EXPLORER").single)
-        assertEquals("TASKS",ExpeditionWording.forId("CIVIL").heading)
-        assertEquals("ADVENTURE",ExpeditionWording.forId("CIVIL").journey)
+    @Test fun publicWordingMatchesTheExplorationNavigation() {
+        assertEquals("EXPLORE",ExpeditionWording.heading)
+        assertEquals("PLACES",ExpeditionWording.plural)
+        assertEquals("EXPEDITIONS",ExpeditionWording.journeyHeading)
+        assertEquals("MY PLACES",ExpeditionWording.journal)
     }
-    @Test fun missionAndOperationHeadingsAreDistinctInEveryTheme() {
-        assertEquals("OPERATIONS",ExpeditionWording.military.journeyHeading)
-        assertEquals("EXPEDITIONS",ExpeditionWording.explorer.journeyHeading)
-        assertEquals("ADVENTURE",ExpeditionWording.civil.journeyHeading)
-        listOf(ExpeditionWording.military,ExpeditionWording.explorer,ExpeditionWording.civil).forEach {
-            assertNotEquals(it.plural,it.journeyHeading)
-        }
-    }
-    @Test fun unknownSelectionUsesMilitaryWithoutChangingData() {
-        assertEquals(ExpeditionWording.military,ExpeditionWording.forId("unknown"))
-        assertEquals(ExpeditionWording.military,ExpeditionWording.forId(null))
+
+    @Test fun existingNoteKindsHaveConsumerFacingLabels() {
+        assertEquals("VISITED PLACE",ExpeditionWording.noteKind("CHECKPOINT"))
+        assertEquals("PLACE",ExpeditionWording.noteKind("POI"))
+        assertEquals("PHOTO",ExpeditionWording.noteKind("PHOTO"))
     }
 }

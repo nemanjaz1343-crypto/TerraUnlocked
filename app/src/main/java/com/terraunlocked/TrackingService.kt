@@ -363,7 +363,7 @@ class TrackingService:Service(),SensorEventListener {
         },PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this,"terra_recon")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("TerraUnlocked / RECON ACTIVE")
+            .setContentTitle("TERRA is recording your route")
             .setContentText(message).setContentIntent(open)
             .addAction(android.R.drawable.ic_media_pause,"STOP",stop)
             .setOngoing(true).build()
@@ -685,7 +685,7 @@ class TrackingService:Service(),SensorEventListener {
             stopSelf();return START_NOT_STICKY
         }
         val manager=getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        manager.createNotificationChannel(NotificationChannel("terra_recon","TerraUnlocked tracking",NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel("terra_recon","TERRA tracking",NotificationManager.IMPORTANCE_LOW))
         try {
             if(Build.VERSION.SDK_INT>=29)
                 startForeground(1801,makeNotification("Moving / high accuracy"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
