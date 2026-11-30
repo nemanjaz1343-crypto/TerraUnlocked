@@ -13,14 +13,26 @@ curl --fail --silent --show-error --location --retry 3 --max-time 90 \
   -o "$work/previous.apk"
 printf '%s  %s\n' 'f18a0e5cd5aa459b03f145fca303d3363526d79d2eb9adb3e73ff54846755f18' "$work/previous.apk" | sha256sum -c
 
+die() { echo "::error::$*" >&2; exit 1; }
 signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-test -x "$signer"
-cert() { "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
-previous_cert=$(cert "$work/previous.apk")
-test -n "$previous_cert"
-test "$(cert "$candidate")" = "$previous_cert"
-test_apk=$(find app/build/outputs/apk/androidTest -name '*release*androidTest.apk' -o -name '*release*test.apk' | head -1)
-test -f "$test_apk"
+[[ -x "$signer" ]] || die "Android apksigner was not found"
+echo "Signing tool: ${signer##*/build-tools/}"
+find app/build/outputs/apk -type f -name '*.apk' -print
+[[ -f "$candidate" ]] || die "Expected signed app APK is missing"
+cert() {
+  "$signer" verify --print-certs "$1" |
+    awk 'tolower($0) ~ /signer #1 certificate sha-256 digest/ {print $NF}'
+}
+previous_cert=$(cert "$work/previous.apk") || die "Previous APK verification failed"
+[[ -n "$previous_cert" ]] || die "Previous certificate digest was not reported"
+candidate_cert=$(cert "$candidate") || die "Candidate APK verification failed"
+[[ "$candidate_cert" == "$previous_cert" ]] ||
+  die "Candidate signer ($candidate_cert) differs from previous signer ($previous_cert)"
+echo "Previous and candidate APK certificates match"
+tests=()
+mapfile -t tests < <(find app/build/outputs/apk/androidTest -type f -name '*.apk' -print)
+[[ "${#tests[@]}" == 1 ]] || die "Expected one release QA APK, found ${#tests[@]}"
+test_apk=${tests[0]}
 if [[ "$(cert "$test_apk" || true)" = "$previous_cert" ]]; then
   cp "$test_apk" "$work/test.apk"
 else
@@ -28,13 +40,16 @@ else
     --ks-pass env:TERRA_KEYSTORE_PASSWORD --key-pass env:TERRA_KEY_PASSWORD \
     --out "$work/test.apk" "$test_apk"
 fi
-test "$(cert "$work/test.apk")" = "$previous_cert"
+[[ "$(cert "$work/test.apk")" == "$previous_cert" ]] || die "QA APK signer differs from app signer"
 
 instrument() {
   adb shell am instrument -w -r -e signedUpgrade true -e expectedVersion "$version" \
     -e class "com.terraunlocked.BetaUpgradeInstrumentedTest#$1" \
     com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/$1.txt"
-  grep -Eq 'OK \(1 test\)' "$output/$1.txt"
+  grep -Eq 'OK \(1 test\)' "$output/$1.txt" || die "Instrumentation failed: $1"
+  if grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[34]' "$output/$1.txt"; then
+    die "Instrumentation did not run: $1"
+  fi
 }
 launch() {
   adb shell am force-stop "$package"
