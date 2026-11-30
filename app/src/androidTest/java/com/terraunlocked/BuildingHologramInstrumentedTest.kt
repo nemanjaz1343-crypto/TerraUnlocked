@@ -52,6 +52,55 @@ class BuildingHologramInstrumentedTest {
         }
     }
 
+    @Test fun edgeMarkersUseScreenCoordinatesForObjectivesAndEvents() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        inst.runOnMainSync {
+            val context=inst.targetContext
+            val camera=HologramCamera(900,1400,48.0,0.0,25.0683,55.1418,48e6)
+            val hud=BuildingHologramView(context) {camera}
+            hud.layout(0,0,900,1400)
+            val left=ReconObjective("edge-park","Park","NATURE",25.0683,55.1385,"","")
+            val now=System.currentTimeMillis()
+            val event=TerraEvent("edge-event","Concert","EVENT_CONCERT",25.0683,55.1451,
+                now,now+60000,"Tonight","JLT","","")
+            hud.updateMarkers(listOf(FloatingObjective(left,0.0,true)))
+            hud.updateEvents(listOf(event))
+            val bitmap=Bitmap.createBitmap(900,1400,Bitmap.Config.ARGB_8888)
+            hud.draw(Canvas(bitmap))
+            val rise=34f*context.resources.displayMetrics.density*MapMarkerPolicy.iconScale/100f*.43f
+            val park=checkNotNull(camera.project(left.latitude,left.longitude,0.0))
+            val music=checkNotNull(camera.project(event.lat,event.lon,0.0))
+            assertTrue(park.x<30 && music.x>870)
+            assertEquals(left,hud.hitMarker(park.x,park.y-rise))
+            assertEquals(event,hud.hitEvent(music.x,music.y-rise)?.second?.single())
+            assertNull(hud.hitMarker(450f,700f))
+            bitmap.recycle()
+        }
+    }
+
+    @Test fun pitchedAndRotatedTouchKeepsOriginalViewportPosition() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        inst.runOnMainSync {
+            val map=FreeRotationMapView(inst.targetContext,{true},{true},{},{})
+            map.layout(0,0,900,1400)
+            map.setMapOrientation(47f,false)
+            map.setPitchProjection(57.0)
+            val now=SystemClock.uptimeMillis()
+            val down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,18f,1140f,0)
+            val projected=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,276f,960f,0)
+            try {
+                map.dispatchTouchEvent(down)
+                val restored=map.screenTouch(projected)
+                assertEquals(18f,restored.x,.01f)
+                assertEquals(1140f,restored.y,.01f)
+            } finally {
+                down.recycle()
+                projected.recycle()
+                map.onDetach()
+            }
+        }
+    }
+
     private fun roof(camera: HologramCamera, scene: BuildingHologram) = checkNotNull(camera.project(
         scene.objective.latitude, scene.objective.longitude, checkNotNull(scene.building).height
     ))
