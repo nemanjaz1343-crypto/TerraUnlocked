@@ -9,9 +9,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
 curl --fail --silent --show-error --location --retry 3 --max-time 90 \
-  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.21/TerraUnlocked-v0.5.21.apk' \
+  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.22/TerraUnlocked-v0.5.22.apk' \
   -o "$work/previous.apk"
-printf '%s  %s\n' '68e842fca7561621cbc27ca824267a7a02fbc7d451f02e38c520794ea9c5178a' "$work/previous.apk" | sha256sum -c
+printf '%s  %s\n' '0e45a825cfad0dfdfc6c605e88041ede058577c1a434be8cdfeacab51388e768' "$work/previous.apk" | sha256sum -c
 
 die() { echo "::error::$*" >&2; exit 1; }
 signer="${TERRA_APKSIGNER:-$ANDROID_HOME/build-tools/35.0.0/apksigner}"
@@ -43,7 +43,7 @@ fi
 [[ "$(cert "$work/test.apk")" == "$previous_cert" ]] || die "QA APK signer differs from app signer"
 
 instrument() {
-  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.21 -e expectedVersion "$version" \
+  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.22 -e expectedVersion "$version" \
     -e class "com.terraunlocked.BetaUpgradeInstrumentedTest#$1" \
     com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/$1.txt"
   grep -Eq 'OK \(1 test\)' "$output/$1.txt" || die "Instrumentation failed: $1"
@@ -89,41 +89,3 @@ adb uninstall "$package"
 adb install "$candidate"
 launch clean
 sha256sum "$candidate" | tee "$output/candidate-sha256.txt"
-
-benchmark_night() {
-  local name=$1 file=$2
-  adb install "$file"
-  adb install -t "$work/test.apk"
-  adb shell am instrument -w -r -e terraRenderBench true -e terraNightBench true \
-    -e class 'com.terraunlocked.RenderPerformanceInstrumentedTest#controlledPanAndLayerAblations' \
-    com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/night-benchmark-$name.txt"
-  grep -Eq 'OK \(1 test\)' "$output/night-benchmark-$name.txt" || die "Night rendering benchmark failed: $name"
-  adb uninstall com.terraunlocked.test
-  adb uninstall "$package"
-}
-adb shell getprop ro.kernel.qemu > "$output/render-emulator-properties.txt"
-adb uninstall "$package"
-benchmark_night previous "$work/previous.apk"
-benchmark_night candidate "$candidate"
-python3 - "$output" <<'PYTHON'
-import json
-from pathlib import Path
-from statistics import median
-import sys
-
-output = Path(sys.argv[1])
-groups = {}
-for log in output.glob("night-benchmark-*.txt"):
-    for line in log.read_text().splitlines():
-        if line.startswith("INSTRUMENTATION_STATUS: terra_benchmark="):
-            row = json.loads(line.split("=", 1)[1])
-            name = row["case"].rsplit("_", 1)[0]
-            groups.setdefault(name, []).append(row)
-names = ("previous", "grading", "streets", "water", "ambient", "off_again")
-assert all(len(groups.get(name, ())) == 3 for name in names), "Expected three warm samples per configuration"
-columns = ("p50_ms", "p95_ms", "p99_ms", "jank", "cpu_ms", "pss_kib")
-summary = {name: {column: round(median(run[column] for run in groups[name]), 2)
-                  for column in columns} for name in names}
-(output / "night-benchmark-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-print(json.dumps(summary, indent=2))
-PYTHON

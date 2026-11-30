@@ -1,7 +1,6 @@
 package com.terraunlocked
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.core.graphics.ColorUtils
 import android.graphics.PointF
 import android.os.SystemClock
@@ -24,13 +23,11 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
-import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterDemSource
 import org.maplibre.android.style.sources.TileSet
 import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.android.style.light.Position
 import org.maplibre.geojson.Feature
-import org.maplibre.geojson.FeatureCollection
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -53,7 +50,6 @@ internal object VectorCameraPolicy {
 internal class VectorBasemap(
     private val context: Context,
     private val overlayMap: FreeRotationMapView,
-    private val onBuildingResolved: () -> Unit,
     private val showVector: (Boolean) -> Unit
 ) {
     val view: MapView
@@ -65,17 +61,10 @@ internal class VectorBasemap(
     private var diningVisible = true
     private var buildingOpacity = 1f
     private var footpathsVisible=true
-    private var nightLighting=NightLighting()
-    private var marineReady=false
-    private var renderedMarineIds=emptyList<String>()
-    private val marineWaterFilter=Expression.raw("""["all",
-        ["match",["get","class"],["ocean","river","dock"],true,false],
-        ["!=",["get","brunnel"],"tunnel"],["!=",["get","intermittent"],1]]""")
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
         ["!=",["get","brunnel"],"tunnel"],
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
-    private val sampleWater=Runnable {refreshWaterLights()}
 
     private val nativePoiFilters=HashMap<String,Expression?>()
     private val withoutDining=Expression.raw("""["!",["any",
@@ -129,10 +118,6 @@ internal class VectorBasemap(
                     updateVisibility(true)
                     scheduleBuildingQuery()
                     scheduleFloatingRoofs()
-                    if(!marineReady && marineAllowed()) {
-                        marineReady=true
-                        scheduleWaterLights()
-                    }
                 }
             }
             addOnDidFailLoadingMapListener {
@@ -170,7 +155,6 @@ internal class VectorBasemap(
             MapLibre.setConnected(if (offline) false else null)
         }
         if (!requested) {
-            style?.let(::applyNightLighting)
             updateVisibility(false)
             view.visibility = View.INVISIBLE
             return
@@ -181,7 +165,6 @@ internal class VectorBasemap(
         if (!wasEnabled || themeChanged || lightChanged) style?.let(::applyPalette)
         if (!wasEnabled || labelsChanged || lightChanged) style?.let(::applyLabels)
         if (!wasEnabled && renderedStyle) updateVisibility(true)
-        if (!wasEnabled || themeChanged || lightChanged) style?.let(::applyNightLighting)
     }
 
     fun syncCamera() {
@@ -204,14 +187,6 @@ internal class VectorBasemap(
         lastCamera = camera
         if (crossedBuildingZoom) scheduleBuildingQuery()
         map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
-        if(marineAllowed()) {
-            marineReady=false
-            scheduleWaterLights()
-        } else {
-            view.removeCallbacks(sampleWater)
-            if(marineReady || renderedMarineIds.isNotEmpty())style?.let(::clearWaterLights)
-            marineReady=false
-        }
     }
 
     fun retryStyle() {
@@ -221,7 +196,6 @@ internal class VectorBasemap(
     fun destroy() {
         view.removeCallbacks(buildingQuery)
         view.removeCallbacks(roofQuery)
-        view.removeCallbacks(sampleWater)
         if (networkBlocked) MapLibre.setConnected(null)
         view.onDestroy()
     }
@@ -238,9 +212,6 @@ internal class VectorBasemap(
         val map = renderer ?: return
         if (!enabled || styleRequested) return
         val generation = ++styleGeneration
-        marineReady=false
-        renderedMarineIds=emptyList()
-        view.removeCallbacks(sampleWater)
         lastRoofCamera=null
         probedRoofs.clear()
         styleRequested = true
@@ -255,8 +226,8 @@ internal class VectorBasemap(
             // Use vector features at world zoom as well as street zoom.
             loaded.layers.filterIsInstance<RasterLayer>()
                 .forEach { loaded.removeLayer(it.id) }
-            addStreetAndPathLayers(loaded)
-            addWaterLights(loaded)
+            loaded.getSourceAs<VectorSource>("openmaptiles")?.setPrefetchZoomDelta(2)
+            addDottedPaths(loaded)
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
             addPoiLabels(loaded)
@@ -266,26 +237,18 @@ internal class VectorBasemap(
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
-            applyNightLighting(loaded)
         }
     }
 
-    private fun addStreetAndPathLayers(style:Style) {
-        val streets=LineLayer("terra-warm-street-lights","openmaptiles")
-            .withSourceLayer("transportation")
-            .withFilter(Expression.raw("""["match",["get","class"],["primary","secondary","tertiary","trunk"],true,false]"""))
-            .withProperties(visibility(Property.NONE),lineWidth(1.35f),lineCap(Property.LINE_CAP_ROUND))
-            .apply {minZoom=15f}
+    private fun addDottedPaths(style:Style) {
         val dotted=LineLayer("terra-dotted-paths","openmaptiles")
             .withSourceLayer("transportation").withFilter(pathFilter)
             .withProperties(lineWidth(1.8f),lineDasharray(arrayOf(.20f,2.8f)),lineCap(Property.LINE_CAP_ROUND))
             .apply {minZoom=14f}
         val upperLayer=style.layers.firstOrNull {it is FillExtrusionLayer || it is SymbolLayer}
         if(upperLayer!=null) {
-            style.addLayerBelow(streets,upperLayer.id)
             style.addLayerBelow(dotted,upperLayer.id)
         } else {
-            style.addLayer(streets)
             style.addLayer(dotted)
         }
         style.layers.filterIsInstance<LineLayer>().filter {
@@ -305,97 +268,6 @@ internal class VectorBasemap(
     private fun applyFootpaths(style:Style) {
         val dotted=style.getLayer("terra-dotted-paths")
         dotted?.setProperties(visibility(if(footpathsVisible)Property.VISIBLE else Property.NONE))
-    }
-
-    fun setNightLighting(lighting:NightLighting) {
-        if(nightLighting==lighting)return
-        nightLighting=lighting
-        style?.let(::applyNightLighting)
-    }
-
-    private fun applyNightLighting(style:Style) {
-        val vice=theme=="VICE_CITY"
-        style.getLayer("terra-warm-street-lights")?.setProperties(
-            visibility(if(enabled && night && nightLighting.master && nightLighting.streets)
-                Property.VISIBLE else Property.NONE),
-            lineColor(if(vice)"#E4B57B" else "#D0AB75"),
-            lineOpacity(if(vice).46f else .28f))
-        if(marineAllowed())scheduleWaterLights()
-        else {
-            view.removeCallbacks(sampleWater)
-            marineReady=false
-            clearWaterLights(style)
-        }
-    }
-
-    private fun addWaterLights(style:Style) {
-        for(name in listOf("warm","cool","amber")) {
-            val bitmap=context.assets.open("night-lighting/water_light_$name.png").use {BitmapFactory.decodeStream(it)}
-            if(bitmap!=null)style.addImage("terra-water-$name",bitmap)
-        }
-        style.addSource(GeoJsonSource("terra-water-lights"))
-        val lights=SymbolLayer("terra-decorative-water-lights","terra-water-lights").withProperties(
-            visibility(Property.NONE),iconImage(Expression.get("sprite")),iconSize(.36f),
-            iconAllowOverlap(false),iconIgnorePlacement(true),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP))
-        val roof=style.layers.firstOrNull {
-            (it is FillLayer && it.sourceLayer=="building") || it is FillExtrusionLayer
-        }
-        if(roof==null)style.addLayer(lights) else style.addLayerBelow(lights,roof.id)
-    }
-
-    private fun marineAllowed():Boolean {
-        val camera=lastCamera ?: return false
-        return enabled && showing && night && nightLighting.master && nightLighting.water &&
-            camera.zoom>=13.0
-    }
-
-    private fun scheduleWaterLights() {
-        view.removeCallbacks(sampleWater)
-        view.postDelayed(sampleWater,250L)
-    }
-
-    private fun clearWaterLights(style:Style) {
-        val layer=style.getLayer("terra-decorative-water-lights") ?: return
-        if(layer.visibility.value!=Property.NONE)layer.setProperties(visibility(Property.NONE))
-        if(renderedMarineIds.isEmpty())return
-        renderedMarineIds=emptyList()
-        style.getSourceAs<GeoJsonSource>("terra-water-lights")
-            ?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
-    }
-
-    private fun refreshWaterLights() {
-        if(!marineAllowed())return
-        val loaded=style ?: return
-        val map=renderer ?: return
-        val source=loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
-        val camera=lastCamera ?: return
-        val center=camera.target ?: return
-        val width=view.width.toFloat()
-        val height=view.height.toFloat()
-        val corners=listOf(PointF(0f,0f),PointF(width,0f),PointF(0f,height),PointF(width,height))
-        val span=corners.maxOf {
-            val point=map.projection.fromScreenLocation(it)
-            maxOf(kotlin.math.abs(point.latitude-center.latitude),kotlin.math.abs(point.longitude-center.longitude))
-        }.coerceAtMost(.035)
-        val vice=theme=="VICE_CITY"
-        val close=camera.zoom>=16.0
-        val features=MarineLights.sample(source.querySourceFeatures(arrayOf("water"),marineWaterFilter),
-            center.latitude,center.longitude,span,if(vice)12 else 6,
-            spacing=if(close)80.0 else 160.0,
-            shoreBuffer=if(close)28.0 else 75.0,
-            density=if(close)2 else 7) {point->
-            val pixel=map.projection.toScreenLocation(LatLng(point.latitude(),point.longitude()))
-            pixel.x in 0f..width && pixel.y in 0f..height
-        }
-        val ids=features.mapNotNull {it.id()}
-        if(ids!=renderedMarineIds) {
-            loaded.getSourceAs<GeoJsonSource>("terra-water-lights")
-                ?.setGeoJson(FeatureCollection.fromFeatures(features))
-            renderedMarineIds=ids
-        }
-        loaded.getLayer("terra-decorative-water-lights")?.setProperties(
-            visibility(if(features.isNotEmpty())Property.VISIBLE else Property.NONE),
-            iconOpacity(if(vice).92f else .68f))
     }
 
     private fun addTerrainRelief(style:Style) {
@@ -489,7 +361,6 @@ internal class VectorBasemap(
                     )
                 }
                 is LineLayer -> when {
-                    layer.id=="terra-warm-street-lights" -> Unit
                     layer.id=="terra-dotted-paths" ->
                         layer.setProperties(lineColor(palette.dottedPath),lineOpacity(if(night).83f else .92f))
                     layer.id=="terra-water-edge" -> layer.setProperties(
@@ -705,7 +576,6 @@ internal class VectorBasemap(
         if (destinationBuilding != null || destinationArea!=null) {
             matchedDestination = target
             overlayMap.invalidate()
-            onBuildingResolved()
         }
     }
 
@@ -728,7 +598,6 @@ internal class VectorBasemap(
     private fun applyLabels(style: Style) {
         style.layers.filterIsInstance<SymbolLayer>().forEach { layer ->
             val visible = when {
-                layer.id == "terra-decorative-water-lights" -> return@forEach
                 layer.sourceLayer == "transportation" -> true // One-way arrows.
                 labels == BasemapLabels.NONE -> false
                 layer.id == "terra-public-poi" || layer.id == "terra-parking" ->

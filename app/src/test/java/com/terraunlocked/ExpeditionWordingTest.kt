@@ -8,7 +8,7 @@ class ExpeditionWordingTest {
         assertEquals("EXPLORE",ExpeditionWording.heading)
         assertEquals("PLACES",ExpeditionWording.plural)
         assertEquals("EXPEDITIONS",ExpeditionWording.journeyHeading)
-        assertEquals("MY PLACES",ExpeditionWording.journal)
+        assertEquals("Journal",ExpeditionWording.journal)
     }
 
     @Test fun existingNoteKindsHaveConsumerFacingLabels() {

@@ -7,7 +7,7 @@ internal object ExpeditionWording {
     const val plural="PLACES"
     const val journey="EXPEDITION"
     const val journeyHeading="EXPEDITIONS"
-    const val journal="MY PLACES"
+    const val journal="Journal"
     const val savedPlaces="HOME & WORK"
     const val statistics="MY STATS"
     const val measure="Measure Distance"
