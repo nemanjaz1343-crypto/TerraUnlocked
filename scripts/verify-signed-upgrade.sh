@@ -82,6 +82,7 @@ instrument seedPreviousRelease
 instrument verifyOnDiskBeforeUpgrade
 adb install -r "$candidate"
 instrument verifyUpdatedRelease
+instrument verifyCardCameraRestoration
 launch upgraded
 pan_sample upgraded
 adb uninstall com.terraunlocked.test
