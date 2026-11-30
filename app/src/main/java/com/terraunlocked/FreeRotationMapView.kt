@@ -21,6 +21,7 @@ internal class FreeRotationMapView(context:Context,
     private val pitchMatrix = Matrix()
     private val inversePitch = Matrix()
     private var pitch = 0.0
+    val actualPitch get()=pitch
     private val framePitch=Matrix()
     private val groundToViewport=Matrix()
     private val viewportToGround=Matrix()
@@ -175,11 +176,12 @@ internal class FreeRotationMapView(context:Context,
         }
     }
 
-    fun drawGroundPaint(canvas:Canvas,paint:Paint,shader:Shader?=null,local:Matrix?=null) {
+    fun drawGroundPaint(canvas:Canvas,paint:Paint,shader:Shader?=null,local:Matrix?=null,screenOffsetY:Float=0f) {
         drawInViewport(canvas) {
             try {
                 if(shader!=null && local!=null) {
                     viewportShader.setConcat(groundToViewport,local)
+                    if(screenOffsetY!=0f)viewportShader.postTranslate(0f,screenOffsetY)
                     shader.setLocalMatrix(viewportShader)
                     paint.shader=shader
                 }

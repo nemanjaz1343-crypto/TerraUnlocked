@@ -30,6 +30,8 @@ class DiscoveryFogOverlay(
         while(pulses.size>6)pulses.removeFirst()
     }
     var fogVisible = true
+    var atmosphericMist=false
+    private val elevatedMistPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     var opacity = MistPolicy.DEFAULT
     var showRoute = false
     var showCheckpoints = true
@@ -180,6 +182,12 @@ class DiscoveryFogOverlay(
             ExpeditionThemes.current.gold,android.graphics.PorterDuff.Mode.SRC_IN)
         fogPaint.color=color
         maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
+        val elevated=if(ExpeditionThemes.current.id=="VICE_CITY") {
+            if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
+        } else {
+            if(night)0xff465b4d.toInt() else 0xffa2b49a.toInt()
+        }
+        elevatedMistPaint.colorFilter=android.graphics.PorterDuffColorFilter(elevated,android.graphics.PorterDuff.Mode.SRC_IN)
     }
     private val bitmapRoutePaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply{
         colorFilter=android.graphics.PorterDuffColorFilter(
@@ -401,8 +409,20 @@ class DiscoveryFogOverlay(
         // No projected geometry edge can cut across the fog at the camera horizon.
         shaderMatrix.setScale(bounds.width()/fog.width,bounds.height()/fog.height)
         shaderMatrix.postTranslate(bounds.left,bounds.top)
-        if(viewport!=null && !benchmarkLegacyFogClip)viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
-        else {
+        if(viewport!=null && !benchmarkLegacyFogClip) {
+            // Reuse the exact same geography mask. A lighter, elevated copy
+            // gives a low mist bank at tilted angles without volumetric ray
+            // marching, per-building meshes, particles or a new renderer.
+            val lift=MistPolicy.lift(viewport.actualPitch,mapView.zoomLevelDouble,viewport.height)
+            if(atmosphericMist && lift>0f) {
+                val upper=MistPolicy.upperAlpha(fogPaint.alpha,viewport.actualPitch)
+                maskPaint.alpha=MistPolicy.baseAlpha(fogPaint.alpha,upper)
+                viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
+                elevatedMistPaint.alpha=upper
+                viewport.drawGroundPaint(canvas,elevatedMistPaint,shader,shaderMatrix,-lift)
+                maskPaint.alpha=fogPaint.alpha
+            } else viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
+        } else {
             shader.setLocalMatrix(shaderMatrix)
             maskPaint.shader=shader
             canvas.drawPaint(maskPaint)

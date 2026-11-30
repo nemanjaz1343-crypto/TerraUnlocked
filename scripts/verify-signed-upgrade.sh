@@ -9,9 +9,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
 curl --fail --silent --show-error --location --retry 3 --max-time 90 \
-  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.24/TerraUnlocked-v0.5.24.apk' \
+  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.25/TerraUnlocked-v0.5.25.apk' \
   -o "$work/previous.apk"
-printf '%s  %s\n' '63aab8142130c0b085928820049d286ec796624282df4abae0ac32e7919939de' "$work/previous.apk" | sha256sum -c
+printf '%s  %s\n' '870916dd9bf5b6c7cf2570275535c86826b1cfaeec758c23c8a2f6eea36262e7' "$work/previous.apk" | sha256sum -c
 
 die() { echo "::error::$*" >&2; exit 1; }
 signer="${TERRA_APKSIGNER:-$ANDROID_HOME/build-tools/35.0.0/apksigner}"
@@ -43,7 +43,7 @@ fi
 [[ "$(cert "$work/test.apk")" == "$previous_cert" ]] || die "QA APK signer differs from app signer"
 
 instrument() {
-  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.24 -e expectedVersion "$version" \
+  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.25 -e expectedVersion "$version" \
     -e class "com.terraunlocked.BetaUpgradeInstrumentedTest#$1" \
     com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/$1.txt"
   grep -Eq 'OK \(1 test\)' "$output/$1.txt" || die "Instrumentation failed: $1"
@@ -85,6 +85,12 @@ instrument verifyUpdatedRelease
 instrument verifyCardCameraRestoration
 launch upgraded
 pan_sample upgraded
+# The optional visual experiment is benchmarked on a disposable emulator.
+# Keep the stable default off even if live tile access is unavailable.
+adb shell am instrument -w -r -e terraRenderBench true -e terraMistBench true \
+  -e class 'com.terraunlocked.RenderPerformanceInstrumentedTest#controlledPanAndLayerAblations' \
+  com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/mist-benchmark.txt" || true
+adb pull /sdcard/Android/data/com.terraunlocked/files/mist-review "$output/mist-review" || true
 adb uninstall com.terraunlocked.test
 adb uninstall "$package"
 adb install "$candidate"

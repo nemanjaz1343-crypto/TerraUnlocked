@@ -1648,6 +1648,7 @@ class MainActivity : Activity(), SensorEventListener {
             "terra_display_options_v1",Context.MODE_PRIVATE)
             .getBoolean("route_enabled",false)
         val mistPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        fogOverlay.atmosphericMist=mistPrefs.getBoolean("atmospheric_mist",false)
         fogOverlay.opacity=MistPolicy.restore(
             mistPrefs.getInt("fog_strength",-1).takeIf {it>=0},
             mistPrefs.getInt("mist_opacity",160))
@@ -4497,7 +4498,7 @@ class MainActivity : Activity(), SensorEventListener {
         hologramCard=body
         val compact=compactHologram
         val width=if(compact)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
-            else minOf(dp(278),(map.width*.78f).toInt())
+            else minOf(dp(348),map.width-dp(24))
         val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.CENTER
         body.clipToOutline=true
         hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2,gravity))
@@ -4571,18 +4572,14 @@ class MainActivity : Activity(), SensorEventListener {
         val completed=objectiveStore.completed(o.id)
         // One rounded background; measure against the map, keeping the action
         // row fully visible while longer information can scroll naturally.
-        val body=object:LinearLayout(this) {
-            override fun onMeasure(w:Int,h:Int) {
-                val maximum=minOf((map.height-dp(24)).coerceAtLeast(1),
-                    (map.height*.84f).toInt().coerceAtLeast(1),dp(560))
-                val cap=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)maximum
-                    else minOf(maximum,View.MeasureSpec.getSize(h))
-                super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
-            }
-        }.apply {
+        val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(12),dp(8),dp(12),dp(12))
-            background=KitChrome.capsule(palette,false,dp(12).toFloat())
+            setPadding(dp(14),dp(14),dp(14),dp(16))
+            background=GradientDrawable().apply {
+                cornerRadius=dp(12).toFloat()
+                setColor(palette.surface)
+                setStroke(dp(1),subtleOutline(palette.accent,90))
+            }
             foreground=null
             clipChildren=true
             clipToPadding=true
@@ -4593,14 +4590,23 @@ class MainActivity : Activity(), SensorEventListener {
             orientation=LinearLayout.VERTICAL
             setPadding(0,0,dp(3),dp(4))
         }
-        val roll=ScrollView(this).apply {
+        // Measure the scrolling body separately: no weighted wrap_content
+        // child can consume the space reserved for the fixed action footer.
+        val roll=object:ScrollView(this) {
+            override fun onMeasure(w:Int,h:Int) {
+                val cap=(minOf((map.height*.87f).toInt(),dp(580))-dp(146)).coerceAtLeast(1)
+                val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)cap
+                    else minOf(cap,View.MeasureSpec.getSize(h))
+                super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
             addView(info,android.widget.FrameLayout.LayoutParams(-1,-2))
             isFillViewport=false
             isVerticalScrollBarEnabled=true
             overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
             contentDescription="Place information"
         }
-        body.addView(roll,LinearLayout.LayoutParams(-1,-2,1f))
+        body.addView(roll,LinearLayout.LayoutParams(-1,-2))
         val header=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         val statusLabel=label("",10,palette.accent).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
         fun updateCardStatus() {
@@ -4611,12 +4617,33 @@ class MainActivity : Activity(), SensorEventListener {
         }
         updateCardStatus()
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
-        header.minimumHeight=dp(26)
+        header.minimumHeight=dp(18)
         info.addView(header)
         info.addView(label(o.name,18,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            setPadding(0,0,0,dp(6))
+            setPadding(0,dp(3),0,dp(12))
         })
+        val columns=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.TOP
+            baselineAligned=false
+        }
+        val left=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(0,0,dp(8),0)
+        }
+        val right=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(9),0,0,0)
+        }
+        columns.addView(left,LinearLayout.LayoutParams(0,-2,1.2f))
+        columns.addView(View(this).apply {
+            setBackgroundColor(subtleOutline(palette.muted,70))
+        },LinearLayout.LayoutParams(dp(1),-1))
+        columns.addView(right,LinearLayout.LayoutParams(0,-2,1f))
+        info.addView(columns,LinearLayout.LayoutParams(-1,-2))
+        left.addView(label("INFO",10,palette.muted).apply {setPadding(0,0,0,dp(6))})
+        right.addView(label("CHECK-IN",10,palette.accent).apply {setPadding(0,0,0,dp(6))})
         val district=when(o.id){
             "almas","jltpark"->"Jumeirah Lakes Towers"
             "marinamall","marinawalk","pier7","skydive"->"Dubai Marina"
@@ -4632,10 +4659,24 @@ class MainActivity : Activity(), SensorEventListener {
             if(result[0]<1000f)"${result[0].toInt()} m"
             else "%.1f km".format(java.util.Locale.US,result[0]/1000f)
         }
-        info.addView(districtLabel)
-        distance?.let {info.addView(label("Distance  "+it,12,palette.light))}
-        info.addView(label("Check-in  ·  Within 100 m + photo",11,palette.accent))
-        info.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
+        left.addView(districtLabel)
+        distance?.let {left.addView(label("Distance  "+it,12,palette.light))}
+        val within=lastKnownFixTime>0L &&
+            System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
+            fogOverlay.currentPosition?.let {
+                GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=100.0
+            }==true
+        right.addView(label(if(completed)"✓  Complete" else if(within)"✓  Within 100 m" else "○  Within 100 m",12,
+            if(completed || within)palette.secondary else palette.light))
+        val accurate=lastKnownFixTime>0L &&
+            System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
+            fogOverlay.positionAccuracy>0f && fogOverlay.positionAccuracy<=35f
+        right.addView(label(if(completed || accurate)"✓  GPS ≤35 m" else "○  GPS ≤35 m",12,
+            if(completed || accurate)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,0)})
+        right.addView(label(if(completed)"✓  Photo verified" else "○  Photo required",12,
+            if(completed)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,dp(5))})
+        right.addView(label(if(completed)"COMPLETED" else if(objectiveStore.active==o.id)"FOLLOWING" else "NOT FOLLOWING",10,palette.accent))
+        left.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
             setPadding(0,dp(5),0,dp(5))
         })
         val expandedInfo=LinearLayout(this).apply {
@@ -4643,19 +4684,25 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val coordinates=String.format(java.util.Locale.US,"%.5f, %.5f",o.latitude,o.longitude)
         expandedInfo.addView(label(coordinates,11,palette.muted))
-        info.addView(expandedInfo)
+        left.addView(expandedInfo)
 
         fun cardButton(caption:String,primary:Boolean=false,click:()->Unit)=action(caption).apply {
             maxLines=2
-            textSize=11f
+            textSize=12f
+            setPadding(dp(5),0,dp(5),0)
+            stateListAnimator=null
             background=GradientDrawable().apply {
-                cornerRadius=dp(5).toFloat()
+                cornerRadius=dp(7).toFloat()
                 setColor(if(primary)palette.raised else palette.moss)
-                setStroke(dp(1),if(primary)palette.accent else palette.muted)
+                setStroke(dp(1),if(primary)palette.accent else subtleOutline(palette.muted,130))
             }
             setOnClickListener {click()}
         }
-        val actions=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
+        val actions=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER_VERTICAL
+            clipChildren=false
+        }
         val active=objectiveStore.active==o.id
         val primaryIsPhoto=active && !completed
         val toggleActive:()->Unit={
@@ -4675,18 +4722,9 @@ class MainActivity : Activity(), SensorEventListener {
         },LinearLayout.LayoutParams(dp(44),dp(44)).apply {rightMargin=dp(5)})
         actions.addView(cardButton(if(primaryIsPhoto)"PHOTO CHECK-IN" else if(active)"✓ FOLLOWING" else "FOLLOW PLACE",
             true,if(primaryIsPhoto)photoAction else toggleActive),LinearLayout.LayoutParams(0,dp(44),1f))
-        val more=cardButton("⋯") { }.apply {contentDescription="More location actions"}
-        more.setOnClickListener {
-            val options=buildList {
-                if(primaryIsPhoto)add(5 to "Deactivate")
-                else if(!completed)add(6 to "Photo + Complete")
-                add(1 to if(stopIndex>=0)"Remove from "+terms.journey else "Add to "+terms.journey)
-                add(2 to terms.journeyHeading)
-                if(saved)add(3 to "Move pin")
-                add(4 to if(saved)"Delete" else "Hide")
-            }
-            showObjectiveActions(more,options) { id ->
-                when(id){
+        body.addView(actions,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(9)})
+        fun directAction(id:Int) {
+            when(id){
                     5->toggleActive()
                     6->photoAction()
                     1->{
@@ -4717,15 +4755,35 @@ class MainActivity : Activity(), SensorEventListener {
                         }
                     }
                 }
-            }
+
         }
-        actions.addView(more,LinearLayout.LayoutParams(dp(44),dp(44)).apply {leftMargin=dp(5)})
-        body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
+        val icons=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER_VERTICAL
+            clipChildren=false
+        }
+        fun icon(glyph:String,description:String,id:Int) {
+            val control=cardButton(glyph) {directAction(id)}.apply {
+                textSize=18f
+                contentDescription=description
+                if(android.os.Build.VERSION.SDK_INT>=26)tooltipText=description
+            }
+            icons.addView(control,LinearLayout.LayoutParams(0,dp(44),1f).apply {
+                leftMargin=dp(2);rightMargin=dp(2)
+            })
+        }
+        if(primaryIsPhoto)icon("Ⅱ","Deactivate follow",5)
+        else if(!completed)icon("▣","Photo check-in",6)
+        icon(if(stopIndex>=0)"−" else "+",if(stopIndex>=0)"Remove from expedition" else "Add to expedition",1)
+        icon("≋","Open expeditions",2)
+        if(saved)icon("⌖","Move pin",3)
+        icon(if(saved)"×" else "⊘",if(saved)"Delete saved place" else "Hide place",4)
+        body.addView(icons,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(5)})
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
-                minimumHeight=dp(44)
-                setPadding(0,0,dp(7),0)
+                minimumHeight=dp(32)
+                setPadding(0,dp(3),dp(2),dp(3))
                 setOnClickListener {click()}
             }
             val links=objectiveLinkResolver.cached(o)
@@ -6733,6 +6791,18 @@ class MainActivity : Activity(), SensorEventListener {
             }
             if(tab=="DISPLAY") {
                 val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                optionGrid.addView(android.widget.Switch(this).apply {
+                    text="Atmospheric 3D mist (experimental)"
+                    setTextColor(sand)
+                    minimumHeight=dp(48)
+                    isChecked=fogOverlay.atmosphericMist
+                    setOnCheckedChangeListener {_,enabled->
+                        fogOverlay.atmosphericMist=enabled
+                        displayPrefs.edit().putBoolean("atmospheric_mist",enabled).apply()
+                        refresh()
+                    }
+                },LinearLayout.LayoutParams(-1,-2))
+                optionGrid.addView(label("Soft height-layered mist in tilted view. Classic fog remains in 2D.",11,sage))
                 val interfaceLabel=label("Interface transparency · $interfaceTransparency%",12,sand)
                 optionGrid.addView(interfaceLabel)
                 optionGrid.addView(SeekBar(this).apply {

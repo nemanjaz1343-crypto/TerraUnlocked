@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main, terra-v0.5.25]
+    branches: [main, terra-v0.5.26]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
   signed-candidate:
     if: |
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.25' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.26' || github.ref == 'refs/heads/main'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -139,8 +139,8 @@ jobs:
           gh release create "$TERRA_TAG" "$TERRA_APK" --title "TerraUnlocked $TERRA_TAG" \
             --notes-file "$RUNNER_TEMP/terra-release-notes.md" --latest --target "$GITHUB_SHA"
 
-      - name: Publish verified v0.5.25 hotfix for in-app updates
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.25'
+      - name: Publish verified v0.5.26 hotfix for in-app updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.26'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -150,10 +150,10 @@ jobs:
             exit 0
           fi
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$latest" == v0.5.24 ]]
+          [[ "$latest" == v0.5.25 ]]
           gh release create "$TERRA_TAG" "$TERRA_APK" --draft --target "$GITHUB_SHA" \
-            --title 'TERRA v0.5.25' \
-            --notes 'Simplifies place details, removes the Close and More details controls, moves the interface toggle to the bottom, guards rapid zoom-out fog transitions, and adds bounded foreground GPS acquisition with direct GNSS fallback. Unit tests, signing and emulator upgrade tests must pass before publication.'
+            --title 'TERRA v0.5.26' \
+            --notes 'Two-column place details, direct action icons, fixed footer spacing, and optional experimental atmospheric mist in 3D. Enable it in Settings > Display. Classic fog remains the default. Unit tests, signing and emulator upgrade checks must pass before publication.'
           mkdir -p "$RUNNER_TEMP/release-check"
           gh release download "$TERRA_TAG" -p "$TERRA_APK" -D "$RUNNER_TEMP/release-check"
           cmp "$TERRA_APK" "$RUNNER_TEMP/release-check/$TERRA_APK"
