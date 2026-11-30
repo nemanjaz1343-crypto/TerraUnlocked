@@ -118,6 +118,22 @@ class BetaUpgradeInstrumentedTest {
             }
             android.os.SystemClock.sleep(900)
             inst.runOnMainSync {
+                val card=field("hologramCard").get(activity) as android.view.ViewGroup
+                assertTrue(card.clipToOutline)
+                assertNull(card.foreground)
+                assertTrue(card.height<=map.height)
+                val toggle=field("mapControlsToggle").get(activity) as android.view.View
+                val params=toggle.layoutParams as android.widget.FrameLayout.LayoutParams
+                assertEquals(android.view.Gravity.BOTTOM,
+                    params.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK)
+                val texts=mutableListOf<String>()
+                fun collect(view:android.view.View) {
+                    if(view is android.widget.TextView)texts.add(view.text.toString())
+                    if(view is android.view.ViewGroup)for(i in 0 until view.childCount)collect(view.getChildAt(i))
+                }
+                collect(card)
+                assertTrue(texts.any {it.matches(Regex("-?\\d+\\.\\d+, -?\\d+\\.\\d+"))})
+                assertFalse(texts.any {it.contains("More details",true) || it.contains("Close",true)})
                 assertTrue(map.zoomLevelDouble>16.5)
                 invoke("showObjective",place)
                 assertNull(field("cameraBeforeCard").get(activity))
