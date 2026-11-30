@@ -274,9 +274,8 @@ class DiscoveryFogOverlay(
         if(!fluidBrush.awaitingRaster && !needsSnapshot(map))return
         val now=android.os.SystemClock.uptimeMillis()
         if(organicMask!=null && !fluidBrush.awaitingRaster &&
-            (now-lastZoomOutAt<65L || (kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
-                now-lastPanElapsed<100L))) {
-            scheduleRaster(65L)
+            (now-lastZoomOutAt<110L || now-lastPanElapsed<120L)) {
+            scheduleRaster(120L)
             return
         }
         // Projection metadata is captured on UI thread only when idle.
@@ -408,15 +407,21 @@ class DiscoveryFogOverlay(
             if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
             return
         }
-        // A close-up raster shrinks into a visible rectangle on a fast
-        // zoom-out. Until a broad geographic snapshot is ready, use uniform
-        // mist instead of exposing a stale tile-shaped reveal.
-        if(FogCachePolicy.staleFootprint(mapView.zoomLevelDouble-cachedZoom,
-                bounds.width(),bounds.height(),mapView.width,mapView.height)) {
+        // Gradually attenuate a shrinking cached footprint instead of
+        // abruptly switching the whole screen between fog and reveal.
+        val fullAlpha=fogPaint.alpha
+        val confidence=FogCachePolicy.footprintConfidence(mapView.zoomLevelDouble-cachedZoom,
+            bounds.width(),bounds.height(),mapView.width,mapView.height)
+        if(confidence<1f) {
+            val uniform=MistPolicy.uniformAlpha(fullAlpha,confidence)
+            fogPaint.alpha=uniform
             if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
-            scheduleRaster(15L)
-            return
+            fogPaint.alpha=fullAlpha
+            maskPaint.alpha=MistPolicy.remainingAlpha(fullAlpha,uniform)
+            if(!pendingBuild && inFlightBuilds==0)scheduleRaster(45L)
+            if(confidence<=0f)return
         }
+        val effectiveAlpha=maskPaint.alpha
         // Coverage is in viewport pixels while the mask stays in ground coordinates.
         // No projected geometry edge can cut across the fog at the camera horizon.
         shaderMatrix.setScale(bounds.width()/fog.width,bounds.height()/fog.height)
@@ -427,12 +432,12 @@ class DiscoveryFogOverlay(
             // marching, per-building meshes, particles or a new renderer.
             val lift=MistPolicy.lift(viewport.actualPitch,mapView.zoomLevelDouble,viewport.height)
             if(atmosphericMist && lift>0f) {
-                val upper=MistPolicy.upperAlpha(fogPaint.alpha,viewport.actualPitch)
-                maskPaint.alpha=MistPolicy.baseAlpha(fogPaint.alpha,upper)
+                val upper=MistPolicy.upperAlpha(effectiveAlpha,viewport.actualPitch)
+                maskPaint.alpha=MistPolicy.baseAlpha(effectiveAlpha,upper)
                 viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
                 elevatedMistPaint.alpha=upper
                 elevatedShader?.let {viewport.drawGroundPaint(canvas,elevatedMistPaint,it,shaderMatrix,-lift)}
-                maskPaint.alpha=fogPaint.alpha
+                maskPaint.alpha=effectiveAlpha
             } else viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
         } else {
             shader.setLocalMatrix(shaderMatrix)
