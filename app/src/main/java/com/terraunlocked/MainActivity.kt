@@ -4661,9 +4661,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
         left.addView(districtLabel)
         distance?.let {left.addView(label("Distance  "+it,12,palette.light))}
-        val within=fogOverlay.currentPosition?.let {
-            GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=100.0
-        }==true
+        val within=lastKnownFixTime>0L &&
+            System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
+            fogOverlay.currentPosition?.let {
+                GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=100.0
+            }==true
         right.addView(label(if(completed)"✓  Complete" else if(within)"✓  Within 100 m" else "○  Within 100 m",12,
             if(completed || within)palette.secondary else palette.light))
         right.addView(label(if(completed)"✓  Photo verified" else "○  Photo required",12,
@@ -4765,7 +4767,7 @@ class MainActivity : Activity(), SensorEventListener {
                 leftMargin=dp(2);rightMargin=dp(2)
             })
         }
-        if(primaryIsPhoto)icon("⊘","Deactivate follow",5)
+        if(primaryIsPhoto)icon("Ⅱ","Deactivate follow",5)
         else if(!completed)icon("▣","Photo check-in",6)
         icon(if(stopIndex>=0)"−" else "+",if(stopIndex>=0)"Remove from expedition" else "Add to expedition",1)
         icon("≋","Open expeditions",2)
