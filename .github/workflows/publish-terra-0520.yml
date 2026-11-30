@@ -1,0 +1,39 @@
+name: Publish approved TERRA v0.5.20
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-terra-0520.yml'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the previously verified signed Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh release view --json tagName --jq .tagName)" == v0.5.17 ]]
+          cd "$RUNNER_TEMP"
+          gh run download 46458332534 --name terra-verified-signed-candidate
+          printf '%s  %s\n' fd2464f4d6429181071871eb94a9431ff56ff83e0dcd7b8108ec6697d078c0fe TerraUnlocked-v0.5.20.apk | sha256sum -c
+          if ! gh release view v0.5.20 >/dev/null 2>&1; then
+            gh release create v0.5.20 --draft --target e9d1733394367a6fc78b8dbeb1f62897f3481b11 \
+              --title 'TERRA v0.5.20' \
+              --notes 'Clearer labels across the map, saved places and check-ins. The signed package passed emulator installation and upgrade checks from v0.5.17. Physical-device verification is pending.'
+          fi
+          [[ "$(gh release view v0.5.20 --json isDraft --jq .isDraft)" == true ]]
+          if [[ "$(gh release view v0.5.20 --json assets --jq '.assets[] | select(.name == "TerraUnlocked-v0.5.20.apk") | .name')" == '' ]]; then
+            gh release upload v0.5.20 TerraUnlocked-v0.5.20.apk
+          fi
+          mkdir release-verification
+          gh release download v0.5.20 -p TerraUnlocked-v0.5.20.apk -D release-verification
+          cmp TerraUnlocked-v0.5.20.apk release-verification/TerraUnlocked-v0.5.20.apk
+          gh release edit v0.5.20 --draft=false --latest
+          [[ "$(gh release view --json tagName --jq .tagName)" == v0.5.20 ]]
