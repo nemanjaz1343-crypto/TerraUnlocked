@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main]
+    branches: [main, terra-v0.5.22]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,7 +39,9 @@ jobs:
           if-no-files-found: ignore
 
   signed-candidate:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: |
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/terra-v0.5.22')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -82,9 +84,13 @@ jobs:
           printf '%s  %s\n' 'bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88' "$archive" | sha256sum -c
           unzip -qo "$archive" -d "$RUNNER_TEMP/terra-build-tools"
           printf 'TERRA_APKSIGNER=%s\n' "$RUNNER_TEMP/terra-build-tools/android-15/apksigner" >> "$GITHUB_ENV"
+      - name: Verify candidate package and signing identity
+        run: bash scripts/check-hotfix-package.sh
       - name: Enable KVM
+        if: github.event_name == 'workflow_dispatch'
         run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Verify fresh install and in-place update
+        if: github.event_name == 'workflow_dispatch'
         uses: reactivecircus/android-emulator-runner@v2
         env:
           TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
@@ -102,7 +108,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/terra-release.jks"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: terra-signed-upgrade-reports
           path: app/build/reports/signed-beta/
@@ -115,7 +121,7 @@ jobs:
           echo "TERRA_TAG=v$VERSION" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: terra-verified-signed-candidate
+          name: ${{ github.event_name == 'workflow_dispatch' && 'terra-verified-signed-candidate' || 'terra-signed-hotfix-candidate' }}
           path: ${{ env.TERRA_APK }}
           if-no-files-found: error
       - name: Publish approved stable release

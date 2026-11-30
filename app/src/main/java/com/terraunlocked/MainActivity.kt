@@ -6115,7 +6115,7 @@ class MainActivity : Activity(), SensorEventListener {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
         vectorBasemap?.setNightLighting(NightLighting.read(
-            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)),fogEnabled && fogOverlay.opacity>0)
+            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
     }
 
@@ -6595,7 +6595,7 @@ class MainActivity : Activity(), SensorEventListener {
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
                     "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
-                        fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;updateVectorBasemap();refresh()
+                        fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
                     "MARKERS  ${if(fogOverlay.showCheckpoints) "ON" else "OFF"}" to {
                         fogOverlay.showCheckpoints=!fogOverlay.showCheckpoints;refresh()
@@ -6725,7 +6725,6 @@ class MainActivity : Activity(), SensorEventListener {
                             showStrength(value)
                             getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
                                 .edit().putInt("fog_strength",value).apply()
-                            updateVectorBasemap()
                             map.invalidate()
                         }
                         override fun onStartTrackingTouch(bar:SeekBar?) {}

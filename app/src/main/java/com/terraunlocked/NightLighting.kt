@@ -31,11 +31,12 @@ internal data class NightLighting(
 
 internal object MarineLights {
     private const val METRES_PER_DEGREE=111_320.0
-    private const val LATITUDE_STEP=160.0/METRES_PER_DEGREE
     private const val SHORE_BUFFER=75.0
     private val variants=listOf("warm","cool","amber")
 
-    fun sample(features:List<Feature>, latitude:Double, longitude:Double, span:Double, limit:Int):List<Feature> {
+    fun sample(features:List<Feature>, latitude:Double, longitude:Double, span:Double,limit:Int,
+        spacing:Double=160.0,shoreBuffer:Double=SHORE_BUFFER,density:Int=7,
+        visible:(Point)->Boolean={true}):List<Feature> {
         if(abs(latitude)>75 || abs(longitude)+span>=180 || span<=0.0)return emptyList()
         val ocean=features.flatMap(::polygons).filter {polygon->
             polygon.isNotEmpty() && polygon.all { ring ->
@@ -52,25 +53,28 @@ internal object MarineLights {
         }
         if(ocean.isEmpty())return emptyList()
         val candidates=mutableListOf<Pair<Int,Feature>>()
-        for(row in ceil((latitude-span)/LATITUDE_STEP).toInt()..floor((latitude+span)/LATITUDE_STEP).toInt()) {
-            val lat=row*LATITUDE_STEP
+        val latitudeStep=spacing/METRES_PER_DEGREE
+        for(row in ceil((latitude-span)/latitudeStep).toInt()..floor((latitude+span)/latitudeStep).toInt()) {
+            val lat=row*latitudeStep
             val lonScale=METRES_PER_DEGREE*cos(Math.toRadians(lat))
-            val lonStep=160.0/lonScale
+            val lonStep=spacing/lonScale
             for(column in ceil((longitude-span)/lonStep).toInt()..floor((longitude+span)/lonStep).toInt()) {
                 val seed=(row*73_856_093 xor column*19_349_663).ushr(1)
-                if(seed%7!=0)continue
+                if(seed%density!=0)continue
                 val lon=column*lonStep
                 if(ocean.none {part->
                     lon in part.west..part.east && lat in part.south..part.north &&
                         DestinationBuildingPolicy.contains(part.rings,lon,lat) &&
                         part.rings.all {ring->
                             (1 until ring.size).all {index->
-                                farFromEdge(ring[index-1],ring[index],lat,lon,lonScale)
+                                farFromEdge(ring[index-1],ring[index],lat,lon,lonScale,shoreBuffer)
                             }
                         }
                 })continue
-                val variant=variants[seed/7%3]
-                candidates.add(seed to Feature.fromGeometry(Point.fromLngLat(lon,lat),null,"ocean-$row-$column").apply {
+                val point=Point.fromLngLat(lon,lat)
+                if(!visible(point))continue
+                val variant=variants[seed/density%3]
+                candidates.add(seed to Feature.fromGeometry(point,null,"water-$spacing-$row-$column").apply {
                     addStringProperty("sprite","terra-water-$variant")
                 })
             }
@@ -88,7 +92,7 @@ internal object MarineLights {
         else -> emptyList()
     }
 
-    private fun farFromEdge(a:Point,b:Point,lat:Double,lon:Double,lonScale:Double):Boolean {
+    private fun farFromEdge(a:Point,b:Point,lat:Double,lon:Double,lonScale:Double,shoreBuffer:Double):Boolean {
         val x=(a.longitude()-lon)*lonScale
         val y=(a.latitude()-lat)*METRES_PER_DEGREE
         val dx=(b.longitude()-a.longitude())*lonScale
@@ -97,6 +101,6 @@ internal object MarineLights {
         val t=if(length==0.0)0.0 else (-(x*dx+y*dy)/length).coerceIn(0.0,1.0)
         val east=x+t*dx
         val north=y+t*dy
-        return east*east+north*north>SHORE_BUFFER*SHORE_BUFFER
+        return east*east+north*north>shoreBuffer*shoreBuffer
     }
 }

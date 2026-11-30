@@ -103,10 +103,7 @@ class DiscoveryFogOverlay(
     private data class RasterSignature(val width:Int,val height:Int,val count:Int,
         val last:DiscoveryPoint?,val segments:Int,val end:ManualSegment?,val radius:Double)
     private var lastSignature:RasterSignature?=null
-    private val fogExtent=android.graphics.RectF()
-    private val fogIntersection=android.graphics.RectF()
     private val fogBounds=android.graphics.RectF()
-    private val fogClip=android.graphics.Rect()
     private val boundProjection=Point()
     internal var benchmarkLegacyFogClip=false
     private var lastPanElapsed=0L
@@ -146,7 +143,7 @@ class DiscoveryFogOverlay(
         val reuse=brushCamera==camera
         brushCamera=camera
         fluidBrush.begin(map.width,map.height,
-            {base->drawCachedFog(base,map)},x,y,r,reuse)
+            {base->drawCachedFog(base,map,false)},x,y,r,reuse)
         map.postInvalidateOnAnimation()
     }
     fun moveFluidReveal(map:MapView,x:Float,y:Float) {
@@ -365,53 +362,30 @@ class DiscoveryFogOverlay(
         return fogBounds
     }
 
-    /** The shader covers only its real bounds; the unexplored area covers the rest. */
-    private fun drawCachedFog(canvas:Canvas,mapView:MapView) {
-        val angle=Math.toRadians(mapView.mapOrientation.toDouble())
-        // Use the real viewport dimensions, not the brush's optional
-        // half-resolution offscreen canvas dimensions.
-        val w=mapView.width.toFloat();val h=mapView.height.toFloat()
-        val ca=kotlin.math.abs(kotlin.math.cos(angle)).toFloat()
-        val sa=kotlin.math.abs(kotlin.math.sin(angle)).toFloat()
-        val dx=((ca*w+sa*h-w)*.5f).coerceAtLeast(0f)+8f
-        val dy=((ca*h+sa*w-h)*.5f).coerceAtLeast(0f)+8f
-        val extent=fogExtent.apply {set(-dx,-dy,w+dx,h+dy)}
-        if(mapView is FreeRotationMapView && mapView.hasPitch && canvas.getClipBounds(fogClip))
-            extent.union(fogClip.left.toFloat(),fogClip.top.toFloat(),fogClip.right.toFloat(),fogClip.bottom.toFloat())
+    private fun drawCachedFog(canvas:Canvas,mapView:MapView,inViewport:Boolean=true) {
+        val viewport=if(inViewport)mapView as? FreeRotationMapView else null
         fogPaint.alpha=MistPolicy.alpha(opacity)
         maskPaint.alpha=fogPaint.alpha
         val fog=organicMask
         val shader=fogShader
-        if(fog==null || shader==null || fog.isRecycled) {
-            canvas.drawRect(extent,fogPaint)
-            return
-        }
         val bounds=cachedBounds(mapView)
-        if(!bounds.left.isFinite() || !bounds.top.isFinite() ||
-            !bounds.right.isFinite() || !bounds.bottom.isFinite() ||
+        if(fog==null || shader==null || fog.isRecycled || !bounds.left.isFinite() ||
+            !bounds.top.isFinite() || !bounds.right.isFinite() || !bounds.bottom.isFinite() ||
             bounds.width()<=0f || bounds.height()<=0f) {
-            canvas.drawRect(extent,fogPaint)
-            scheduleRaster(20L)
+            if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
             return
         }
-        // FogRasterizer makes the outer texels fully opaque. CLAMP now
-        // supplies identical fog outside the bitmap, with no seam between
-        // separately transformed rectangles during a fast zoom or rotation.
-        val area=if(benchmarkLegacyFogClip) {
-            val save=canvas.save()
-            canvas.clipOutRect(bounds)
-            canvas.drawRect(extent,fogPaint)
-            canvas.restoreToCount(save)
-            fogIntersection.set(extent)
-            if(!fogIntersection.intersect(bounds))return
-            fogIntersection
-        } else extent
+        // Coverage is in viewport pixels while the mask stays in ground coordinates.
+        // No projected geometry edge can cut across the fog at the camera horizon.
         shaderMatrix.setScale(bounds.width()/fog.width,bounds.height()/fog.height)
         shaderMatrix.postTranslate(bounds.left,bounds.top)
-        shader.setLocalMatrix(shaderMatrix)
-        maskPaint.shader=shader
-        canvas.drawRect(area,maskPaint)
-        maskPaint.shader=null
+        if(viewport!=null && !benchmarkLegacyFogClip)viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
+        else {
+            shader.setLocalMatrix(shaderMatrix)
+            maskPaint.shader=shader
+            canvas.drawPaint(maskPaint)
+            maskPaint.shader=null
+        }
     }
 
     override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
@@ -440,7 +414,7 @@ class DiscoveryFogOverlay(
             // updates only the small feathered circle under the finger.
             // This replaces full-screen per-frame saveLayer + all-point path
             // reprojection and removes the old hard white preview marker.
-            if(!fluidBrush.draw(canvas,ExpeditionThemes.current.gold))
+            if(!fluidBrush.draw(canvas,ExpeditionThemes.current.gold,mapView as? FreeRotationMapView))
                 drawCachedFog(canvas,mapView)
             if(fluidBrush.hasPendingWork())mapView.postInvalidateOnAnimation()
         }
