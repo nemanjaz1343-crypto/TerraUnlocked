@@ -434,7 +434,7 @@ internal class VectorBasemap(
             matchedDestination = null
             overlayMap.invalidate()
         }
-        if (target == null || target == matchedDestination) return
+        if (target == null || target == matchedDestination || target.category in EventPolicy.categories) return
         lastBuildingQueryAt = SystemClock.uptimeMillis()
         val center = renderer?.projection?.toScreenLocation(LatLng(target.latitude,target.longitude)) ?: return
         if(center.x !in -64f..(overlayMap.width+64f) ||

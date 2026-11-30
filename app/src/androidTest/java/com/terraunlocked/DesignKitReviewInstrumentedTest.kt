@@ -18,7 +18,7 @@ class DesignKitReviewInstrumentedTest {
     @Test fun originalArtDecodesWithTransparentEdges() {
         val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
         for(category in KitObjectiveCategory.names) {
-            val asset=assets.open("design-kit/$category-native.png").use(BitmapFactory::decodeStream)
+            val asset=assets.open("design-kit/$category-native.png").use {BitmapFactory.decodeStream(it)}
             assertNotNull(category,asset)
             checkNotNull(asset)
             assertEquals(78,asset.width)
@@ -33,7 +33,7 @@ class DesignKitReviewInstrumentedTest {
         val inst=InstrumentationRegistry.getInstrumentation()
         val app=inst.targetContext
         val output=InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
-            ?.let(::File) ?: File(app.getExternalFilesDir(null),"design-review")
+            ?.let(::File) ?: File(app.getExternalFilesDir(null) ?: app.filesDir,"design-review")
         output.mkdirs()
         app.getSharedPreferences("terra_first_run_v1",0).edit().putBoolean("seen",true).commit()
         app.getSharedPreferences("terra_updates",0).edit().putLong("last_check",System.currentTimeMillis()).commit()
@@ -56,7 +56,7 @@ class DesignKitReviewInstrumentedTest {
             val park=ReconObjectives.all.single {it.id=="jltpark"}
             for(theme in listOf("VICE_CITY","EXPEDITION"))for(night in listOf(false,true)) {
                 val center=if(theme=="VICE_CITY")GeoPoint(almas.latitude,almas.longitude) else GeoPoint(24.798,55.881)
-                val key=theme.lowercase()+"-"+if(night)"night" else "day"
+                val key=theme.lowercase()+"-"+(if(night)"night" else "day")
                 inst.runOnMainSync {
                     settings.edit().putString("map_light",if(night)"NIGHT" else "DAY").apply()
                     map.controller.setZoom(17.8)
@@ -97,6 +97,19 @@ class DesignKitReviewInstrumentedTest {
                     }
                     SystemClock.sleep(1300)
                     capture(inst,output,"park-selection")
+                    val now=System.currentTimeMillis()
+                    val sample=TerraEvent("visual-review","Concert preview","EVENT_CONCERT",
+                        park.latitude,park.longitude,now+3_600_000,now+7_200_000,
+                        "Tonight","JLT","", "","Visual review fixture")
+                    inst.runOnMainSync {
+                        type.getDeclaredMethod("showEventSelection",GeoPoint::class.java,List::class.java)
+                            .apply {isAccessible=true}
+                            .invoke(activity,GeoPoint(park.latitude,park.longitude),listOf(sample))
+                        assertEquals("event_visual-review",
+                            (field("hologramSelection").get(activity) as ReconObjective).id)
+                    }
+                    SystemClock.sleep(500)
+                    capture(inst,output,"event-selection")
                 }
             }
             File(output,"map-readiness.txt").writeText(readiness.toString())

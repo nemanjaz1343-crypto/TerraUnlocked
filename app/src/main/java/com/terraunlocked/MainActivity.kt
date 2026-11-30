@@ -119,6 +119,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var hologramSelection:ReconObjective?=null
     private var dismissedHologramId:String?=null
     private var compactHologram=false
+    private var selectedEventGroup:Pair<GeoPoint,List<TerraEvent>>?=null
     private val designKitArt by lazy {KitObjectiveArtwork(this)}
     private var angleButton:Button?=null
 
@@ -138,6 +139,7 @@ class MainActivity : Activity(), SensorEventListener {
             hologramSelection=null
         }
         compactHologram=false
+        selectedEventGroup=null
         buildingHologram?.attachCard(null)
         refresh()
     }
@@ -294,6 +296,21 @@ class MainActivity : Activity(), SensorEventListener {
             }
             .setNegativeButton("CANCEL",null).show()
     }
+    private fun showEventSelection(point:GeoPoint,items:List<TerraEvent>) {
+        val event=items.filter {EventPolicy.upcoming(it,System.currentTimeMillis())}
+            .minByOrNull {it.start} ?: return
+        val marker=ReconObjective("event_"+event.id,event.title,event.category,
+            point.latitude,point.longitude,event.genre,event.url)
+        if(hologramSelection?.id==marker.id && hologramCard!=null) {
+            closeHologramCard(false)
+            return
+        }
+        showCompactObjective(marker,EventPolicy.label(event.category)+"  ·  "+event.dateLabel) {
+            showEventDetails(items,anchor=point)
+        }
+        selectedEventGroup=point to items
+    }
+
     private fun showEventDetails(items:List<TerraEvent>,index:Int=0,anchor:GeoPoint?=null) {
         val active=items.filter{EventPolicy.upcoming(it,System.currentTimeMillis())}.sortedBy{it.start}
         if(active.isEmpty())return
@@ -402,7 +419,7 @@ class MainActivity : Activity(), SensorEventListener {
                 followUser=false
                 map.controller.setCenter(GeoPoint(e.lat,e.lon))
                 if(map.zoomLevelDouble<13.0)map.controller.setZoom(13.0)
-                handler.post{showEventDetails(listOf(e))}
+                handler.post{showEventSelection(GeoPoint(e.lat,e.lon),listOf(e))}
             }.setNegativeButton("CLOSE",null).show()
     }
     private val globalRefreshTask=Runnable{refreshGlobalObjectiveRegion()}
@@ -1997,7 +2014,8 @@ class MainActivity : Activity(), SensorEventListener {
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
                 val destinationId=hologramSelection?.id ?: pendingId ?: activeId?.takeUnless {it==dismissedHologramId}
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null) {
-                    all.firstOrNull {it.id==destinationId}
+                    hologramSelection?.takeIf {it.category in EventPolicy.categories}
+                        ?: all.firstOrNull {it.id==destinationId}
                 } else null
                 val basemap=vectorBasemap
                 basemap?.selectDestination(buildingDestination)
@@ -2413,7 +2431,8 @@ class MainActivity : Activity(), SensorEventListener {
                     else groups.add(pos to mutableListOf(e))
                 }
                 eventMarkers=groups.map{it.first to it.second.toList()}
-                for((pos,_) in eventMarkers) {
+                for((pos,items) in eventMarkers) {
+                    if(items.any {"event_"+it.id==hologramSelection?.id})continue
                     val px=mapView.projection.toPixels(pos,Point())
                     canvas.save()
                     canvas.rotate(-mapView.mapOrientation,px.x.toFloat(),px.y.toFloat())
@@ -2430,7 +2449,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }?:return false
                 val p=mapView.projection.toPixels(match.first,Point())
                 if(kotlin.math.hypot((p.x-e.x).toDouble(),(p.y-e.y).toDouble())>dp(23))return false
-                showEventDetails(match.second,anchor=match.first)
+                showEventSelection(match.first,match.second)
                 return true
             }
         })
@@ -4249,7 +4268,15 @@ class MainActivity : Activity(), SensorEventListener {
         expeditionPalette?.invalidate()
         applyAdaptiveMapStyle(true)
         if(hologramCard!=null)hologramSelection?.let {
-            if(compactHologram)showObjective(it) else showObjectiveDetails(it)
+            val eventGroup=selectedEventGroup
+            when {
+                eventGroup!=null -> {
+                    closeHologramCard(false)
+                    showEventSelection(eventGroup.first,eventGroup.second)
+                }
+                compactHologram -> showObjective(it)
+                else -> showObjectiveDetails(it)
+            }
         }
         refresh()
         refreshOpenObjectives?.invoke()
@@ -4287,6 +4314,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showObjective(o:ReconObjective) {
         globalObjectiveStore.remember(o)
+        val detail=if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active"
+            else FoodPricePolicy.label(o.category)
+        showCompactObjective(o,detail) {showObjectiveDetails(o)}
+    }
+
+    private fun showCompactObjective(o:ReconObjective,detail:String,openDetails:()->Unit) {
         objectiveBubble?.dismiss()
         closeHologramCard()
         hologramSelection=o
@@ -4306,7 +4339,7 @@ class MainActivity : Activity(), SensorEventListener {
             minimumHeight=dp(44)
             gravity=Gravity.CENTER_VERTICAL
             contentDescription="Details for "+o.name
-            setOnClickListener {showObjectiveDetails(o)}
+            setOnClickListener {openDetails()}
         }
         contents.addView(label(o.name,13,theme.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
@@ -4317,15 +4350,13 @@ class MainActivity : Activity(), SensorEventListener {
             val metres=GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)
             if(metres<1000)"${metres.toInt()} m" else "%.1f km".format(java.util.Locale.US,metres/1000)
         }
-        contents.addView(label(listOfNotNull(
-            if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active" else FoodPricePolicy.label(o.category),
-            distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1})
+        contents.addView(label(listOfNotNull(detail,distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         body.addView(action("›").apply {
             contentDescription="Open objective details"
             textSize=21f
             background=null
-            setOnClickListener {showObjectiveDetails(o)}
+            setOnClickListener {openDetails()}
         },LinearLayout.LayoutParams(dp(44),dp(44)))
         body.addView(action("×").apply {
             contentDescription="Clear objective selection"
@@ -4348,11 +4379,7 @@ class MainActivity : Activity(), SensorEventListener {
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(10),dp(4),dp(10),dp(7))
-            background=GradientDrawable().apply {
-                cornerRadius=dp(7).toFloat()
-                setColor(0xED0B2334.toInt())
-                setStroke(dp(1),0x9E6DD9E9.toInt())
-            }
+            background=KitChrome.capsule(palette,false,dp(12).toFloat())
             foreground=HologramCorners(resources.displayMetrics.density,palette.accent)
             isClickable=true
             visibility=View.INVISIBLE

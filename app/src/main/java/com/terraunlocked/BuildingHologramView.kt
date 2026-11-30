@@ -171,8 +171,11 @@ internal class BuildingHologramView(
         val selectedTip=projectedTip(camera,scene,roof,(roof.y-rise).coerceAtLeast(dp(12f)))
         kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
             dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha))
+        val ground=camera.project(o.latitude,o.longitude,0.0) ?: roof
+        stroke(dp(4f),alpha*phase.roof*.16f)
+        canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
         stroke(dp(1.3f),alpha*phase.roof*.56f)
-        canvas.drawOval(roof.x-dp(10f),roof.y-dp(3.5f),roof.x+dp(10f),roof.y+dp(3.5f),paint)
+        canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
         if(panel!=null) {
             val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
