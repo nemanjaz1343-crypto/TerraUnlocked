@@ -64,6 +64,39 @@ class HologramCardInstrumentedTest {
         }
     }
 
+    @Test fun searchCentersAndSelectsTheKnownBuildingAndPark() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val app=inst.targetContext
+        app.getSharedPreferences("terra_first_run_v1",0).edit().putBoolean("seen",true).commit()
+        app.getSharedPreferences("terra_updates",0).edit().putLong("last_check",System.currentTimeMillis()).commit()
+        val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try {
+            inst.runOnMainSync {
+                val type=MainActivity::class.java
+                fun field(name:String)=type.getDeclaredField(name).apply {isAccessible=true}
+                val resolve=type.getDeclaredMethod("resolveAddress",String::class.java).apply {isAccessible=true}
+                val dismiss=type.getDeclaredMethod("dismissMapSelection").apply {isAccessible=true}
+                val map=field("map").get(activity) as FreeRotationMapView
+                map.setMapOrientation(31f,false)
+                for((query,id) in listOf("Almas Tower" to "almas","JLT Park" to "jltpark")) {
+                    resolve.invoke(activity,query)
+                    val selected=field("hologramSelection").get(activity) as ReconObjective
+                    assertEquals(id,selected.id)
+                    assertEquals(selected.latitude,map.mapCenter.latitude,.0001)
+                    assertEquals(selected.longitude,map.mapCenter.longitude,.0001)
+                    assertEquals(31f,map.mapOrientation,.01f)
+                    assertNotNull(field("hologramCard").get(activity))
+                    assertEquals(true,dismiss.invoke(activity))
+                    assertNull(field("hologramSelection").get(activity))
+                    assertNull(field("hologramCard").get(activity))
+                }
+            }
+        } finally {
+            inst.runOnMainSync {activity.finish()}
+        }
+    }
+
     @Test fun floatingCardRemainsInsideViewportWhenItsPinIsAtTheEdge() {
         val inst=InstrumentationRegistry.getInstrumentation()
         inst.runOnMainSync {

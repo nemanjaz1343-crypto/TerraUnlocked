@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.ScrollView
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -139,6 +140,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun closeHologramCard(keepSelection:Boolean=true) {
+        objectiveActionsMenu?.dismiss()
         hologramCard?.let{hologramHost.removeView(it)}
         hologramCard=null
         if(!keepSelection) {
@@ -149,6 +151,17 @@ class MainActivity : Activity(), SensorEventListener {
         selectedEventGroup=null
         buildingHologram?.attachCard(null)
         refresh()
+    }
+
+    private fun dismissMapSelection():Boolean {
+        val hasSelection=hologramSelection!=null || hologramCard!=null ||
+            objectiveStore.active?.let {it!=dismissedHologramId}==true
+        val popup=objectiveBubble?.takeIf {it.isShowing}
+        val hasPreview=previewLocation!=null || pendingObjective!=null
+        popup?.dismiss()
+        if(hasPreview)clearMapPreview()
+        if(hasSelection)closeHologramCard(false)
+        return hasSelection || popup!=null || hasPreview
     }
 
     private fun applyPitch(pitch:Double) {
@@ -1069,6 +1082,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var radarDrawer:LinearLayout
     private var radarExpanded=false
     private var radialMenu:PopupWindow?=null
+    private var objectiveActionsMenu:PopupWindow?=null
     private var attachmentPoint:GeoPoint?=null
     private var attachmentNoteTime:Long?=null
     private var cameraUri:Uri?=null
@@ -1217,7 +1231,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         val left=(screen[0]+marker.x-width/2).coerceIn(screen[0]+dp(8),
-            screen[0]+map.width-width-dp(8))
+            (screen[0]+map.width-width-dp(8)).coerceAtLeast(screen[0]+dp(8)))
         val top=(if(placeAbove)screen[1]+marker.y-height-dp(7)
             else screen[1]+marker.y+dp(7)).coerceIn(screen[1]+dp(3),
                 (screen[1]+map.height-height-dp(3)).coerceAtLeast(screen[1]+dp(3)))
@@ -1549,9 +1563,17 @@ class MainActivity : Activity(), SensorEventListener {
         fogOverlay.showRoute=getSharedPreferences(
             "terra_display_options_v1",Context.MODE_PRIVATE)
             .getBoolean("route_enabled",false)
-        fogOverlay.opacity=MistPolicy.restore(getSharedPreferences(
-            "terra_display_options_v1",Context.MODE_PRIVATE)
-            .getInt("mist_opacity",MistPolicy.DEFAULT))
+        val mistPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        fogOverlay.opacity=MistPolicy.restore(
+            mistPrefs.getInt("fog_strength",-1).takeIf {it>=0},
+            mistPrefs.getInt("mist_opacity",160))
+        // Normal map actions get first refusal. Only an unhandled tap dismisses selection.
+        map.overlays.add(object:Overlay() {
+            override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
+                if(mode!="VIEW" || measure)return false
+                return dismissMapSelection()
+            }
+        })
         map.overlays.add(fogOverlay)
         val hasInitialPosition=restoreLastKnownFix()
         if(hasInitialPosition &&
@@ -2021,8 +2043,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
                 val destinationId=hologramSelection?.id ?: pendingId ?: activeId?.takeUnless {it==dismissedHologramId}
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null) {
-                    hologramSelection?.takeIf {it.category in EventPolicy.categories}
-                        ?: all.firstOrNull {it.id==destinationId}
+                    hologramSelection ?: all.firstOrNull {it.id==destinationId}
                 } else null
                 val basemap=vectorBasemap
                 basemap?.selectDestination(buildingDestination)
@@ -3310,8 +3331,9 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showRadialMenu(x:Int,y:Int,where:GeoPoint) {
         if(!MapTouchPolicy.canOpenRadialMenu(mode))return
         radialMenu?.dismiss()
-        val size=dp(256)
-        val ring=RadialMenuView(this) { choice ->
+        dismissMapSelection()
+        val anchor=map.toMapScreen(Point(x,y))
+        val ring=RadialMenuView(this,anchor,{radialMenu?.dismiss()}) { choice ->
             radialMenu?.dismiss()
             when(choice) {
                 0 -> showNoteEditor(where,"CHECKPOINT")
@@ -3325,16 +3347,12 @@ class MainActivity : Activity(), SensorEventListener {
                 5 -> showNoteEditor(where,"MEMORY")
             }
         }
-        val loc=IntArray(2);map.getLocationOnScreen(loc)
-        val w=resources.displayMetrics.widthPixels
-        val h=resources.displayMetrics.heightPixels
-        val left=(loc[0]+x-size/2).coerceIn(0,(w-size).coerceAtLeast(0))
-        val top=(loc[1]+y-size/2).coerceIn(dp(38),(h-size-dp(50)).coerceAtLeast(dp(38)))
-        radialMenu=PopupWindow(ring,size,size,true).apply {
+        val location=IntArray(2)
+        map.getLocationInWindow(location)
+        radialMenu=PopupWindow(ring,map.width,map.height,true).apply {
             isOutsideTouchable=true
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            elevation=dp(7).toFloat()
-            showAtLocation(map,Gravity.TOP or Gravity.START,left,top)
+            showAtLocation(map,Gravity.TOP or Gravity.START,location[0],location[1])
         }
     }
     private var poiPopup:PopupWindow?=null
@@ -3519,8 +3537,34 @@ class MainActivity : Activity(), SensorEventListener {
         setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold,95))
     }
     private data class MapPlaceSuggestion(
-        val title:String,val subtitle:String,val lat:Double,val lon:Double
+        val title:String,val subtitle:String,val lat:Double,val lon:Double,
+        val objective:ReconObjective?=null
     )
+
+    private fun localMapSuggestions(query:String):List<MapPlaceSuggestion> {
+        val name=when(query.trim().lowercase(java.util.Locale.ROOT)) {
+            "jlt park","jlt" -> "Jumeirah Lakes Towers Park"
+            else -> query.trim()
+        }
+        if(name.isBlank())return emptyList()
+        return knownObjectives().asSequence().filter {it.name.contains(name,true)}
+            .sortedWith(compareByDescending<ReconObjective> {it.name.equals(name,true)}
+                .thenBy {it.name.length})
+            .take(5).map {MapPlaceSuggestion(it.name,FoodPricePolicy.label(it.category),
+                it.latitude,it.longitude,it)}.toList()
+    }
+
+    private fun selectMapResult(place:MapPlaceSuggestion) {
+        val point=GeoPoint(place.lat,place.lon)
+        val objective=place.objective ?: return showFoundLocation(place.title,place.lat,place.lon)
+        clearMapPreview()
+        followUser=false
+        followButton.text="LOCATE ○"
+        if(map.zoomLevelDouble<17.9)map.controller.setZoom(17.9)
+        map.controller.setCenter(point)
+        showObjective(objective)
+        status.text=terms.single+" / "+objective.name.take(45)
+    }
 
     private fun fetchMapSuggestions(query:String):List<MapPlaceSuggestion> {
         val pos=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
@@ -3553,7 +3597,26 @@ class MainActivity : Activity(), SensorEventListener {
                 val address=listOf(p.optString("housenumber"),p.optString("street"),
                     p.optString("district"),p.optString("city"),p.optString("country"))
                     .filter{it.isNotBlank()}.distinct().joinToString(", ")
-                MapPlaceSuggestion(name,address,y,x)
+                val tag=p.optString("osm_value")
+                val key=p.optString("osm_key")
+                val type=when(p.optString("osm_type")) {
+                    "N" -> "node"
+                    "W" -> "way"
+                    "R" -> "relation"
+                    else -> null
+                }
+                val osmId=p.optLong("osm_id")
+                val category=when {
+                    tag in setOf("park","garden","nature_reserve","beach","water","reservoir") -> "NATURE"
+                    key=="building" || tag=="tower" -> "ARCH"
+                    else -> "POI"
+                }
+                val objective=if(type!=null && osmId>0 && p.optString("name").isNotBlank())
+                    ReconObjective(GlobalObjectivePolicy.stableId(type,osmId),name,category,y,x,
+                        if(tag.isBlank())address else "OpenStreetMap • "+tag,
+                        "https://www.openstreetmap.org/"+type+"/"+osmId)
+                else null
+                MapPlaceSuggestion(name,address,y,x,objective)
             }.distinctBy{it.title to it.lat}
         } finally {conn.disconnect()}
     }
@@ -3585,8 +3648,8 @@ class MainActivity : Activity(), SensorEventListener {
         box.addView(label("Search data: © OpenStreetMap contributors · Photon",9,sage))
         val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         box.addView(actions)
-        val popup=PopupWindow(box,dp(330).coerceAtMost(resources.displayMetrics.widthPixels-dp(16)),
-            dp(365).coerceAtMost(resources.displayMetrics.heightPixels-dp(160)),true).apply {
+        val popup=PopupWindow(box,minOf(dp(350),map.width-dp(16)).coerceAtLeast(1),
+            minOf(dp(390),map.height-dp(16)).coerceAtLeast(1),true).apply {
             isOutsideTouchable=true
             inputMethodMode=PopupWindow.INPUT_METHOD_NEEDED
             softInputMode=android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -3632,8 +3695,32 @@ class MainActivity : Activity(), SensorEventListener {
                     feedback.text="Type 3+ letters for suggestions, or press SEARCH"
                     return
                 }
-                feedback.text="SEARCH / FINDING PLACES..."
-                // Public Photon is a demo service: debounce and cap at 1 request/sec.
+                val local=localMapSuggestions(text)
+                fun display(remote:List<MapPlaceSuggestion>) {
+                    val places=(local+remote).distinctBy {it.title.lowercase()}.take(7)
+                    results.removeAllViews()
+                    feedback.text=if(places.isEmpty())"No suggestions — try SEARCH"
+                        else "SUGGESTIONS / "+places.size
+                    for(place in places) {
+                        val row=LinearLayout(this@MainActivity).apply {
+                            orientation=LinearLayout.VERTICAL
+                            minimumHeight=dp(52)
+                            setPadding(dp(10),dp(7),dp(10),dp(7))
+                            background=KitChrome.capsule(ExpeditionThemes.current,false,dp(8).toFloat())
+                            setOnClickListener {
+                                mapSearchGeneration++
+                                popup.dismiss()
+                                selectMapResult(place)
+                            }
+                        }
+                        row.addView(label(place.title,13,sand))
+                        if(place.subtitle.isNotBlank())row.addView(label(place.subtitle,11,sage))
+                        results.addView(row,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(4)})
+                    }
+                }
+                display(emptyList())
+                if(local.isEmpty())feedback.text="SEARCH / FINDING PLACES..."
+                // Debounce requests to the public Photon demo.
                 val delay=maxOf(800L,1000L-(System.currentTimeMillis()-mapSearchLastRequest))
                 val work=Runnable {
                     if(generation!=mapSearchGeneration || !popup.isShowing)return@Runnable
@@ -3642,38 +3729,8 @@ class MainActivity : Activity(), SensorEventListener {
                         val response=runCatching{fetchMapSuggestions(text)}
                         runOnUiThread {
                             if(generation!=mapSearchGeneration || !popup.isShowing)return@runOnUiThread
-                            results.removeAllViews()
-                            response.onSuccess {places->
-                                feedback.text=if(places.isEmpty())"No suggestions — try SEARCH"
-                                    else "SUGGESTIONS / "+places.size
-                                places.forEach {place->
-                                    val row=LinearLayout(this@MainActivity).apply{
-                                        orientation=LinearLayout.VERTICAL
-                                        setPadding(dp(10),dp(8),dp(8),dp(8))
-                                        background=GradientDrawable().apply{
-                                            cornerRadius=dp(5).toFloat()
-                                            setColor(Color.rgb(32,44,35))
-                                        }
-                                        setOnClickListener {
-                                            mapSearchGeneration++
-                                            popup.dismiss()
-                                            showFoundLocation(
-                                                if(place.subtitle.isBlank())place.title
-                                                else place.title+", "+place.subtitle,
-                                                place.lat,place.lon)
-                                        }
-                                    }
-                                    row.addView(label(place.title,13,sand))
-                                    if(place.subtitle.isNotBlank())row.addView(label(place.subtitle,10,sage).apply{
-                                        maxLines=2
-                                        ellipsize=android.text.TextUtils.TruncateAt.END
-                                    })
-                                    results.addView(row,LinearLayout.LayoutParams(-1,dp(63)).apply{
-                                        bottomMargin=dp(3)
-                                    })
-                                }
-                            }
-                            response.onFailure{feedback.text="Suggestions unavailable — SEARCH still works"}
+                            display(response.getOrDefault(emptyList()))
+                            if(response.isFailure && local.isEmpty())feedback.text="Suggestions unavailable — try SEARCH"
                         }
                     }.start()
                 }
@@ -3747,13 +3804,27 @@ class MainActivity : Activity(), SensorEventListener {
         resolveAddress(query)
     }
     private fun resolveAddress(query:String) {
+        localMapSuggestions(query).firstOrNull {
+            it.title.equals(query.trim(),true) || it.objective?.id=="jltpark" &&
+                query.trim().lowercase(java.util.Locale.ROOT) in setOf("jlt park","jlt")
+        }?.let {
+            selectMapResult(it)
+            return
+        }
         status.text="MAP / LOCATING..."
+        val generation=++mapSearchGeneration
         Thread {
             try {
+                val match=runCatching {fetchMapSuggestions(query).firstOrNull()}.getOrNull()
+                if(match!=null) {
+                    runOnUiThread {if(generation==mapSearchGeneration && !isDestroyed)selectMapResult(match)}
+                    return@Thread
+                }
                 val geo=android.location.Geocoder(this,java.util.Locale.ENGLISH)
                 @Suppress("DEPRECATION")
                 val found=geo.getFromLocationName(query,5) ?: emptyList()
                 runOnUiThread {
+                    if(generation!=mapSearchGeneration || isDestroyed)return@runOnUiThread
                     if(found.isEmpty())status.text="MAP / NOT FOUND: TRY ADDRESS OR COORDINATES"
                     else if(found.size==1)showFoundLocation(found[0].getAddressLine(0) ?: query,found[0].latitude,found[0].longitude)
                     else android.app.AlertDialog.Builder(this).setTitle("CHOOSE LOCATION")
@@ -3765,6 +3836,7 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
     }
     private fun showFoundLocation(name:String,lat:Double,lon:Double) {
+        closeHologramCard(false)
         previewLocation=GeoPoint(lat,lon);previewLabel=name
         followUser=false;followButton.text="LOCATE ○"
         map.controller.setZoom(18.0)
@@ -4307,12 +4379,14 @@ class MainActivity : Activity(), SensorEventListener {
         dialog.show()
     }
 
-    private fun hologramCardWidth():Int = minOf(dp(240),(map.width*.76f).toInt())
+    private fun hologramCardWidth():Int = minOf(dp(280),(map.width*.84f).toInt(),map.width-dp(16))
         .coerceAtLeast(1)
 
     private fun hostObjectiveCard(body:View) {
         hologramCard=body
-        hologramHost.addView(body,FrameLayout.LayoutParams(hologramCardWidth(),-2))
+        val width=if(compactHologram)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
+            else hologramCardWidth()
+        hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2))
         body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
         buildingHologram?.attachCard(body)
         if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -4424,7 +4498,7 @@ class MainActivity : Activity(), SensorEventListener {
             else->null
         }
         val districtLabel=label(district.orEmpty(),12,palette.secondary).apply {
-            visibility=View.GONE
+            visibility=if(district==null)View.GONE else View.VISIBLE
         }
         val distance=fogOverlay.currentPosition?.let {position->
             val result=FloatArray(1)
@@ -4432,25 +4506,29 @@ class MainActivity : Activity(), SensorEventListener {
             if(result[0]<1000f)"${result[0].toInt()} m"
             else "%.1f km".format(java.util.Locale.US,result[0]/1000f)
         }
-        val info=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
-        val scroll=object:android.widget.ScrollView(this) {
+        val info=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(0,0,dp(7),dp(4))
+        }
+        val roll=object:android.widget.ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(map.height*.24f).toInt().coerceIn(dp(45),dp(164))
+                val cap=(map.height-dp(190)).coerceIn(dp(28),dp(220))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
             }
         }.apply {addView(info);isFillViewport=false}
-        body.addView(scroll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(2)})
-        info.addView(label(listOfNotNull(distance?.let{"DISTANCE  "+it},"CHECK-IN  100 m + PHOTO").joinToString("   ·   "),11,palette.accent))
+        body.addView(roll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(4)})
+        info.addView(districtLabel)
+        distance?.let {info.addView(label("Distance  "+it,12,palette.light))}
+        info.addView(label("Check-in  ·  Within 100 m + photo",11,palette.accent))
         info.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
-            maxLines=2
-            ellipsize=android.text.TextUtils.TruncateAt.END
-            setPadding(0,dp(2),0,dp(2))
+            setPadding(0,dp(5),0,dp(5))
         })
         val expandedInfo=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             visibility=View.GONE
         }
-        expandedInfo.addView(districtLabel)
+        val coordinates=String.format(java.util.Locale.US,"%.5f, %.5f",o.latitude,o.longitude)
+        expandedInfo.addView(label(coordinates,11,palette.muted))
         info.addView(expandedInfo)
 
         fun cardButton(caption:String,primary:Boolean=false,click:()->Unit)=action(caption).apply {
@@ -4481,19 +4559,24 @@ class MainActivity : Activity(), SensorEventListener {
             true,if(primaryIsPhoto)photoAction else toggleActive),LinearLayout.LayoutParams(0,dp(44),1f))
         val more=cardButton("⋯") { }.apply {contentDescription="More location actions"}
         more.setOnClickListener {
-            android.widget.PopupMenu(this,more).apply {
-                if(primaryIsPhoto)menu.add(0,5,0,"Deactivate")
-                else if(!completed)menu.add(0,6,0,"Photo + Complete")
-                menu.add(0,7,0,if(expandedInfo.visibility==View.VISIBLE)"Hide details" else "Details")
-                menu.add(0,1,1,if(stopIndex>=0)"Remove from "+terms.journey else "Add to "+terms.journey)
-                menu.add(0,2,0,terms.journeyHeading)
-                if(saved)menu.add(0,3,0,"Move Pin")
-                menu.add(0,4,0,if(saved)"Delete" else "Hide")
-                setOnMenuItemClickListener {item->
-                    when(item.itemId){
+            val options=buildList {
+                if(primaryIsPhoto)add(5 to "Deactivate")
+                else if(!completed)add(6 to "Photo + Complete")
+                add(7 to if(expandedInfo.visibility==View.VISIBLE)"Hide details" else "More details")
+                add(1 to if(stopIndex>=0)"Remove from "+terms.journey else "Add to "+terms.journey)
+                add(2 to terms.journeyHeading)
+                if(saved)add(3 to "Move pin")
+                add(4 to if(saved)"Delete" else "Hide")
+            }
+            showObjectiveActions(more,options) { id ->
+                    when(id){
                         5->toggleActive()
                         6->photoAction()
-                        7->expandedInfo.visibility=if(expandedInfo.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+                        7->{
+                            val expand=expandedInfo.visibility!=View.VISIBLE
+                            expandedInfo.visibility=if(expand)View.VISIBLE else View.GONE
+                            if(expand)roll.post {roll.smoothScrollTo(0,expandedInfo.top)}
+                        }
                         1->{
                             val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
                             status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
@@ -4521,9 +4604,6 @@ class MainActivity : Activity(), SensorEventListener {
                             }
                         }
                     }
-                    true
-                }
-                show()
             }
         }
         actions.addView(more,LinearLayout.LayoutParams(dp(44),dp(44)).apply {leftMargin=dp(5)})
@@ -4540,7 +4620,7 @@ class MainActivity : Activity(), SensorEventListener {
                 closeHologramCard()
                 startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
             }
-            val linksRow=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
+            val linksRow=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
             linksRow.addView(detailLink("Map source") {openLink(links.source)})
             expandedInfo.addView(linksRow)
             var website=links.website
@@ -4582,6 +4662,64 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
         hostObjectiveCard(body)
     }
+    private fun showObjectiveActions(anchor:View,options:List<Pair<Int,String>>,select:(Int)->Unit) {
+        objectiveActionsMenu?.dismiss()
+        val theme=ExpeditionThemes.current
+        val rows=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(7),dp(6),dp(7),dp(6))
+        }
+        val scroll=ScrollView(this).apply {
+            background=KitChrome.capsule(theme,false,dp(13).toFloat())
+            foreground=HologramCorners(resources.displayMetrics.density,theme.accent)
+            addView(rows)
+        }
+        val popup=PopupWindow(scroll,minOf(dp(218),map.width-dp(16)).coerceAtLeast(1),
+            minOf(dp(options.size*52+12),(map.height-dp(28)).coerceAtLeast(1)),true).apply {
+            elevation=dp(8).toFloat()
+            isOutsideTouchable=true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        options.forEach { (id,title) ->
+            rows.addView(action(title).apply {
+                textSize=13f
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                minimumHeight=dp(48)
+                setPadding(dp(11),dp(6),dp(11),dp(6))
+                setTextColor(if(id==4)0xffffa9a0.toInt() else theme.light)
+                background=KitChrome.capsule(theme,false,dp(8).toFloat())
+                setOnClickListener {popup.dismiss();select(id)}
+            },LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(4)})
+        }
+        objectiveActionsMenu=popup
+        popup.setOnDismissListener {if(objectiveActionsMenu===popup)objectiveActionsMenu=null}
+        val visible=android.graphics.Rect()
+        map.getWindowVisibleDisplayFrame(visible)
+        val mapScreen=IntArray(2)
+        val mapWindow=IntArray(2)
+        val anchorWindow=IntArray(2)
+        map.getLocationOnScreen(mapScreen)
+        map.getLocationInWindow(mapWindow)
+        anchor.getLocationInWindow(anchorWindow)
+        val insetX=mapScreen[0]-mapWindow[0]
+        val insetY=mapScreen[1]-mapWindow[1]
+        visible.offset(-insetX,-insetY)
+        val left=maxOf(mapWindow[0],visible.left)+dp(8)
+        val right=minOf(mapWindow[0]+map.width,visible.right)-dp(8)
+        val top=maxOf(mapWindow[1],visible.top)+dp(8)
+        val bottom=minOf(mapWindow[1]+map.height,visible.bottom)-dp(8)
+        val preferredTop=if(anchorWindow[1]+anchor.height+popup.height<=bottom)
+            anchorWindow[1]+anchor.height else anchorWindow[1]-popup.height
+        popup.showAtLocation(map,Gravity.TOP or Gravity.START,
+            (anchorWindow[0]+anchor.width-popup.width).coerceIn(left,(right-popup.width).coerceAtLeast(left)),
+            preferredTop.coerceIn(top,(bottom-popup.height).coerceAtLeast(top)))
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            scroll.alpha=0f
+            scroll.translationY=dp(5).toFloat()
+            scroll.animate().alpha(1f).translationY(0f).setDuration(170).start()
+        }
+    }
+
     private fun showExpeditionJournal() {
         notes.clear();notes.addAll(fieldNotes.load())
         val ink=sand
@@ -6349,12 +6487,6 @@ class MainActivity : Activity(), SensorEventListener {
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
-                    "MIST  ${fogOverlay.opacity}" to {
-                        fogOverlay.opacity=MistPolicy.next(fogOverlay.opacity)
-                        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
-                            .edit().putInt("mist_opacity",fogOverlay.opacity).apply()
-                        refresh()
-                    },
                     "MARKERS  ${if(fogOverlay.showCheckpoints) "ON" else "OFF"}" to {
                         fogOverlay.showCheckpoints=!fogOverlay.showCheckpoints;refresh()
                     },
@@ -6416,6 +6548,31 @@ class MainActivity : Activity(), SensorEventListener {
                 optionGrid.addView(row)
             }
             if(tab=="DISPLAY") {
+                val strengthLabel=label("",12,sand)
+                fun showStrength(value:Int) {
+                    strengthLabel.text="FOG INTENSITY  "+String.format(java.util.Locale.US,"%.2f",value/100.0)
+                }
+                showStrength(fogOverlay.opacity)
+                optionGrid.addView(strengthLabel)
+                optionGrid.addView(SeekBar(this).apply {
+                    max=MistPolicy.MAX
+                    progress=fogOverlay.opacity
+                    contentDescription="Fog intensity"
+                    progressTintList=android.content.res.ColorStateList.valueOf(ExpeditionThemes.current.accent)
+                    thumbTintList=progressTintList
+                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean) {
+                            if(!fromUser)return
+                            fogOverlay.opacity=value
+                            showStrength(value)
+                            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                                .edit().putInt("fog_strength",value).apply()
+                            map.invalidate()
+                        }
+                        override fun onStartTrackingTouch(bar:SeekBar?) {}
+                        override fun onStopTrackingTouch(bar:SeekBar?) {}
+                    })
+                },LinearLayout.LayoutParams(-1,dp(48)))
                 val iconLabel=label("ICON TRANSPARENCY / "+(100-MapMarkerPolicy.iconOpacity)+"%",12,sand)
                 optionGrid.addView(iconLabel)
                 optionGrid.addView(android.widget.SeekBar(this).apply{

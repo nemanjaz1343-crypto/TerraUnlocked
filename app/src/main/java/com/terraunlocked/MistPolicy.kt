@@ -1,9 +1,13 @@
 package com.terraunlocked
 
-/** Stable default and display choices; never exceed Android alpha 255. */
+import kotlin.math.roundToInt
+
 internal object MistPolicy {
-    const val DEFAULT=160
-    private val levels=listOf(90,125,DEFAULT,195,230)
-    fun restore(saved:Int):Int=if(saved in levels)saved else DEFAULT
-    fun next(current:Int):Int=levels[(levels.indexOf(restore(current))+1)%levels.size]
+    const val MAX = 100
+    const val DEFAULT = 35
+
+    fun restore(saved: Int?, legacy: Int): Int =
+        saved?.coerceIn(0, MAX) ?: (legacy.coerceIn(0, 255) * .55 * MAX / 255).roundToInt()
+
+    fun alpha(strength: Int): Int = (strength.coerceIn(0, MAX) * 255.0 / MAX).roundToInt()
 }

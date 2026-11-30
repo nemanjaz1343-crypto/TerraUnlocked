@@ -4,13 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MistPolicyTest {
-    @Test fun defaultAndCycleRemainValid() {
-        assertEquals(160,MistPolicy.DEFAULT)
-        assertEquals(160,MistPolicy.restore(999))
-        assertEquals(195,MistPolicy.next(160))
-        assertEquals(230,MistPolicy.next(195))
-        assertEquals(90,MistPolicy.next(230))
-        assertEquals(125,MistPolicy.next(90))
-        assertEquals(160,MistPolicy.next(125))
+    @Test fun migratesLegacyFogAndRespectsTheFullNewRange() {
+        assertEquals(MistPolicy.DEFAULT, MistPolicy.restore(null, 160))
+        assertTrue(MistPolicy.alpha(MistPolicy.DEFAULT) >= 160 * .36 * 1.5)
+        assertEquals(0, MistPolicy.alpha(MistPolicy.restore(0, 230)))
+        assertEquals(255, MistPolicy.alpha(MistPolicy.restore(100, 90)))
     }
 }
