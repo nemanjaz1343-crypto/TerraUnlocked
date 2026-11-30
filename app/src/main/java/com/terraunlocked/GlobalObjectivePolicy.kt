@@ -100,12 +100,8 @@ internal object GlobalObjectivePolicy {
     }
 
     fun overlapping(a:ReconObjective,b:ReconObjective):Boolean {
-        fun folded(value:String):String=java.text.Normalizer.normalize(
-            value.lowercase(Locale.US),java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"),"")
-            .replace(Regex("[^a-z0-9]+"),"").trim()
-        val aName=folded(a.name)
-        val bName=folded(b.name)
+        val aName=nameKey(a.name)
+        val bName=nameKey(b.name)
         val food=FoodPricePolicy.isFood(a.category) || FoodPricePolicy.isFood(b.category)
         if(food && FoodPricePolicy.isFood(a.category)!=FoodPricePolicy.isFood(b.category))return false
         return aName==bName && distanceMetres(
@@ -147,24 +143,22 @@ internal object GlobalObjectivePolicy {
         }
     }
 
-    /**
-     * Group by normalized name before spatial de-duplication. Ordinary
-     * objective catalogs have thousands of different names; checking each
-     * one against every prior objective used to scale quadratically.
-     */
+    private val combiningMarks=Regex("\\p{M}+")
+    private val nonLatinNameChars=Regex("[^a-z0-9]+")
+    private fun nameKey(value:String):String=java.text.Normalizer.normalize(
+        value.lowercase(Locale.US),java.text.Normalizer.Form.NFD)
+        .replace(combiningMarks,"").replace(nonLatinNameChars,"")
+
+    /** Group by normalized name before spatial deduplication. */
     fun distinct(legacy:List<ReconObjective>,
         incoming:List<ReconObjective>):List<ReconObjective> {
-        fun key(value:String)=java.text.Normalizer.normalize(
-            value.lowercase(Locale.US),java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"),"")
-            .replace(Regex("[^a-z0-9]+"),"").trim()
         val seenIds=legacy.mapTo(HashSet()){it.id}
         val byName=HashMap<String,MutableList<ReconObjective>>()
-        legacy.forEach{byName.getOrPut(key(it.name)){ArrayList()}.add(it)}
+        legacy.forEach{byName.getOrPut(nameKey(it.name)){ArrayList()}.add(it)}
         val accepted=ArrayList<ReconObjective>()
         for(o in incoming) {
             if(!seenIds.add(o.id))continue
-            val sameName=byName.getOrPut(key(o.name)){ArrayList()}
+            val sameName=byName.getOrPut(nameKey(o.name)){ArrayList()}
             if(sameName.any{overlapping(it,o)})continue
             sameName.add(o)
             accepted.add(o)

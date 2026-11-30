@@ -466,6 +466,7 @@ class MainActivity : Activity(), SensorEventListener {
         val source=if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!}
         if(!::map.isInitialized || !::objectiveStore.isInitialized || !objectiveStore.enabled)
             return source
+        if(source.none {it.kind=="CHECKPOINT"})return source
         val missions=allObjectives().filter{objectiveVisible(it) && objectiveStore.completed(it.id)}
         return source.filterNot{note->note.kind=="CHECKPOINT" && missions.any{o->
             o.name.equals(note.title,true) && GlobalObjectivePolicy.distanceMetres(
@@ -487,12 +488,12 @@ class MainActivity : Activity(), SensorEventListener {
         val lat=map.mapCenter.latitude
         val lon=map.mapCenter.longitude
         val zoom=map.zoomLevelDouble
-        val oldIds=regionalObjectives.map{it.id}
+        val previous=regionalObjectives
         val legacy=ReconObjectives.all+objectiveStore.customPlaces()
         regionalObjectives=GlobalObjectivePolicy.distinct(
             legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
                 globalObjectiveStore.savedForZoom(zoom))
-        if(regionalObjectives.map{it.id}!=oldIds) {
+        if(regionalObjectives!=previous) {
             map.invalidate()
             refreshOpenObjectives?.invoke()
         }
@@ -2052,14 +2053,11 @@ class MainActivity : Activity(), SensorEventListener {
                 }.filter{objectiveVisible(it)}
                 // Prefer active, planned, completed and original mission IDs
                 // when two catalogs describe the same real-world destination.
-                val ordered=candidates.sortedWith(compareByDescending<ReconObjective>{
-                    it.id==activeId || it.id==pendingId
-                }.thenByDescending{it.id in journeyIds}
-                    .thenByDescending{objectiveStore.completed(it.id)}
-                    .thenBy{FoodPricePolicy.isFood(it.category)}
-                    .thenBy{discoveryProfile.rank(it,GlobalObjectivePolicy.distanceMetres(
-                        camera.latitude,camera.longitude,it.latitude,it.longitude))}
-                    .thenBy{it.id.startsWith("osm_")})
+                val ordered=ObjectiveViewportOrder.order(candidates,activeId,pendingId,
+                    journeyIds.toSet(),objectiveStore::completed) {
+                    discoveryProfile.rank(it,GlobalObjectivePolicy.distanceMetres(
+                        camera.latitude,camera.longitude,it.latitude,it.longitude))
+                }
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
                 val destinationId=hologramSelection?.id ?: pendingId ?: activeId?.takeUnless {it==dismissedHologramId}
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null) {
@@ -5242,7 +5240,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun showDiscoveryProfile(firstRun:Boolean=false) {
+    private fun showDiscoveryProfile() {
         val root=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
             setPadding(dp(14),dp(6),dp(14),dp(6))
@@ -5278,20 +5276,15 @@ class MainActivity : Activity(), SensorEventListener {
         val motivation=choices(DiscoveryPreferences.motivations,discoveryProfile.motivation)
         val enabled=android.widget.CheckBox(this).apply {
             text="Personalize map / recommendations"
-            isChecked=firstRun || discoveryProfile.enabled
+            isChecked=discoveryProfile.enabled
         }
         root.addView(enabled)
         root.addView(label("Optional. Change or disable anytime. Profile is stored locally; tracking is independent.",11,sage))
         val scroll=android.widget.ScrollView(this).apply{addView(root)}
-        fun markSeen(){
-            if(firstRun)getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
-                .edit().putBoolean("seen",true).apply()
-        }
         val dialog=android.app.AlertDialog.Builder(this)
             .setTitle("YOUR TERRA PROFILE")
             .setView(scroll)
             .setPositiveButton("SAVE"){_,_->
-                markSeen()
                 discoveryProfile=DiscoveryPreferences.Profile(enabled.isChecked,
                     checks.filter{it.second.isChecked}.map{it.first}.toSet(),
                     travel.selectedItem.toString(),motivation.selectedItem.toString())
@@ -5304,17 +5297,53 @@ class MainActivity : Activity(), SensorEventListener {
                     refreshOpenObjectives?.invoke()
                 }
             }
-            .setNegativeButton(if(firstRun)"SKIP / SHOW ALL" else "CANCEL"){_,_->
-                if(firstRun){markSeen();setProfileEnabled(false)}
-            }
+            .setNegativeButton("CANCEL",null)
             .create()
-        if(firstRun)dialog.setOnCancelListener{markSeen();setProfileEnabled(false)}
         dialog.show()
     }
 
     private fun showFirstRunGuide() {
         val prefs=getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
-        if(!prefs.getBoolean("seen",false))showDiscoveryProfile(true)
+        if(prefs.getBoolean("seen",false))return
+        val theme=ExpeditionThemes.current
+        val welcome=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(20),dp(17),dp(20),dp(13))
+            background=KitChrome.capsule(theme,false,dp(13).toFloat())
+        }
+        welcome.addView(label("TERRA",23,theme.light).apply {
+            typeface=Typeface.DEFAULT_BOLD
+            letterSpacing=.14f
+        })
+        welcome.addView(label("The world is still unexplored.",15,theme.light).apply {
+            setPadding(0,dp(4),0,dp(12))
+        })
+        welcome.addView(label("Track a walk to reveal the map. Tap an objective to find a place worth exploring.",14,theme.light))
+        welcome.addView(label("Location is optional. Tracking starts only when you tap Track.",12,theme.muted).apply {
+            setPadding(0,dp(8),0,dp(13))
+        })
+        val scroll=ScrollView(this).apply {addView(welcome)}
+        val dialog=android.app.AlertDialog.Builder(this).setView(scroll).create()
+        fun start(customize:Boolean) {
+            prefs.edit().putBoolean("seen",true).apply()
+            dialog.dismiss()
+            if(customize)showDiscoveryProfile()
+        }
+        welcome.addView(action("EXPLORE MAP").apply {
+            background=KitChrome.capsule(theme,true,dp(9).toFloat())
+            minimumHeight=dp(52)
+            textSize=14f
+            setOnClickListener {start(false)}
+        },LinearLayout.LayoutParams(-1,-2))
+        welcome.addView(action("Personalize TERRA").apply {
+            textSize=13f
+            minimumHeight=dp(48)
+            background=null
+            setOnClickListener {start(true)}
+        },LinearLayout.LayoutParams(-1,-2))
+        dialog.setOnCancelListener {prefs.edit().putBoolean("seen",true).apply()}
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
     }
 
     private fun showLocationPermissionHelp() {

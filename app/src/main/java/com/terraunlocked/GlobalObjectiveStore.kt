@@ -60,7 +60,7 @@ internal class GlobalObjectiveStore(context:Context) {
                 lat !in -90.0..90.0 || lon !in -180.0..180.0)continue
             val tier=j.optInt("tier",5).coerceIn(1,5)
             val category=j.optString("category","ARCH")
-            if(category !in setOf("ARCH","HERITAGE","NATURE","ART","SPORT") &&
+            if(category !in setOf("ARCH","HERITAGE","NATURE","ART","SPORT","POI") &&
                 !FoodPricePolicy.isFood(category))continue
             val source=if(id.startsWith("osm_")) {
                 val parts=id.removePrefix("osm_").split("_")

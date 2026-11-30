@@ -5,9 +5,44 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_stable:
+        description: Publish only after the field checks in docs/CLOSED_BETA.md are recorded
+        type: boolean
+        default: false
+      field_review:
+        description: Link to approved closed-beta field and device results
+        type: string
+        required: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Run unit regression suite
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-unit-regression
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
+  signed-candidate:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       contents: write
     steps:
@@ -19,60 +54,72 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Run GPS reconstruction unit tests
-        run: gradle :app:testDebugUnitTest --stacktrace
-      - name: Build debug APK (development only)
-        run: gradle :app:assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TerraUnlocked-development-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Check stable signing is configured
-        if: github.event_name != 'pull_request'
-        id: signing
+      - name: Set up stable signing
         env:
           KEYSTORE_B64: ${{ secrets.TERRA_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Stable signing secrets not configured; only development debug APK produced."
-          fi
-      - name: Build consistently signed release APK
-        if: steps.signing.outputs.ready == 'true' && github.event_name != 'pull_request'
-        env:
-          TERRA_KEYSTORE_BASE64: ${{ secrets.TERRA_KEYSTORE_BASE64 }}
           TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
           TERRA_KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
           TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          printf '%s' "$TERRA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/terra-release.jks"
-          export TERRA_KEYSTORE_PATH="$RUNNER_TEMP/terra-release.jks"
-          gradle :app:assembleRelease --stacktrace
-          rm -f "$RUNNER_TEMP/terra-release.jks"
-      - uses: actions/upload-artifact@v4
-        if: steps.signing.outputs.ready == 'true' && github.event_name != 'pull_request'
+          test -n "$KEYSTORE_B64" && test -n "$TERRA_KEYSTORE_PASSWORD" && test -n "$TERRA_KEY_ALIAS" && test -n "$TERRA_KEY_PASSWORD"
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/terra-release.jks"
+          printf 'TERRA_KEYSTORE_PATH=%s\n' "$RUNNER_TEMP/terra-release.jks" >> "$GITHUB_ENV"
+      - name: Build signed candidate and its private QA companion
+        env:
+          TERRA_SIGNED_SMOKE: 'true'
+          TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
+          TERRA_KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
+          TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease :app:assembleReleaseAndroidTest --stacktrace
+      - name: Enable KVM
+        run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - name: Verify fresh install and in-place update
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
+          TERRA_KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
+          TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
         with:
-          name: TerraUnlocked-signed-release
-          path: app/build/outputs/apk/release/app-release.apk
-
-      - name: Publish signed APK as latest GitHub Release
-        if: steps.signing.outputs.ready == 'true' && github.event_name != 'pull_request'
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: bash scripts/verify-signed-upgrade.sh
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/terra-release.jks"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-signed-upgrade-reports
+          path: app/build/reports/signed-beta/
+          if-no-files-found: ignore
+      - name: Name verified release candidate
+        run: |
+          VERSION=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk "TerraUnlocked-v$VERSION.apk"
+          echo "TERRA_APK=TerraUnlocked-v$VERSION.apk" >> "$GITHUB_ENV"
+          echo "TERRA_TAG=v$VERSION" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terra-verified-signed-candidate
+          path: ${{ env.TERRA_APK }}
+          if-no-files-found: error
+      - name: Publish approved stable release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_stable
         env:
           GH_TOKEN: ${{ github.token }}
+          FIELD_REVIEW: ${{ inputs.field_review }}
         run: |
           set -euo pipefail
-          VERSION=$(grep -E 'versionName = ' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          TAG="v$VERSION"
-          APK="app/build/outputs/apk/release/app-release.apk"
-          cp "$APK" "TerraUnlocked-$TAG.apk"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "TerraUnlocked-$TAG.apk" --clobber
-          else
-            gh release create "$TAG" "TerraUnlocked-$TAG.apk" --title "TerraUnlocked $TAG" --notes "Signed Android app update. Install over your existing signed version to retain exploration data." --latest --target "${GITHUB_SHA}"
+          test -n "$FIELD_REVIEW"
+          if gh release view "$TERRA_TAG" >/dev/null 2>&1; then
+            echo "::error::Version $TERRA_TAG already exists. Increment the version to publish changed bytes."
+            exit 1
           fi
+          printf 'Signed Android update. Field and device test results: %s\n' "$FIELD_REVIEW" > "$RUNNER_TEMP/terra-release-notes.md"
+          gh release create "$TERRA_TAG" "$TERRA_APK" --title "TerraUnlocked $TERRA_TAG" \
+            --notes-file "$RUNNER_TEMP/terra-release-notes.md" --latest --target "$GITHUB_SHA"

@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "com.terraunlocked"
     compileSdk = 35
+    testBuildType = if (System.getenv("TERRA_SIGNED_SMOKE") == "true") "release" else "debug"
     signingConfigs {
         create("stableRelease") {
             val storePath = System.getenv("TERRA_KEYSTORE_PATH")
@@ -29,8 +30,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 146
-        versionName = "0.5.17"
+        versionCode = 147
+        versionName = "0.5.18"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
