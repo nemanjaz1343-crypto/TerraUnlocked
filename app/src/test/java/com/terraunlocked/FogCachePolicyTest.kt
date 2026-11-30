@@ -23,6 +23,11 @@ class FogCachePolicyTest {
         org.junit.Assert.assertEquals(1,FogCachePolicy.blurRadius(12f))
         org.junit.Assert.assertEquals(16,FogCachePolicy.blurRadius(2000f))
     }
+    @Test fun rapidZoomOutNeverShowsTinyCachedRectangle() {
+        assertTrue(FogCachePolicy.staleFootprint(-3.0,240f,300f,1080,1920))
+        assertFalse(FogCachePolicy.staleFootprint(-.2,1200f,2000f,1080,1920))
+        assertFalse(FogCachePolicy.staleFootprint(1.0,2400f,4000f,1080,1920))
+    }
     @Test fun cacheKeepsExistingRasterDuringOrdinaryPanAndPinch() {
         assertFalse(FogCachePolicy.needsFreshRaster(false,.01,40f,-30f,500))
         assertFalse(FogCachePolicy.needsFreshRaster(false,0.0,149f,100f,500))
