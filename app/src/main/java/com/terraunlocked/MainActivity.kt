@@ -133,12 +133,30 @@ class MainActivity : Activity(), SensorEventListener {
         else "© OpenMapTiles · © OpenStreetMap"
     }
 
+    private var flatHologramCamera: HologramCamera? = null
+    private var flatCameraLatitude=Double.NaN
+    private var flatCameraLongitude=Double.NaN
+    private var flatCameraWorld=Double.NaN
+    private var flatCameraBearing=Double.NaN
+
     private fun hologramCamera():HologramCamera? {
         vectorBasemap?.hologramCamera()?.let{return it}
         if(!::map.isInitialized || map.width==0 || map.height==0)return null
         val center=map.mapCenter
-        return HologramCamera(map.width,map.height,0.0,VectorCameraPolicy.bearing(map.mapOrientation),
-            center.latitude,center.longitude,map.projection.worldMapSize)
+        val world=map.projection.worldMapSize
+        val bearing=VectorCameraPolicy.bearing(map.mapOrientation)
+        flatHologramCamera?.let {
+            if(it.width==map.width && it.height==map.height &&
+                flatCameraLatitude==center.latitude && flatCameraLongitude==center.longitude &&
+                flatCameraWorld==world && flatCameraBearing==bearing)return it
+        }
+        return HologramCamera(map.width,map.height,0.0,bearing,center.latitude,center.longitude,world).also {
+            flatCameraLatitude=center.latitude
+            flatCameraLongitude=center.longitude
+            flatCameraWorld=world
+            flatCameraBearing=bearing
+            flatHologramCamera=it
+        }
     }
 
     private fun closeHologramCard(keepSelection:Boolean=true) {
@@ -2090,6 +2108,7 @@ class MainActivity : Activity(), SensorEventListener {
                     hologramHost.isLaidOut && hologramCard!=null
                 }?.let {BuildingHologram(it,null)}
                 buildingHologram?.update(hologram)
+                buildingHologram?.updatePresentation(hologramCamera())
                 val floating=basemap?.isAvailable()==true && mode=="VIEW" && movingObjectiveId==null
                 val floatingTargets=if(floating)all.filter { o->
                     o.id!=hologram?.objective?.id || hologram?.building==null && hologram?.area==null

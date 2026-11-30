@@ -37,6 +37,7 @@ class DiscoveryFogOverlay(
     var currentPosition: GeoPoint? = null
     var positionAccuracy = 0f
     var northAzimuth = 0f
+    private val pulsePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.STROKE}
     private val fogPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ExpeditionThemes.current.dark
     }
@@ -433,7 +434,6 @@ class DiscoveryFogOverlay(
             (organicMask==null || kotlin.math.abs(mapView.zoomLevelDouble-cachedZoom)>.12)) {
             scheduleRaster(45L)
         }
-        val bounds=cachedBounds(mapView)
         if(fogVisible && opacity>0) {
             // During a pen gesture the brush owns one cached fog bitmap and
             // updates only the small feathered circle under the finger.
@@ -445,13 +445,10 @@ class DiscoveryFogOverlay(
         }
         // A single textured quad replaces thousands of per-frame GPS line
         // projections, TraceReconstruction checks and Canvas drawLine calls.
-        if(showRoute)routeRaster?.let{canvas.drawBitmap(it,null,bounds,bitmapRoutePaint)}
+        if(showRoute)routeRaster?.let{canvas.drawBitmap(it,null,cachedBounds(mapView),bitmapRoutePaint)}
         // Gentle expanding liquid edge, rendered above the revealed map.
         val now=android.os.SystemClock.uptimeMillis()
         while(pulses.isNotEmpty() && now-pulses.first().start>1100L)pulses.removeFirst()
-        val pulsePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style=Paint.Style.STROKE;strokeWidth=3f
-        }
         for(pulse in pulses) {
             val progress=((now-pulse.start)/1100f).coerceIn(0f,1f)
             val xy=toPoint(mapView,pulse.lat,pulse.lon)

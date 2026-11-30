@@ -52,9 +52,31 @@ internal class BuildingHologramView(
             ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(24f)}
             ?.let {it.ground to it.events}
 
+    internal var benchmarkDrawFloating=true
+    internal var benchmarkDrawSelection=true
+    private var publishedCamera:HologramCamera?=null
+    private var publishedNight=false
+    private var publishedTheme=""
+    private var publishedOpacity=-1
+    private var publishedScale=-1
+
+    fun updatePresentation(camera:HologramCamera?) {
+        val theme=ExpeditionThemes.current.id
+        val opacity=MapMarkerPolicy.iconOpacity
+        val scale=MapMarkerPolicy.iconScale
+        if(publishedCamera===camera && publishedNight==night && publishedTheme==theme &&
+            publishedOpacity==opacity && publishedScale==scale)return
+        publishedCamera=camera
+        publishedNight=night
+        publishedTheme=theme
+        publishedOpacity=opacity
+        publishedScale=scale
+        if(current!=null || previous!=null || markers.isNotEmpty() || events.isNotEmpty())invalidate()
+    }
+
     fun updateMarkers(value:List<FloatingObjective>) {
-        if(value.isEmpty() && markers.isEmpty())return
-        if(markers!=value)markerHits=emptyList()
+        if(markers==value)return
+        markerHits=emptyList()
         markers=value
         invalidate()
     }
@@ -94,6 +116,7 @@ internal class BuildingHologramView(
     }
 
     fun update(building: BuildingHologram?) {
+        if(current==building)return
         if (current?.objective?.id != building?.objective?.id) {
             val now = SystemClock.uptimeMillis()
             current?.let {
@@ -134,9 +157,15 @@ internal class BuildingHologramView(
             eventHits=emptyList()
             return
         }
-        drawFloatingMarkers(canvas,camera)
-        drawEvents(canvas,camera,now,animate)
-        if(current==null)card?.visibility=INVISIBLE
+        if(benchmarkDrawFloating) {
+            drawFloatingMarkers(canvas,camera)
+            drawEvents(canvas,camera,now,animate)
+        } else {
+            markerHits=emptyList()
+            eventHits=emptyList()
+        }
+        if(current==null || !benchmarkDrawSelection)card?.visibility=INVISIBLE
+        if(!benchmarkDrawSelection)return
         if(!animate)previous=null
         previous?.let { drawBuilding(canvas, camera, it, previousPhase, fade, false) }
         current?.let { drawBuilding(canvas, camera, it, HologramPhase.at(if(animate)now-selectedAt else HologramPhase.DURATION), 1f, true) }

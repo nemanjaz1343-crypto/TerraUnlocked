@@ -89,3 +89,23 @@ adb uninstall "$package"
 adb install "$candidate"
 launch clean
 sha256sum "$candidate" | tee "$output/candidate-sha256.txt"
+
+if [[ -n "${TERRA_RENDER_BASELINE:-}" ]]; then
+  printf '%s  %s\n' 'c29fd59afbf8cbf28081136d9ef34f6c4a5f9ce61d2a26e58ac0b8b0632f89d1' "$TERRA_RENDER_BASELINE" | sha256sum -c
+  [[ "$(cert "$TERRA_RENDER_BASELINE")" == "$previous_cert" ]] || die "Performance baseline signer differs"
+  benchmark() {
+    local name=$1 file=$2
+    adb install "$file"
+    adb install -t "$work/test.apk"
+    adb shell am instrument -w -r -e terraRenderBench true \
+      -e class 'com.terraunlocked.RenderPerformanceInstrumentedTest#controlledPanAndLayerAblations' \
+      com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/render-$name.txt"
+    grep -Eq 'OK \(1 test\)' "$output/render-$name.txt" || die "Rendering benchmark failed: $name"
+    adb uninstall com.terraunlocked.test
+    adb uninstall "$package"
+  }
+  adb shell getprop ro.kernel.qemu > "$output/render-emulator-properties.txt"
+  adb uninstall "$package"
+  benchmark baseline "$TERRA_RENDER_BASELINE"
+  benchmark candidate "$candidate"
+fi

@@ -69,6 +69,10 @@ internal class VectorBasemap(
     private var styleRequested = false
     private var styleGeneration = 0
     private var lastCamera: CameraPosition? = null
+    private var projectedCamera: HologramCamera? = null
+    private var projectedFrom: CameraPosition? = null
+    private var lastRoofCamera: CameraPosition? = null
+    private val probedRoofs=HashSet<String>()
     private var showing = false
     private var networkBlocked = false
     private var renderedStyle = false
@@ -162,16 +166,18 @@ internal class VectorBasemap(
         if (!enabled || overlayMap.width == 0 || overlayMap.height == 0) return
         val center = overlayMap.mapCenter
         val zoom = VectorCameraPolicy.zoom(overlayMap.projection.worldMapSize, view.pixelRatio)
+        val zoomLevel=zoom.coerceIn(0.0,24.0)
+        val bearing=VectorCameraPolicy.bearing(overlayMap.mapOrientation)
+        val tilt=if(showing)requestedPitch else 0.0
+        overlayMap.setPitchProjection(tilt)
+        val last=lastCamera
+        if(last!=null && last.zoom==zoomLevel && last.bearing==bearing && last.tilt==tilt &&
+            last.target?.latitude==center.latitude && last.target?.longitude==center.longitude)return
         val camera = CameraPosition.Builder()
-            .target(LatLng(center.latitude, center.longitude))
-            .zoom(zoom.coerceIn(0.0, 24.0))
-            .bearing(VectorCameraPolicy.bearing(overlayMap.mapOrientation))
-            .tilt(if(showing) requestedPitch else 0.0)
-            .build()
-        overlayMap.setPitchProjection(camera.tilt)
-        if (camera == lastCamera) return
-        val crossedBuildingZoom = (lastCamera?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM &&
-            camera.zoom < DestinationBuildingPolicy.MIN_ZOOM
+            .target(LatLng(center.latitude,center.longitude))
+            .zoom(zoomLevel).bearing(bearing).tilt(tilt).build()
+        val crossedBuildingZoom = (last?.zoom ?: 0.0) >= DestinationBuildingPolicy.MIN_ZOOM &&
+            zoomLevel < DestinationBuildingPolicy.MIN_ZOOM
         lastCamera = camera
         if (crossedBuildingZoom) scheduleBuildingQuery()
         map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
@@ -200,6 +206,8 @@ internal class VectorBasemap(
         val map = renderer ?: return
         if (!enabled || styleRequested) return
         val generation = ++styleGeneration
+        lastRoofCamera=null
+        probedRoofs.clear()
         styleRequested = true
         style = null
         destinationBuilding = null
@@ -400,9 +408,15 @@ internal class VectorBasemap(
         val camera = lastCamera ?: return null
         val center = camera.target ?: return null
         if (!showing) return null
-        return HologramCamera(overlayMap.width, overlayMap.height, camera.tilt, camera.bearing,
-            center.latitude, center.longitude, 512.0 * view.pixelRatio * 2.0.pow(camera.zoom),
-            DestinationBuildingPolicy.heightScale(camera.zoom))
+        val width=overlayMap.width
+        val height=overlayMap.height
+        projectedCamera?.let {if(projectedFrom===camera && it.width==width && it.height==height)return it}
+        return HologramCamera(width,height,camera.tilt,camera.bearing,
+            center.latitude,center.longitude,512.0*view.pixelRatio*2.0.pow(camera.zoom),
+            DestinationBuildingPolicy.heightScale(camera.zoom)).also {
+            projectedFrom=camera
+            projectedCamera=it
+        }
     }
 
     fun hologramFor(objective: ReconObjective?): BuildingHologram? {
@@ -438,9 +452,15 @@ internal class VectorBasemap(
 
     private fun scheduleFloatingRoofs() {
         if(!showing || (lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM ||
-            floatingCandidates.none {it.category!="NATURE" && !roofs.containsKey(roofKey(it))})return
+            floatingCandidates.none(::needsRoofProbe))return
         view.removeCallbacks(roofQuery)
         view.postDelayed(roofQuery,(650L-(SystemClock.uptimeMillis()-lastRoofQueryAt)).coerceAtLeast(120L))
+    }
+
+    private fun needsRoofProbe(place:ReconObjective):Boolean {
+        if(place.category=="NATURE")return false
+        val key=roofKey(place)
+        return !roofs.containsKey(key) && (lastRoofCamera!==lastCamera || key !in probedRoofs)
     }
 
     private fun resolveFloatingRoofs() {
@@ -448,22 +468,26 @@ internal class VectorBasemap(
         val source=style?.getSourceAs<VectorSource>("openmaptiles") ?: return
         if((lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM)return
         val candidates=floatingCandidates.filter {
-            it.category!="NATURE" && !roofs.containsKey(roofKey(it)) &&
+            needsRoofProbe(it) &&
                 camera.project(it.latitude,it.longitude,0.0)?.let {p->
                     p.x in 0f..camera.width.toFloat() && p.y in 0f..(camera.height*1.35f)
                 }==true
         }.take(40)
         if(candidates.isEmpty())return
         lastRoofQueryAt=SystemClock.uptimeMillis()
+        if(lastRoofCamera!==lastCamera)probedRoofs.clear()
+        lastRoofCamera=lastCamera
         val features=source.querySourceFeatures(arrayOf("building"),null)
         var changed=false
         candidates.forEach {o->
+            probedRoofs.add(roofKey(o))
             DestinationBuildingPolicy.find(features,o.longitude,o.latitude,true)?.takeIf {it.height>0}?.let {
                 roofs[roofKey(o)]=it
                 changed=true
             }
         }
         if(changed)overlayMap.invalidate()
+        if(candidates.size==40)scheduleFloatingRoofs()
     }
 
     fun objectiveAtBuilding(screen: PointF, objectives: List<ReconObjective>): ReconObjective? {
