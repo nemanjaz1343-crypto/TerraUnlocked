@@ -100,7 +100,16 @@ class DiscoveryFogOverlay(
     private var nextBuildAt=0L
     private var inFlightBuilds=0
     private var generation=0
-    private var lastSignature=""
+    private data class RasterSignature(val width:Int,val height:Int,val count:Int,
+        val last:DiscoveryPoint?,val segments:Int,val end:ManualSegment?,val radius:Double)
+    private var lastSignature:RasterSignature?=null
+    private val fogExtent=android.graphics.RectF()
+    private val fogIntersection=android.graphics.RectF()
+    private val fogBounds=android.graphics.RectF()
+    private val fogClip=android.graphics.Rect()
+    private val fogEdgePaint=Paint()
+    private val boundProjection=Point()
+    internal var benchmarkLegacyFogClip=false
     private var lastPanElapsed=0L
     private val fluidBrush=FluidRevealPreview()
     private var brushCamera:BrushCamera?=null
@@ -154,7 +163,7 @@ class DiscoveryFogOverlay(
     fun cancelFluidReveal(map:MapView) {
         fluidBrush.cancel()
         brushCamera=null
-        if(lastSignature=="" || organicMask==null)scheduleRaster(30L)
+        if(lastSignature==null || organicMask==null)scheduleRaster(30L)
         map.postInvalidateOnAnimation()
     }
 
@@ -212,7 +221,7 @@ class DiscoveryFogOverlay(
     /** History import, time-machine or brush committed: use the same debounce. */
     fun invalidateData() {
         generation++
-        lastSignature=""
+        lastSignature=null
         scheduleRaster(110L)
     }
 
@@ -342,25 +351,22 @@ class DiscoveryFogOverlay(
         val origin=cachedOrigin
         val initial=cachedOriginPixel
         if(origin!=null && initial!=null && cachedZoom.isFinite()) {
-            val now=map.projection.toPixels(origin,Point())
-            val scale=Math.pow(2.0,map.zoomLevelDouble-cachedZoom).toFloat()
+            val now=map.projection.toPixels(origin,boundProjection)
+            val scale=if(map.zoomLevelDouble==cachedZoom)1f
+                else Math.pow(2.0,map.zoomLevelDouble-cachedZoom).toFloat()
             cachedScale=scale
             cachedShiftX=now.x-initial.x*scale
             cachedShiftY=now.y-initial.y*scale
         }
-        return android.graphics.RectF(
+        fogBounds.set(
             cachedShiftX-cachedPad*cachedScale,
             cachedShiftY-cachedPad*cachedScale,
             cachedShiftX+(cachedWidth+cachedPad)*cachedScale,
             cachedShiftY+(cachedHeight+cachedPad)*cachedScale)
+        return fogBounds
     }
 
-    /**
-     * One shader-filled quad covers the ENTIRE viewport. CLAMP repeats the
-     * opaque edge pixels of the cached inverse fog outside the bitmap, so
-     * there are no mismatched hard strips or half-transparent bitmap seams
-     * as the viewport pans and zooms beyond its original padded bounds.
-     */
+    /** The shader covers only its real bounds; the unexplored area covers the rest. */
     private fun drawCachedFog(canvas:Canvas,mapView:MapView) {
         val angle=Math.toRadians(mapView.mapOrientation.toDouble())
         // Use the real viewport dimensions, not the brush's optional
@@ -370,8 +376,9 @@ class DiscoveryFogOverlay(
         val sa=kotlin.math.abs(kotlin.math.sin(angle)).toFloat()
         val dx=((ca*w+sa*h-w)*.5f).coerceAtLeast(0f)+8f
         val dy=((ca*h+sa*w-h)*.5f).coerceAtLeast(0f)+8f
-        val extent=android.graphics.RectF(-dx,-dy,w+dx,h+dy)
-        if(mapView is FreeRotationMapView && mapView.hasPitch)extent.union(android.graphics.RectF(canvas.clipBounds))
+        val extent=fogExtent.apply {set(-dx,-dy,w+dx,h+dy)}
+        if(mapView is FreeRotationMapView && mapView.hasPitch && canvas.getClipBounds(fogClip))
+            extent.union(fogClip.left.toFloat(),fogClip.top.toFloat(),fogClip.right.toFloat(),fogClip.bottom.toFloat())
         fogPaint.alpha=MistPolicy.alpha(opacity)
         maskPaint.alpha=fogPaint.alpha
         val fog=organicMask
@@ -388,7 +395,7 @@ class DiscoveryFogOverlay(
             scheduleRaster(20L)
             return
         }
-        val inside=android.graphics.RectF(extent)
+        val inside=fogIntersection.apply {set(extent)}
         if(!inside.intersect(bounds)) {
             canvas.drawRect(extent,fogPaint)
             scheduleRaster(20L)
@@ -396,10 +403,18 @@ class DiscoveryFogOverlay(
         }
         // CLAMP on a transparent/revealed edge creates long radial streaks
         // when zooming out. Paint unknown outside the raster independently.
-        val save=canvas.save()
-        canvas.clipOutRect(bounds)
-        canvas.drawRect(extent,fogPaint)
-        canvas.restoreToCount(save)
+        if(benchmarkLegacyFogClip) {
+            val save=canvas.save()
+            canvas.clipOutRect(bounds)
+            canvas.drawRect(extent,fogPaint)
+            canvas.restoreToCount(save)
+        } else if(inside!=extent) {
+            fogEdgePaint.color=fogPaint.color
+            FogComposite.drawOutside(canvas,extent,inside,fogEdgePaint)
+        }
+        // Share a hard seam with the complementary rectangles. Filtering
+        // remains enabled on the mask, so the reveal edge stays feathered.
+        maskPaint.isAntiAlias=benchmarkLegacyFogClip || inside==extent
         shaderMatrix.setScale(bounds.width()/fog.width,
             bounds.height()/fog.height)
         shaderMatrix.postTranslate(bounds.left,bounds.top)
@@ -414,13 +429,9 @@ class DiscoveryFogOverlay(
         activeMap=mapView
         val live=records()
         val simulated=demo()
-        val points=if(simulated.isEmpty())live else live+simulated
         val existingSegments=segments()
-        val last=points.lastOrNull()
-        val end=existingSegments.lastOrNull()
-        val signature="${mapView.width}:${mapView.height}:${points.size}:"+
-            "${last?.latitude}:${last?.longitude}:${last?.timestamp}:"+
-            "${existingSegments.size}:${end?.aLat}:${end?.bLon}:$radiusMeters"
+        val signature=RasterSignature(mapView.width,mapView.height,live.size+simulated.size,
+            simulated.lastOrNull() ?: live.lastOrNull(),existingSegments.size,existingSegments.lastOrNull(),radiusMeters)
         // Screen-space brush is only valid for the camera that created it.
         if(brushCamera!=null && brushCamera!=brushCamera(mapView)) {
             fluidBrush.cancel()

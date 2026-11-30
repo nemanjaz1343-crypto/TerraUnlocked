@@ -69,9 +69,13 @@ class RenderPerformanceInstrumentedTest {
         val tileLayer=map.overlayManager.tilesOverlay
         val pin=ReconObjectives.all.single {it.id=="almas"}
         val selects=type.getDeclaredMethod("showObjective",ReconObjective::class.java).apply {isAccessible=true}
+        val legacyFog=runCatching {
+            DiscoveryFogOverlay::class.java.getDeclaredField("benchmarkLegacyFogClip").apply {isAccessible=true}
+        }.getOrNull()
         val floating=hudFlag("benchmarkDrawFloating")
         val selection=hudFlag("benchmarkDrawSelection")
         val probes=mutableListOf("full_1","fog_off","vector_surface_off","camera_bridge_off","hud_off","tile_network_off")
+        if(legacyFog!=null)probes.add(2,"legacy_fog_clip")
         if(floating!=null && selection!=null)probes.addAll(listOf("floating_draw_off","hologram_draw_off"))
         probes.add("full_2")
         var ready=false
@@ -89,6 +93,7 @@ class RenderPerformanceInstrumentedTest {
             for(probe in probes) {
                 inst.runOnMainSync {
                     fog.fogVisible=probe!="fog_off"
+                    legacyFog?.setBoolean(fog,probe=="legacy_fog_clip")
                     hud.visibility=if(probe=="hud_off")View.INVISIBLE else View.VISIBLE
                     floating?.setBoolean(hud,probe!="floating_draw_off")
                     selection?.setBoolean(hud,probe!="hologram_draw_off")
