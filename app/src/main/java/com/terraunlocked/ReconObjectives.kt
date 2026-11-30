@@ -11,15 +11,15 @@ object ReconObjectives {
         ReconObjective("alserkal","Alserkal Avenue","ART",25.1415,55.2265,"Creative district: galleries, architecture, design and cinema.","https://www.visitdubai.com/en/places-to-visit/alserkal-avenue"),
         ReconObjective("fahidi","Al Fahidi Historical Neighbourhood","HERITAGE",25.2637,55.2972,"Wind towers, historic lanes and the old Dubai Creek neighbourhood.","https://www.visitdubai.com/en/places-to-visit/al-fahidi-historical-neighbourhood"),
         ReconObjective("rasalkhor","Ras Al Khor Wildlife Sanctuary","NATURE",25.1954,55.3555,"Wildlife habitat and birdwatching hides overlooking the wetlands.","https://www.visitdubai.com/en/explore-dubai"),
-        ReconObjective("future","Museum of the Future","ARCH",25.2192,55.2814,"Distinctive contemporary architectural landmark on Sheikh Zayed Road.","https://www.visitdubai.com/articles/unique-things-to-do-in-dubai"),
+        ReconObjective("future","Museum of the Future","ARCH",25.21911,55.28180,"Distinctive contemporary architectural landmark on Sheikh Zayed Road.","https://www.visitdubai.com/articles/unique-things-to-do-in-dubai"),
         ReconObjective("frame","Dubai Frame","ARCH",25.2355,55.3004,"Frame-shaped architecture and panoramic views by Zabeel Park.","https://www.visitdubai.com/articles/unique-things-to-do-in-dubai"),
         ReconObjective("jumeirahmosque","Jumeirah Mosque","HERITAGE",25.2335,55.2651,"Cultural landmark with guided visitor experiences.","https://artsandculture.google.com/story/ugWBALMS6kwZvg"),
         ReconObjective("alsafalibrary","Al Safa Art & Design Library","ART",25.1768,55.2295,"Explore a design-focused public library and its architecture.","https://www.dubai.ae/web/dubai.ae/living/sports-culture/culture-arts"),
         ReconObjective("etihad","Etihad Museum","HERITAGE",25.2291,55.2650,"Museum documenting the UAE's foundation and architectural context.","https://www.dubai.ae/web/dubai.ae/living/sports-culture/culture-arts"),
         ReconObjective("alwasl","Al Wasl Plaza","ARCH",24.9617,55.1511,"Large immersive dome and public architecture at Expo City.","https://www.visitdubai.com/articles/unique-things-to-do-in-dubai"),
         ReconObjective("marinawalk","Dubai Marina Walk","NATURE",25.0803,55.1417,"Waterside promenade, public art and marina skyline.","https://www.visitdubai.com/en/places-to-visit/dubai-marina"),
-        ReconObjective("marinamall","Dubai Marina Mall","ARCH",25.0765,55.1398,"Retail complex beside the marina waterfront.","https://www.dubaimarinamall.com/"),
-        ReconObjective("pier7","Pier 7","ARCH",25.0762,55.1395,"Circular waterfront tower with restaurants overlooking the marina.","https://www.visitdubai.com/en/places-to-visit/dubai-marina"),
+        ReconObjective("marinamall","Dubai Marina Mall","ARCH",25.07665,55.14021,"Retail complex beside the marina waterfront.","https://www.dubaimarinamall.com/"),
+        ReconObjective("pier7","Pier 7","ARCH",25.07623,55.13883,"Circular waterfront tower with restaurants overlooking the marina.","https://www.visitdubai.com/en/places-to-visit/dubai-marina"),
         ReconObjective("jbrwalk","The Walk at JBR","HERITAGE",25.0787,55.1343,"Walkable coastal district with outdoor cafes and public space.","https://www.visitdubai.com/en/places-to-visit/the-walk-at-jbr"),
         ReconObjective("bluewaters","Bluewaters Island","ARCH",25.0808,55.1230,"Pedestrian island with views of Ain Dubai and the coast.","https://www.visitdubai.com/en/places-to-visit/bluewaters-island"),
         ReconObjective("marinabeach","Marina Beach / JBR","NATURE",25.0778,55.1301,"Public beach and coastal walk next to JBR.","https://www.visitdubai.com/en/places-to-visit/jumeirah-beach-residence"),
@@ -27,6 +27,9 @@ object ReconObjectives {
         ReconObjective("jltpark","Jumeirah Lakes Towers Park","NATURE",25.07486672,55.1460069,"Lakeside paths and open lawns near Cluster Q.","https://www.openstreetmap.org/way/177431206"),
         ReconObjective("almas","Almas Tower","ARCH",25.0690127,55.1411068,"Distinctive lakefront tower in Jumeirah Lakes Towers.","https://www.visitdubai.com/en/places-to-visit/jumeirah-lakes-towers"),
         ReconObjective("palmgateway","Palm Jumeirah Gateway","ARCH",25.1003,55.1545,"Gateway to Palm Jumeirah and monorail interchange.","https://www.visitdubai.com/en/places-to-visit/palm-jumeirah"),
+        ReconObjective("cayantower","Cayan Tower","ARCH",25.08685,55.14517,"Twisting architectural landmark; admire from the public marina promenade.","https://www.openstreetmap.org/way/195527255"),
+        ReconObjective("aindubai","Ain Dubai","ARCH",25.08005,55.12379,"Giant observation wheel on Bluewaters Island.","https://www.openstreetmap.org/way/1047288986"),
+        ReconObjective("dubaiopera","Dubai Opera","ART",25.19567,55.27198,"Dhow-inspired performance venue in Downtown Dubai.","https://www.openstreetmap.org/way/475848632"),
         ReconObjective("cinemaakil","Cinema Akil","ART",25.1414,55.2264,"Independent cinema in Alserkal's cultural district.","https://artsandculture.google.com/story/ugWBALMS6kwZvg")
     )
 }
@@ -38,8 +41,20 @@ class ObjectiveStore(context:Context) {
     var active:String?
         get()=prefs.getString("active",null)
         set(v){prefs.edit().putString("active",v).apply()}
-    fun isHidden(id:String)=prefs.getBoolean("hidden_"+id,false)
-    fun hide(id:String,hidden:Boolean=true){prefs.edit().putBoolean("hidden_"+id,hidden).apply()}
+    // Public destinations are catalog-owned. A client cannot suppress them.
+    // Only user-created private pins can carry legacy local hiding flags.
+    fun isHidden(id:String)=id.startsWith("saved_") && prefs.getBoolean("hidden_"+id,false)
+    fun hide(id:String,hidden:Boolean=true){
+        if(hidden && !id.startsWith("saved_"))return
+        prefs.edit().putBoolean("hidden_"+id,hidden).apply()
+    }
+    fun restorePublicDestinations() {
+        val keys=prefs.all.keys.filter{it.startsWith("hidden_") && !it.startsWith("hidden_saved_")}
+        if(keys.isEmpty())return
+        val edit=prefs.edit()
+        keys.forEach{edit.remove(it)}
+        edit.apply()
+    }
     fun completed(id:String)=prefs.getBoolean("done_"+id,false)
     fun complete(id:String){prefs.edit().putBoolean("done_"+id,true).apply()}
     // Map draw reads SAVED places many times per second. Parse the JSON only
@@ -81,7 +96,7 @@ class ObjectiveStore(context:Context) {
         }
         return false
     }
-    /** Delete only user-created objectives. Built-in objectives can be hidden instead. */
+    /** Delete only user-created objectives. Public catalog entries cannot be deleted or hidden by the client. */
     fun deleteCustom(id:String):Boolean {
         if(!id.startsWith("saved_"))return false
         val source=runCatching{
