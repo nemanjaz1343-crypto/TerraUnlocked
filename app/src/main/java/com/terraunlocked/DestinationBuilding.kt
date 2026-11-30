@@ -6,14 +6,14 @@ import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 import kotlin.math.abs
 
-internal data class DestinationBuilding(val id: Long, val height: Double, val rings: List<List<Point>>)
+internal data class DestinationBuilding(val id: Long, val height: Double, val rings: List<List<Point>>, val anchor:Point?=null)
 internal data class DestinationArea(val polygons: List<List<List<Point>>>)
 internal data class BuildingHologram(
     val objective: ReconObjective,
     val building: DestinationBuilding?,
     val area: DestinationArea? = null
 )
-internal data class FloatingObjective(val objective: ReconObjective, val elevation: Double, val important: Boolean)
+internal data class FloatingObjective(val objective: ReconObjective, val elevation: Double, val important: Boolean, val anchor:Point?=null)
 
 internal object DestinationAreaPolicy {
     fun find(features: List<Feature>, longitude: Double, latitude: Double): DestinationArea? {
@@ -60,8 +60,30 @@ internal object DestinationBuildingPolicy {
             val height = if (extruded && feature.hasProperty("render_height")) {
                 feature.getNumberProperty("render_height").toDouble().coerceAtLeast(0.0)
             } else 0.0
-            DestinationBuilding(id, height, part.first) to part.second
+            DestinationBuilding(id, height, part.first,visualAnchor(part.first,longitude,latitude)) to part.second
         }.minByOrNull { it.second }?.first
+
+    // For the visual marker only: use an interior footprint centre when it
+    // is close to the mapped destination. Never move the GPS check-in target
+    // or snap a pin onto an unrelated neighbouring building.
+    fun visualAnchor(rings:List<List<Point>>,lon:Double,lat:Double):Point {
+        val fallback=Point.fromLngLat(lon,lat)
+        if(!contains(rings,lon,lat))return fallback
+        val ring=rings.first()
+        if(ring.size<4)return fallback
+        var sum=0.0;var x=0.0;var y=0.0
+        for((p,q) in ring.zipWithNext()) {
+            val px=p.longitude()-lon;val py=p.latitude()-lat
+            val qx=q.longitude()-lon;val qy=q.latitude()-lat
+            val cross=px*qy-qx*py
+            sum+=cross;x+=(px+qx)*cross;y+=(py+qy)*cross
+        }
+        if(kotlin.math.abs(sum)<1e-16)return fallback
+        val cx=lon+x/(3*sum);val cy=lat+y/(3*sum)
+        if(!cx.isFinite() || !cy.isFinite() || !contains(rings,cx,cy))return fallback
+        val metres=GlobalObjectivePolicy.distanceMetres(lat,lon,cy,cx)
+        return if(metres<=45.0)Point.fromLngLat(cx,cy) else fallback
+    }
 
     fun contains(polygon: List<List<Point>>, longitude: Double, latitude: Double): Boolean =
         polygon.isNotEmpty() && inside(polygon.first(), longitude, latitude) &&
