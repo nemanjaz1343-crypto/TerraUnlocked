@@ -112,7 +112,7 @@ class HologramCardInstrumentedTest {
             assertTrue(panel.left>=0 && panel.right<=w)
             assertTrue(panel.top>=0 && panel.bottom<=h)
             val buttons=descendants(panel).filterIsInstance<Button>().toList()
-            assertEquals(listOf("Checkpoint","Photo","Search","Quick pin","Ruler","Memory"),
+            assertEquals(listOf("Mark as visited","Photo","Search","Drop a pin","Measure Distance","Write a note"),
                 buttons.map {it.text.toString()})
             assertTrue(buttons.all {it.measuredHeight>=44*density})
         }
