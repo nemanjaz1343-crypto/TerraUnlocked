@@ -1,7 +1,5 @@
 package com.terraunlocked
 
-import androidx.core.graphics.ColorUtils
-
 /** Semantic colors from Design Kit v1. */
 internal class VectorBasemapPalette(
     land:Int,
@@ -32,13 +30,22 @@ internal class VectorBasemapPalette(
     val selection=opaque(selection)
     val secondary=opaque(secondary)
     val roadEdge=this.shadow
-    val inlandWater=ColorUtils.blendARGB(this.water,opaque(0x348D72),.29f)
-    val waterEdge=ColorUtils.blendARGB(this.water,opaque(0x79D9B6),.58f)
-    val sandEdge=ColorUtils.blendARGB(this.sand,opaque(0xFFE8BA),.63f)
-    val dottedPath=ColorUtils.blendARGB(this.path,this.label,.50f)
+    val inlandWater=mix(this.water,opaque(0x348D72),.29f)
+    val waterEdge=mix(this.water,opaque(0x79D9B6),.58f)
+    val sandEdge=mix(this.sand,opaque(0xFFE8BA),.63f)
+    val dottedPath=mix(this.path,this.label,.50f)
 
     companion object {
         private fun opaque(rgb:Int)=rgb or 0xff000000.toInt()
+
+        private fun mix(first:Int,second:Int,weight:Float):Int {
+            fun channel(shift:Int):Int {
+                val from=(first ushr shift) and 255
+                val to=(second ushr shift) and 255
+                return (from+(to-from)*weight).toInt() shl shift
+            }
+            return opaque(channel(16) or channel(8) or channel(0))
+        }
         private val VICE_CITY_DAY=VectorBasemapPalette(
             0xCFD8D8, 0x46B0BB, 0x6F9D78, 0x7895A9, 0xB9CBD3, 0x536F87, 0xF0C99C,
             0xE5E5D8, 0xD5A96E, 0xCFDADE, 0x254458, 0x38CDD9, 0xF59ABF)
