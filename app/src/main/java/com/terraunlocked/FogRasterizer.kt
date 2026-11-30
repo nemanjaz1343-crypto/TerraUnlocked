@@ -184,6 +184,14 @@ internal object FogCachePolicy {
         viewportWidth:Int,viewportHeight:Int):Boolean =
         zoomDelta < -.65 && (width<viewportWidth*1.15f || height<viewportHeight*1.15f)
 
+    fun footprintConfidence(zoomDelta:Double,width:Float,height:Float,
+        viewportWidth:Int,viewportHeight:Int):Float {
+        if(zoomDelta>=-.20 || viewportWidth<=0 || viewportHeight<=0)return 1f
+        val ratio=minOf(width/viewportWidth,height/viewportHeight)
+        val t=((ratio-.48f)/.90f).coerceIn(0f,1f)
+        return t*t*(3f-2f*t)
+    }
+
     fun blurRadius(radiusPx:Float,atmospheric:Boolean=false):Int =
         if(atmospheric && radiusPx>=18f)(radiusPx*.95f/6f).toInt().coerceIn(2,28)
         else (radiusPx*.65f/6f).toInt().coerceIn(0,16)
