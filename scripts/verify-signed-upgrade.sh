@@ -82,15 +82,10 @@ instrument seedPreviousRelease
 instrument verifyOnDiskBeforeUpgrade
 adb install -r "$candidate"
 instrument verifyUpdatedRelease
+instrument verifyPublicDestinationProtection
 instrument verifyCardCameraRestoration
 launch upgraded
 pan_sample upgraded
-# The optional visual experiment is benchmarked on a disposable emulator.
-# Keep the stable default off even if live tile access is unavailable.
-adb shell am instrument -w -r -e terraRenderBench true -e terraMistBench true \
-  -e class 'com.terraunlocked.RenderPerformanceInstrumentedTest#controlledPanAndLayerAblations' \
-  com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/mist-benchmark.txt" || true
-adb pull /sdcard/Android/data/com.terraunlocked/files/mist-review "$output/mist-review" || true
 adb uninstall com.terraunlocked.test
 adb uninstall "$package"
 adb install "$candidate"
