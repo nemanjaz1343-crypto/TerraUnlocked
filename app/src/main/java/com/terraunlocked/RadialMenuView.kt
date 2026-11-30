@@ -42,7 +42,7 @@ internal class RadialMenuView(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(7), dp(6), dp(7), dp(6))
         }
-        val options = listOf("Checkpoint", "Photo", "Search", "Quick pin", "Ruler", "Memory")
+        val options = listOf("Mark as visited", "Photo", "Search", "Drop a pin", ExpeditionWording.measure, "Write a note")
         options.chunked(2).forEachIndexed { rowIndex, labels ->
             val row = LinearLayout(context).apply { gravity = Gravity.CENTER }
             for ((column, label) in labels.withIndex()) {

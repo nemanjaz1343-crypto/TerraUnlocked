@@ -185,7 +185,7 @@ internal object ExpeditionArt {
 }
 
 internal class ExpeditionHeaderView(context:Context,
-    val onMissions:()->Unit,val onOperations:()->Unit,
+    val onExplore:()->Unit,val onExpeditions:()->Unit,
     val onMap:()->Unit,val onSolar:()->Unit,
     val onNorth:()->Unit,val onTheme:()->Unit):View(context) {
     var bearing:Int?=null;set(value){field=value;invalidate()}
@@ -203,8 +203,8 @@ internal class ExpeditionHeaderView(context:Context,
         val p=ExpeditionArt.p
         ExpeditionArt.fill(c,0f,0f,393f,hh,theme.dark)
         ExpeditionArt.panel(c,RectF(2f,2f,391f,hh-1f),false,12f)
-        ExpeditionArt.label(c,"MISSIONS",37f,hh/2f+3f,10.5f,theme.light)
-        ExpeditionArt.label(c,ExpeditionWording.current.journeyHeading,99f,hh/2f+3f,8.7f,theme.muted)
+        ExpeditionArt.label(c,ExpeditionWording.heading,37f,hh/2f+3f,10.5f,theme.light)
+        ExpeditionArt.label(c,ExpeditionWording.journeyHeading,99f,hh/2f+3f,8.7f,theme.muted)
         ExpeditionArt.rule(c,66f,hh/2f-12f,66f,hh/2f+12f,0x8065808B.toInt())
         c.drawBitmap(crest,null,RectF(129f,hh/2f-14f,157f,hh/2f+14f),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
@@ -259,8 +259,8 @@ internal class ExpeditionHeaderView(context:Context,
             val frac=event.x/width
             if(abs(event.x-down)<60*d) {
                 when {
-                    frac<66f/393f->onMissions()
-                    frac<128f/393f->onOperations()
+                    frac<66f/393f->onExplore()
+                    frac<128f/393f->onExpeditions()
                     frac<226f/393f->onNorth()
                     frac<322f/393f->onTheme()
                     frac<359f/393f->onSolar()
@@ -309,13 +309,11 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
                 ExpeditionArt.panel(c,RectF(3*d+slot*step+1*d,4*d,
                     3*d+(slot+1)*step-1*d,h-4*d),true,10*d)
                 ExpeditionArt.rule(c,x-step*.22f,h-8*d,x+step*.22f,h-8*d,
-                    if(ExpeditionThemes.current.id=="CIVIL")ExpeditionThemes.current.accent
-                    else ExpeditionArt.light,1*d)
+                    ExpeditionThemes.current.accent,1*d)
             }
             if(slot==5)
                 ExpeditionArt.rule(c,3*d+slot*step,11*d,3*d+slot*step,h-10*d,ExpeditionArt.muted,.45f*d)
-            ExpeditionArt.icon(c,icons[i],x,h*.36f,21*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else (if(ExpeditionThemes.current.id=="MILITARY")
-                Color.rgb(183,178,150) else ExpeditionThemes.current.secondary))
+            ExpeditionArt.icon(c,icons[i],x,h*.36f,21*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else ExpeditionThemes.current.secondary)
             if(i==0 && gpsSearching){
                 // Two widening radar rings show that Android has not delivered its first fix.
                 val ring=Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -326,12 +324,10 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
                 ring.alpha=((scanPhase)*135).toInt()
                 c.drawCircle(x,17*d,(10f+10f*((scanPhase+0.5f)%1f))*d,ring)
             }
-            ExpeditionArt.label(c,if(i==0 && gpsSearching)"SCAN" else if(i==0 && trackingActive)"STOP" else labels[i],x,h-8*d,8.5f*d,if(i==selected)ExpeditionArt.light else (if(ExpeditionThemes.current.id=="MILITARY")
-                Color.rgb(183,178,150) else ExpeditionThemes.current.secondary),false,.2f*d)
+            ExpeditionArt.label(c,if(i==0 && gpsSearching)"GPS…" else if(i==0 && trackingActive)"STOP" else labels[i],x,h-8*d,8.5f*d,if(i==selected)ExpeditionArt.light else ExpeditionThemes.current.secondary,false,.2f*d)
             if(i==0 && trackingActive){
                 ExpeditionArt.p.style=Paint.Style.FILL
-                ExpeditionArt.p.color=if(ExpeditionThemes.current.id=="MILITARY")
-                    Color.rgb(181,216,132) else ExpeditionThemes.current.accent
+                ExpeditionArt.p.color=ExpeditionThemes.current.accent
                 c.drawCircle(x+17*d,13*d,3*d,ExpeditionArt.p)
             }
         }
