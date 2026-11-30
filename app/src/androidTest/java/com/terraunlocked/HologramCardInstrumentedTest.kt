@@ -97,6 +97,27 @@ class HologramCardInstrumentedTest {
         }
     }
 
+    @Test fun projectedMenuFitsANarrowViewportWithAllActions() {
+        val inst=InstrumentationRegistry.getInstrumentation()
+        inst.runOnMainSync {
+            val context=inst.targetContext
+            val density=context.resources.displayMetrics.density
+            val w=(280*density).toInt()
+            val h=(300*density).toInt()
+            val menu=RadialMenuView(context,android.graphics.PointF(4f,h-4f),{}, {})
+            menu.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
+            menu.layout(0,0,w,h)
+            val panel=menu.getChildAt(0)
+            assertTrue(panel.left>=0 && panel.right<=w)
+            assertTrue(panel.top>=0 && panel.bottom<=h)
+            val buttons=descendants(panel).filterIsInstance<Button>().toList()
+            assertEquals(listOf("Checkpoint","Photo","Search","Quick pin","Ruler","Memory"),
+                buttons.map {it.text.toString()})
+            assertTrue(buttons.all {it.measuredHeight>=44*density})
+        }
+    }
+
     @Test fun floatingCardRemainsInsideViewportWhenItsPinIsAtTheEdge() {
         val inst=InstrumentationRegistry.getInstrumentation()
         inst.runOnMainSync {

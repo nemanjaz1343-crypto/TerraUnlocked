@@ -366,6 +366,7 @@ class MainActivity : Activity(), SensorEventListener {
         body.addView(columns)
         val popup=PopupWindow(stack,width,-2,true).apply{
             isOutsideTouchable=true
+            if(android.os.Build.VERSION.SDK_INT>=29)setTouchModal(false)
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation=dp(7).toFloat()
         }
@@ -3804,7 +3805,8 @@ class MainActivity : Activity(), SensorEventListener {
         resolveAddress(query)
     }
     private fun resolveAddress(query:String) {
-        localMapSuggestions(query).firstOrNull {
+        val local=localMapSuggestions(query)
+        local.firstOrNull {
             it.title.equals(query.trim(),true) || it.objective?.id=="jltpark" &&
                 query.trim().lowercase(java.util.Locale.ROOT) in setOf("jlt park","jlt")
         }?.let {
@@ -3816,6 +3818,7 @@ class MainActivity : Activity(), SensorEventListener {
         Thread {
             try {
                 val match=runCatching {fetchMapSuggestions(query).firstOrNull()}.getOrNull()
+                    ?: local.singleOrNull()
                 if(match!=null) {
                     runOnUiThread {if(generation==mapSearchGeneration && !isDestroyed)selectMapResult(match)}
                     return@Thread
@@ -3832,7 +3835,10 @@ class MainActivity : Activity(), SensorEventListener {
                             showFoundLocation(found[i].getAddressLine(0) ?: query,found[i].latitude,found[i].longitude)
                         }.show()
                 }
-            }catch(e:Exception){runOnUiThread {status.text="MAP SEARCH UNAVAILABLE / TRY COORDINATES"}}
+            }catch(e:Exception){runOnUiThread {
+                if(generation==mapSearchGeneration && !isDestroyed)
+                    status.text="MAP SEARCH UNAVAILABLE / TRY COORDINATES"
+            }}
         }.start()
     }
     private fun showFoundLocation(name:String,lat:Double,lon:Double) {
@@ -4569,41 +4575,41 @@ class MainActivity : Activity(), SensorEventListener {
                 add(4 to if(saved)"Delete" else "Hide")
             }
             showObjectiveActions(more,options) { id ->
-                    when(id){
-                        5->toggleActive()
-                        6->photoAction()
-                        7->{
-                            val expand=expandedInfo.visibility!=View.VISIBLE
-                            expandedInfo.visibility=if(expand)View.VISIBLE else View.GONE
-                            if(expand)roll.post {roll.smoothScrollTo(0,expandedInfo.top)}
-                        }
-                        1->{
-                            val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
-                            status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
-                            showObjectiveDetails(o)
-                        }
-                        2->{closeHologramCard();showOperations()}
-                        3->{
-                            closeHologramCard(false)
-                            movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
-                            movingPreview=GeoPoint(o.latitude,o.longitude)
-                            mode="MOVE";followUser=false
-                            map.controller.animateTo(GeoPoint(o.latitude,o.longitude))
-                            movePinBar?.visibility=View.VISIBLE
-                            pinMoveReticle?.invalidate()
-                            status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
-                        }
-                        4->{
-                            closeHologramCard(false)
-                            if(saved)confirmDeleteObjective(o) else {
-                                objectiveStore.hide(o.id)
-                                if(objectiveStore.active==o.id)objectiveStore.active=null
-                                if(o.id in journeyStore.ids())journeyStore.save(journeyStore.ids().filterNot{it==o.id},
-                                    validObjectiveIds(),journeyStore.enabled)
-                                refresh()
-                            }
+                when(id){
+                    5->toggleActive()
+                    6->photoAction()
+                    7->{
+                        val expand=expandedInfo.visibility!=View.VISIBLE
+                        expandedInfo.visibility=if(expand)View.VISIBLE else View.GONE
+                        if(expand)roll.post {roll.smoothScrollTo(0,expandedInfo.top)}
+                    }
+                    1->{
+                        val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
+                        status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
+                        showObjectiveDetails(o)
+                    }
+                    2->{closeHologramCard();showOperations()}
+                    3->{
+                        closeHologramCard(false)
+                        movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
+                        movingPreview=GeoPoint(o.latitude,o.longitude)
+                        mode="MOVE";followUser=false
+                        map.controller.animateTo(GeoPoint(o.latitude,o.longitude))
+                        movePinBar?.visibility=View.VISIBLE
+                        pinMoveReticle?.invalidate()
+                        status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
+                    }
+                    4->{
+                        closeHologramCard(false)
+                        if(saved)confirmDeleteObjective(o) else {
+                            objectiveStore.hide(o.id)
+                            if(objectiveStore.active==o.id)objectiveStore.active=null
+                            if(o.id in journeyStore.ids())journeyStore.save(journeyStore.ids().filterNot{it==o.id},
+                                validObjectiveIds(),journeyStore.enabled)
+                            refresh()
                         }
                     }
+                }
             }
         }
         actions.addView(more,LinearLayout.LayoutParams(dp(44),dp(44)).apply {leftMargin=dp(5)})
@@ -4678,6 +4684,7 @@ class MainActivity : Activity(), SensorEventListener {
             minOf(dp(options.size*52+12),(map.height-dp(28)).coerceAtLeast(1)),true).apply {
             elevation=dp(8).toFloat()
             isOutsideTouchable=true
+            if(android.os.Build.VERSION.SDK_INT>=29)setTouchModal(false)
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         }
         options.forEach { (id,title) ->
