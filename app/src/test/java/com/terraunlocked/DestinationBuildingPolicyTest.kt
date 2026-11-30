@@ -36,6 +36,14 @@ class DestinationBuildingPolicyTest {
         assertEquals(419L, DestinationBuildingPolicy.find(features, 13.0, 2.0, true)?.id)
     }
 
+    @Test fun visualAnchorUsesInteriorRoofCentreWithoutMovingUnmatchedPoint() {
+        val ring=listOf(square(55.145,25.086,.0003))
+        val anchor=DestinationBuildingPolicy.visualAnchor(ring,55.14505,25.08605)
+        assertEquals(55.14515,anchor.longitude(),1e-8)
+        assertEquals(25.08615,anchor.latitude(),1e-8)
+        val unmatched=DestinationBuildingPolicy.visualAnchor(ring,55.146,25.087)
+        assertEquals(55.146,unmatched.longitude(),1e-8)
+    }
     @Test fun roofFollowsTheSameHeightCurveAsTheBuilding() {
         assertEquals(0.20, DestinationBuildingPolicy.heightScale(14.0), 1e-9)
         assertEquals(0.34, DestinationBuildingPolicy.heightScale(15.0), 1e-9)
