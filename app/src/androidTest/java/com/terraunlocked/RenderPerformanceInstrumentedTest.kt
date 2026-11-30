@@ -44,6 +44,7 @@ class RenderPerformanceInstrumentedTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("terraRenderBench")=="true")
         val context=inst.targetContext
         val version=context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty()
+        val mistBench=InstrumentationRegistry.getArguments().getString("terraMistBench")=="true"
         val nightBench=InstrumentationRegistry.getArguments().getString("terraNightBench")=="true"
         val center=if(nightBench)GeoPoint(25.0794,55.1320) else GeoPoint(25.0690,55.1419)
         prefs(context,"terra_first_run_v1").edit().putBoolean("seen",true).commit()
@@ -88,6 +89,33 @@ class RenderPerformanceInstrumentedTest {
                 }
             }
             assertTrue("MapLibre style must load on both builds before comparative measurement",ready)
+            if(mistBench) {
+                inst.runOnMainSync {
+                    fog.fogVisible=true
+                    fog.atmosphericMist=false
+                    basemap.setPitch(46.0)
+                }
+                drive(activity,map,center,null,"warmup",version,true)
+                for((name,enabled) in listOf("classic_1" to false,"atmospheric_1" to true,
+                    "atmospheric_2" to true,"classic_2" to false)) {
+                    inst.runOnMainSync {
+                        fog.atmosphericMist=enabled
+                        map.invalidate()
+                    }
+                    SystemClock.sleep(700)
+                    drive(activity,map,center,activity.window,name,version,true)
+                    SystemClock.sleep(500)
+                    val output=java.io.File(context.getExternalFilesDir(null),"mist-review").apply {mkdirs()}
+                    val bitmap=inst.uiAutomation.takeScreenshot()
+                    if(bitmap!=null) {
+                        java.io.File(output,"$name.png").outputStream().use {
+                            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+                        }
+                        bitmap.recycle()
+                    }
+                }
+                return
+            }
             if(nightBench) {
                 inst.runOnMainSync {
                     field("fogEnabled").setBoolean(activity,false)
