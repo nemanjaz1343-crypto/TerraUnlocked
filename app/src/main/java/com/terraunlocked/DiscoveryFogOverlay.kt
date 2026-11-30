@@ -253,9 +253,9 @@ class DiscoveryFogOverlay(
         if(fluidBrush.isActive)return
         val now=android.os.SystemClock.uptimeMillis()
         if(organicMask!=null && !fluidBrush.awaitingRaster &&
-            (now-lastZoomOutAt<125L || (kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
+            (now-lastZoomOutAt<65L || (kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
                 now-lastPanElapsed<100L))) {
-            scheduleRaster(115L)
+            scheduleRaster(65L)
             return
         }
         // Projection metadata is captured on UI thread only when idle.
@@ -386,6 +386,15 @@ class DiscoveryFogOverlay(
             !bounds.top.isFinite() || !bounds.right.isFinite() || !bounds.bottom.isFinite() ||
             bounds.width()<=0f || bounds.height()<=0f) {
             if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
+            return
+        }
+        // A close-up raster shrinks into a visible rectangle on a fast
+        // zoom-out. Until a broad geographic snapshot is ready, use uniform
+        // mist instead of exposing a stale tile-shaped reveal.
+        if(FogCachePolicy.staleFootprint(mapView.zoomLevelDouble-cachedZoom,
+                bounds.width(),bounds.height(),mapView.width,mapView.height)) {
+            if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
+            scheduleRaster(15L)
             return
         }
         // Coverage is in viewport pixels while the mask stays in ground coordinates.
