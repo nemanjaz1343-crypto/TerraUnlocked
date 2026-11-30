@@ -73,6 +73,8 @@ jobs:
           TERRA_KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
           TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
         run: gradle :app:assembleRelease :app:assembleReleaseAndroidTest --stacktrace
+      - name: Install the verified Android signing tools
+        run: sdkmanager "build-tools;35.0.0"
       - name: Enable KVM
         run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Verify fresh install and in-place update
