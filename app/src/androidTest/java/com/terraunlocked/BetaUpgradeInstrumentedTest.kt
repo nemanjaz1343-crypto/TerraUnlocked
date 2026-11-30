@@ -89,6 +89,22 @@ class BetaUpgradeInstrumentedTest {
         assertEquals(mapped,GlobalObjectiveStore(context).savedObjectives().single())
     }
 
+    @Test fun verifyPublicDestinationProtection() {
+        requireUpgradeRun()
+        val prefs=context.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().putBoolean("hidden_almas",true)
+            .putBoolean("hidden_osm_node_9876543210",true).commit())
+        val store=ObjectiveStore(context)
+        assertFalse(store.isHidden("almas"))
+        assertFalse(store.isHidden("osm_node_9876543210"))
+        store.restorePublicDestinations()
+        store.hide("almas")
+        assertFalse(prefs.contains("hidden_almas"))
+        assertFalse(prefs.contains("hidden_osm_node_9876543210"))
+        assertFalse(store.deleteCustom("almas"))
+        assertTrue(ReconObjectives.all.any {it.id=="aindubai"})
+    }
+
     @Test fun verifyCardCameraRestoration() {
         requireUpgradeRun()
         val inst=instrument
@@ -126,6 +142,13 @@ class BetaUpgradeInstrumentedTest {
                 assertTrue("Direct icon row must fit inside card padding",
                     footer.bottom<=card.height-card.paddingBottom+1)
                 assertTrue(footer.childCount>=3)
+                for(i in 0 until footer.childCount)
+                    assertFalse(footer.getChildAt(i).contentDescription.toString().contains("Hide place"))
+                val planner=field("journeyPlanBar").get(activity) as android.view.View
+                val plannerParams=planner.layoutParams as android.widget.FrameLayout.LayoutParams
+                val toggleParams=(field("mapControlsToggle").get(activity) as android.view.View)
+                    .layoutParams as android.widget.FrameLayout.LayoutParams
+                assertTrue(plannerParams.bottomMargin>=toggleParams.bottomMargin+toggleParams.height)
                 val followRow=card.getChildAt(card.childCount-2) as android.view.ViewGroup
                 assertTrue(followRow.bottom<=footer.top)
                 for(i in 0 until footer.childCount)

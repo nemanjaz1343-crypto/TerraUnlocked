@@ -18,6 +18,6 @@ badging="$(dirname "$TERRA_APKSIGNER")/aapt"
 old_package=$("$badging" dump badging "$tmp/previous.apk" | awk '/^package:/ {print}')
 new_package=$("$badging" dump badging "$apk" | awk '/^package:/ {print}')
 [[ "$old_package" == "package: name='com.terraunlocked' versionCode='155' versionName='0.5.26'"* ]]
-[[ "$new_package" == "package: name='com.terraunlocked' versionCode='156' versionName='0.5.27'"* ]]
-printf 'Verified matching APK certificates and package, with versionCode 155 -> 156.\n'
+[[ "$new_package" == "package: name='com.terraunlocked' versionCode='157' versionName='0.5.28'"* ]]
+printf 'Verified matching APK certificates and package, with versionCode 155 -> 157.\n'
 sha256sum "$apk"

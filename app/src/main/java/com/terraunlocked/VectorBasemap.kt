@@ -468,7 +468,7 @@ internal class VectorBasemap(
                 (lastCamera?.zoom ?: 0.0)>=DestinationBuildingPolicy.MIN_ZOOM
         }
         val camera = hologramCamera() ?: return null
-        val projected = camera.project(objective.latitude, objective.longitude,
+        val projected = camera.project(building?.anchor?.latitude() ?: objective.latitude, building?.anchor?.longitude() ?: objective.longitude,
             (building?.height ?: 0.0) * camera.extrusionScale) ?: return null
         val margin=36f*overlayMap.resources.displayMetrics.density
         if(projected.x !in -margin..(overlayMap.width+margin) ||
@@ -489,7 +489,7 @@ internal class VectorBasemap(
         val roof=if(camera!=null && camera.zoom>=DestinationBuildingPolicy.MIN_ZOOM)roofs[roofKey(o)] else null
         val height=(roof?.height ?: 0.0) *
             DestinationBuildingPolicy.heightScale(camera?.zoom ?: 0.0)
-        return FloatingObjective(o,height,important)
+        return FloatingObjective(o,height,important,roof?.anchor)
     }
 
     private fun scheduleFloatingRoofs() {

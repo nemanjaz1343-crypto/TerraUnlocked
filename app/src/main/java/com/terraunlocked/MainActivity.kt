@@ -1528,6 +1528,7 @@ class MainActivity : Activity(), SensorEventListener {
         store = DiscoveryStore(this)
         fieldNotes=FieldNotes(this)
         objectiveStore=ObjectiveStore(this)
+        objectiveStore.restorePublicDestinations()
         journeyStore=JourneyStore(this)
         metroStations.addAll(TransitStations(this).load())
         taxiStandsEnabled=getSharedPreferences("terra_taxi_settings",Context.MODE_PRIVATE)
@@ -2727,7 +2728,7 @@ class MainActivity : Activity(), SensorEventListener {
         val planBar=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             gravity=Gravity.CENTER_VERTICAL
-            background=tacticalPanel()
+            background=tacticalPanel().apply {alpha=216}
             setPadding(dp(8),dp(5),dp(8),dp(6))
             visibility=View.GONE
         }
@@ -2755,7 +2756,8 @@ class MainActivity : Activity(), SensorEventListener {
         plannerButton("EXIT"){finishJourneyPlan(false)}
         planBar.addView(planButtons)
         mapArea.addView(planBar,FrameLayout.LayoutParams(-1,dp(85),Gravity.BOTTOM).apply{
-            setMargins(dp(6),0,dp(6),dp(5))
+            // Leave the independent 44dp interface toggle and its margin free.
+            setMargins(dp(10),0,dp(10),dp(60))
         })
         confirmButton.setOnClickListener {
             if(mode=="LASSO"){commitLasso();confirmButton.visibility=View.GONE;return@setOnClickListener}
@@ -4404,7 +4406,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun confirmDeleteObjective(o:ReconObjective) {
         if(!o.id.startsWith("saved_")) {
-            status.text="BUILT-IN "+terms.plural+" CAN BE HIDDEN, NOT DELETED"
+            status.text="PUBLIC DESTINATIONS / CATALOG ADMIN ONLY"
             return
         }
         android.app.AlertDialog.Builder(this)
@@ -4745,13 +4747,9 @@ class MainActivity : Activity(), SensorEventListener {
                         status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
                     }
                     4->{
-                        closeHologramCard(false)
-                        if(saved)confirmDeleteObjective(o) else {
-                            objectiveStore.hide(o.id)
-                            if(objectiveStore.active==o.id)objectiveStore.active=null
-                            if(o.id in journeyStore.ids())journeyStore.save(journeyStore.ids().filterNot{it==o.id},
-                                validObjectiveIds(),journeyStore.enabled)
-                            refresh()
+                        if(saved) {
+                            closeHologramCard(false)
+                            confirmDeleteObjective(o)
                         }
                     }
                 }
@@ -4777,7 +4775,7 @@ class MainActivity : Activity(), SensorEventListener {
         icon(if(stopIndex>=0)"−" else "+",if(stopIndex>=0)"Remove from expedition" else "Add to expedition",1)
         icon("≋","Open expeditions",2)
         if(saved)icon("⌖","Move pin",3)
-        icon(if(saved)"×" else "⊘",if(saved)"Delete saved place" else "Hide place",4)
+        if(saved)icon("×","Delete personal saved place",4)
         body.addView(icons,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(5)})
 
         if(!saved) {
