@@ -58,6 +58,13 @@ internal class VectorBasemap(
     private var night = false
     private var theme = ExpeditionThemes.current.id
     private var labels = BasemapLabels.PUBLIC
+    private var diningVisible = true
+    private var buildingOpacity = 1f
+    private val nativePoiFilters=HashMap<String,Expression?>()
+    private val withoutDining=Expression.raw("""["!",["any",
+        ["in",["get","class"],["literal",["restaurant","fast_food","cafe","food","food_court","bar","pub","biergarten","ice_cream"]]],
+        ["in",["get","subclass"],["literal",["restaurant","fast_food","cafe","food_court","bar","pub","biergarten","ice_cream"]]]
+    ]]""".trimIndent())
     private var style: Style? = null
     private var styleRequested = false
     private var styleGeneration = 0
@@ -121,10 +128,11 @@ internal class VectorBasemap(
         }
     }
 
-    fun configure(selected: Boolean, offline: Boolean, nightMode: Boolean, labelMode: BasemapLabels) {
+    fun configure(selected:Boolean,offline:Boolean,nightMode:Boolean,labelMode:BasemapLabels,showDining:Boolean=true) {
         val requested = selected && !offline
         val wasEnabled = enabled
-        val labelsChanged = labels != labelMode
+        val labelsChanged = labels != labelMode || diningVisible != showDining
+        diningVisible=showDining
         val selectedTheme = ExpeditionThemes.current.id
         val themeChanged = theme != selectedTheme
         theme = selectedTheme
@@ -215,6 +223,9 @@ internal class VectorBasemap(
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
             addPoiLabels(loaded)
+            nativePoiFilters.clear()
+            loaded.layers.filterIsInstance<SymbolLayer>().filter {it.sourceLayer=="poi"}
+                .forEach {nativePoiFilters[it.id]=it.filter}
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
@@ -307,8 +318,7 @@ internal class VectorBasemap(
                     layer.setProperties(
                         fillExtrusionHeight(softenedHeight("render_height")),
                         fillExtrusionBase(softenedHeight("render_min_height")),
-                        fillExtrusionVerticalGradient(true),
-                        fillExtrusionOpacity(1f)
+                        fillExtrusionVerticalGradient(true)
                     )
                 }
                 is LineLayer -> when {
@@ -342,6 +352,23 @@ internal class VectorBasemap(
             }
         }
         applyBuildingColors(style)
+        applyBuildingOpacity(style)
+    }
+
+    fun setBuildingTransparency(percent:Int) {
+        val opacity=1f-percent.coerceIn(0,100)/100f
+        if(buildingOpacity==opacity)return
+        buildingOpacity=opacity
+        style?.let(::applyBuildingOpacity)
+    }
+
+    private fun applyBuildingOpacity(style:Style) {
+        for(layer in style.layers)when {
+            layer is FillExtrusionLayer && layer.sourceLayer=="building" ->
+                layer.setProperties(fillExtrusionOpacity(buildingOpacity))
+            layer is FillLayer && layer.sourceLayer=="building" ->
+                layer.setProperties(fillOpacity(buildingOpacity))
+        }
     }
 
     private fun roadLighting(base:Int,light:Int):Int =
@@ -387,7 +414,9 @@ internal class VectorBasemap(
         val camera = hologramCamera() ?: return null
         val projected = camera.project(objective.latitude, objective.longitude,
             (building?.height ?: 0.0) * camera.extrusionScale) ?: return null
-        if (projected.x !in 0f..overlayMap.width.toFloat() || projected.y !in 0f..overlayMap.height.toFloat()) return null
+        val margin=36f*overlayMap.resources.displayMetrics.density
+        if(projected.x !in -margin..(overlayMap.width+margin) ||
+            projected.y !in -margin..(overlayMap.height+margin))return null
         return BuildingHologram(objective, building,destinationArea?.takeIf {objective==matchedDestination})
     }
 
@@ -521,6 +550,10 @@ internal class VectorBasemap(
             }
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
+            if(layer.sourceLayer=="poi") {
+                val original=nativePoiFilters[layer.id] ?: Expression.literal(true)
+                layer.setFilter(if(diningVisible)original else Expression.all(original,withoutDining))
+            }
         }
     }
 }

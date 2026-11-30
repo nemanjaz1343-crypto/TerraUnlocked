@@ -58,6 +58,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var vectorBasemap: VectorBasemap? = null
     private var mapSourceIndex = 0
     private var basemapLabels = BasemapLabels.PUBLIC
+    private var buildingTransparency = 0
     private lateinit var compassView: TextView
     private lateinit var weatherView: TextView
     private var weatherLastFetch=0L
@@ -206,9 +207,19 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun objectiveMarkerDistance(o:ReconObjective,view:MapView,event:MotionEvent):Double {
-        val ground=view.projection.toPixels(GeoPoint(o.latitude,o.longitude),Point())
-        return kotlin.math.hypot((ground.x-event.x).toDouble(),(ground.y-event.y).toDouble())
+    private data class ObjectiveHit(val place:ReconObjective,val screen:android.graphics.PointF)
+    private var rasterObjectiveHits:List<ObjectiveHit> = emptyList()
+
+    private fun rasterObjectiveAt(screen:android.graphics.PointF):ReconObjective? =
+        rasterObjectiveHits.minByOrNull {kotlin.math.hypot(screen.x-it.screen.x,screen.y-it.screen.y)}
+            ?.takeIf {kotlin.math.hypot(screen.x-it.screen.x,screen.y-it.screen.y)<=dp(25)}?.place
+
+    private fun selectTappedObjective(hit:ReconObjective):Boolean {
+        if(!objectiveVisible(hit) && hologramSelection?.id!=hit.id)return false
+        if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
+        else if(hologramSelection?.id==hit.id && hologramCard!=null)closeHologramCard(false)
+        else showObjective(hit)
+        return true
     }
 
     // Dynamic worldwide places augment -- never replace -- Dubai and SAVED IDs.
@@ -239,7 +250,6 @@ class MainActivity : Activity(), SensorEventListener {
     private var eventRetryAfter=0L
     private var eventPlaces:List<TerraEvent> = emptyList()
     private var eventRefreshQueued=false
-    private var eventMarkers:List<Pair<GeoPoint,List<TerraEvent>>> = emptyList()
     private val eventRefreshTask=Runnable{eventRefreshQueued=false;refreshEvents()}
     private fun scheduleEventRefresh(delay:Long=800L) {
         if(!::map.isInitialized || isFinishing || isDestroyed)return
@@ -311,7 +321,6 @@ class MainActivity : Activity(), SensorEventListener {
             .setNeutralButton("DISCONNECT"){_,_->
                 eventStore.configure("")
                 liveEventPlaces=emptyList()
-                eventMarkers=emptyList()
                 updateEventPlaces()
             }
             .setNegativeButton("CANCEL",null).show()
@@ -583,10 +592,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun layerVisible(category:String):Boolean=when(category) {
-        "TAXI" -> taxiStandsEnabled
-        "MALLS" -> layerFilters["MALLS"]!=false
-        "JOURNAL" -> ::fogOverlay.isInitialized && fogOverlay.showCheckpoints
+    private fun layerVisible(category:String):Boolean=when {
+        category=="DINING" || FoodPricePolicy.isFood(category) -> layerFilters["DINING"]!=false
+        category=="TAXI" -> taxiStandsEnabled
+        category=="MALLS" -> layerFilters["MALLS"]!=false
+        category=="JOURNAL" -> ::fogOverlay.isInitialized && fogOverlay.showCheckpoints
         else -> layerFilters[category]!=false
     }
 
@@ -613,6 +623,14 @@ class MainActivity : Activity(), SensorEventListener {
                 if(show)scheduleMallRefresh()
                 else handler.removeCallbacks(mallRefreshTask)
             }
+            "DINING" -> {
+                layerFilters["DINING"]=show
+                getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE)
+                    .edit().putBoolean("DINING",show).apply()
+                if(!show && hologramSelection?.let {FoodPricePolicy.isFood(it.category)}==true)
+                    closeHologramCard(false)
+                updateVectorBasemap()
+            }
             else -> {
                 layerFilters[category]=show
                 getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE)
@@ -621,7 +639,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         refresh()
         if(category=="GRID")tacticalGrid?.visibility=if(show)View.VISIBLE else View.GONE
-        if(FoodPricePolicy.isFood(category) && show)scheduleGlobalObjectiveRefresh(0L)
+        if(category=="DINING" && show)scheduleGlobalObjectiveRefresh(0L)
         if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
     }
 
@@ -665,7 +683,7 @@ class MainActivity : Activity(), SensorEventListener {
                 "SPORT" to "SPORT",
                 "SAVED" to "◆  SAVED",
                 "OTHER" to "◇  OTHER"),
-            "DINING ADVENTURES" to listOf("FOOD_PREMIUM" to "DINING ADVENTURES"),
+            "DINING" to listOf("DINING" to "RESTAURANTS"),
             "EVENTS / UPCOMING" to listOf(
                 "EVENT_DJ" to "DJ / NIGHTLIFE",
                 "EVENT_CONCERT" to "CONCERTS",
@@ -745,7 +763,7 @@ class MainActivity : Activity(), SensorEventListener {
                     discoveryProfile=discoveryProfile.copy(interests=discoveryProfile.interests+"FOOD")
                     DiscoveryPreferences.save(this@MainActivity,discoveryProfile)
                 }
-                FoodPricePolicy.categories.forEach{setLayerVisible(it,true)}
+                setLayerVisible("DINING",true)
                 if(map.zoomLevelDouble<15.5)map.controller.setZoom(16.0)
                 foodRetryAfter=0L
                 foodRequestAt=0L
@@ -1460,6 +1478,7 @@ class MainActivity : Activity(), SensorEventListener {
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
             (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","GRID"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
+            layerFilters["DINING"]=prefs.getBoolean("DINING",prefs.getBoolean("FOOD_PREMIUM",true))
         }
         notes.addAll(fieldNotes.load())
         pathStore = PathStore(this)
@@ -2123,6 +2142,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 val occupied=mutableListOf<Pair<Float,Float>>()
+                val rasterHits=ArrayList<ObjectiveHit>()
                 val rendered=ArrayList<ReconObjective>()
                 all.forEach {o->
                     val location=if(o.id==movingObjectiveId) movingPreview else null
@@ -2138,7 +2158,10 @@ class MainActivity : Activity(), SensorEventListener {
                             val cx=width/2f;val cy=height/2f
                             val dx=x-cx;val dy=y-cy
                             val factor=minOf((width/2f-dp(25))/maxOf(kotlin.math.abs(dx),1f),(height/2f-dp(35))/maxOf(kotlin.math.abs(dy),1f))
-                            painter.edge(canvas,cx+dx*factor,cy+dy*factor,kotlin.math.atan2(dy.toDouble(),dx.toDouble()),true)
+                            val edgeX=cx+dx*factor
+                            val edgeY=cy+dy*factor
+                            painter.edge(canvas,edgeX,edgeY,kotlin.math.atan2(dy.toDouble(),dx.toDouble()),true)
+                            rasterHits.add(ObjectiveHit(o,map.toMapScreen(edgeX,edgeY)))
                         }
                     } else {
                         // All Journey stops remain visible at low zoom; other
@@ -2159,6 +2182,9 @@ class MainActivity : Activity(), SensorEventListener {
                                 dp(if(selected)42 else 34).toFloat()*MapMarkerPolicy.iconScale/100f,
                                 (255*MapMarkerPolicy.iconOpacity/100f*if(muted).88f else 1f).toInt())
                             canvas.restore()
+                            val center=map.toMapScreen(x,y)
+                            center.offset(0f,-dp(11).toFloat())
+                            rasterHits.add(ObjectiveHit(o,center))
                         }
                         rendered.add(o)
                         if(inJourney) {
@@ -2183,6 +2209,7 @@ class MainActivity : Activity(), SensorEventListener {
                                 textAlign=Paint.Align.CENTER
                                 style=Paint.Style.FILL
                             }
+                            rasterHits.add(ObjectiveHit(o,map.toMapScreen(bx,by)))
                             canvas.drawCircle(bx,by,r,back)
                             canvas.drawCircle(bx,by,r,edge)
                             canvas.drawText((journeyIndex+1).toString(),bx,by+dp(3),ink)
@@ -2191,35 +2218,21 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 drawnObjectiveTargets=if(floating)(qualified+rendered+listOfNotNull(buildingDestination)).distinctBy{it.id} else rendered
-                if(!floating && rendered.any{it.category.startsWith("EVENT_")}) mapView.postInvalidateDelayed(100L)
+                rasterObjectiveHits=rasterHits
             }
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(!objectiveStore.enabled || mode!="VIEW")return false
-                val screen=map.toMapScreen(Point(event.x.toInt(),event.y.toInt()))
-                val hud=buildingHologram
-                val floating=vectorBasemap?.isAvailable()==true
-                val hit=hud?.hitLabel(screen.x,screen.y) ?: hud?.hit(screen.x,screen.y)
-                    ?: hud?.hitMarker(screen.x,screen.y)
-                    ?: (if(floating)vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets) else
-                        drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
-                            ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)})
-                    ?: return false
-                if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
-                else if(hologramSelection?.id==hit.id && hologramCard!=null)closeHologramCard(false)
-                else showObjective(hit)
-                return true
+                val screen=map.screenTouch(event)
+                val hit=vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets) ?: return false
+                return selectTappedObjective(hit)
             }
             override fun onLongPress(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW")return false
-                val screen=map.toMapScreen(Point(event.x.toInt(),event.y.toInt()))
-                val hit=buildingHologram?.hitMarker(screen.x,screen.y)
-                    ?: (if(vectorBasemap?.isAvailable()==true)vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
-                        else drawnObjectiveTargets.minByOrNull {objectiveMarkerDistance(it,mapView,event)}
-                            ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(27)})
-                    ?:return false
-                if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
-                else showObjective(hit)
-                return true
+                val screen=map.screenTouch(event)
+                val hit=buildingHologram?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
+                    ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                    ?: return false
+                return selectTappedObjective(hit)
             }
         })
         map.overlays.add(object:Overlay() {
@@ -2439,47 +2452,14 @@ class MainActivity : Activity(), SensorEventListener {
                 return true
             }
         })
-        // Time-limited events are informational overlays, not completion missions.
-        map.overlays.add(object:Overlay(){
+        map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
-                if(mapView.zoomLevelDouble<10.0){eventMarkers=emptyList();return}
-                val now=System.currentTimeMillis()
-                val groups=mutableListOf<Pair<GeoPoint,MutableList<TerraEvent>>>()
-                for(e in eventPlaces.sortedBy{it.start}) {
-                    if(!layerVisible(e.category) || !EventPolicy.upcoming(e,now))continue
-                    val pos=GeoPoint(e.lat,e.lon)
-                    val px=mapView.projection.toPixels(pos,Point())
-                    if(px.x !in 0..mapView.width || px.y !in 0..mapView.height)continue
-                    val near=groups.firstOrNull{(point,_)->
-                        val other=mapView.projection.toPixels(point,Point())
-                        kotlin.math.hypot((other.x-px.x).toDouble(),
-                            (other.y-px.y).toDouble())<dp(34)
-                    }
-                    if(near!=null)near.second.add(e)
-                    else groups.add(pos to mutableListOf(e))
+                val upcoming=if(mapView.zoomLevelDouble<10.0)emptyList() else {
+                    val now=System.currentTimeMillis()
+                    eventPlaces.filter {layerVisible(it.category) && EventPolicy.upcoming(it,now)}
                 }
-                eventMarkers=groups.map{it.first to it.second.toList()}
-                for((pos,items) in eventMarkers) {
-                    if(items.any {"event_"+it.id==hologramSelection?.id})continue
-                    val px=mapView.projection.toPixels(pos,Point())
-                    canvas.save()
-                    canvas.rotate(-mapView.mapOrientation,px.x.toFloat(),px.y.toFloat())
-                    designKitArt.draw(canvas,"event",px.x.toFloat(),px.y.toFloat(),dp(34).toFloat(),
-                        (255f*MapMarkerPolicy.iconOpacity/100f).toInt())
-                    canvas.restore()
-                }
-            }
-            override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
-                if(mode!="VIEW" || measure)return false
-                val match=eventMarkers.minByOrNull{(pos,_)->
-                    val p=mapView.projection.toPixels(pos,Point())
-                    kotlin.math.hypot((p.x-e.x).toDouble(),(p.y-e.y).toDouble())
-                }?:return false
-                val p=mapView.projection.toPixels(match.first,Point())
-                if(kotlin.math.hypot((p.x-e.x).toDouble(),(p.y-e.y).toDouble())>dp(23))return false
-                showEventSelection(match.first,match.second)
-                return true
+                buildingHologram?.updateEvents(upcoming)
             }
         })
         // Last drawing layer: user location stays above all other markers.
@@ -2505,7 +2485,24 @@ class MainActivity : Activity(), SensorEventListener {
                         return true
                     }
                 }
-                return false
+                if(mode!="VIEW")return false
+                val screen=map.screenTouch(e)
+                val hud=buildingHologram
+                val selected=hud?.hit(screen.x,screen.y)
+                if(selected!=null && !selected.category.startsWith("EVENT_"))return selectTappedObjective(selected)
+                if(selected!=null && !measure && selectedEventGroup!=null) {
+                    closeHologramCard(false)
+                    return true
+                }
+                if(!measure)hud?.hitEvent(screen.x,screen.y)?.let {(pos,items)->
+                    val visible=items.filter {layerVisible(it.category)}
+                    if(visible.isNotEmpty()) {
+                        showEventSelection(pos,visible)
+                        return true
+                    }
+                }
+                val hit=hud?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
+                return hit!=null && objectiveStore.enabled && selectTappedObjective(hit)
             }
             override fun onLongPress(e:MotionEvent,mapView:MapView):Boolean =
                 MapTouchPolicy.usesTapToSelect(mode)
@@ -2561,6 +2558,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
         val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        buildingTransparency=displayPrefs.getInt("building_transparency",0).coerceIn(0,100)
         tiltedMap=displayPrefs.getBoolean("tilted_map",true)
         freePitch=displayPrefs.getFloat("last_pitch",48f).toDouble()
             .coerceIn(1.0,FreeCameraGesture.MAX_PITCH)
@@ -3607,7 +3605,7 @@ class MainActivity : Activity(), SensorEventListener {
                     else -> null
                 }
                 val osmId=p.optLong("osm_id")
-                val category=when {
+                val category=FoodPricePolicy.category(mapOf(key to tag)) ?: when {
                     tag in setOf("park","garden","nature_reserve","beach","water","reservoir") -> "NATURE"
                     key=="building" || tag=="tower" -> "ARCH"
                     else -> "POI"
@@ -6013,7 +6011,8 @@ class MainActivity : Activity(), SensorEventListener {
         -.15f,-.22f,-.05f,0f,170f,
         0f,0f,0f,1f,0f))
     private fun updateVectorBasemap() {
-        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels)
+        vectorBasemap?.setBuildingTransparency(buildingTransparency)
+        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
     }
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
@@ -6598,6 +6597,27 @@ class MainActivity : Activity(), SensorEventListener {
                         }
                     })
                 },LinearLayout.LayoutParams(-1,dp(42)))
+                val buildingLabel=label("BUILDING TRANSPARENCY / "+buildingTransparency+"%",12,sand)
+                optionGrid.addView(buildingLabel)
+                optionGrid.addView(SeekBar(this).apply {
+                    max=100
+                    progress=buildingTransparency
+                    contentDescription="Building transparency"
+                    progressTintList=android.content.res.ColorStateList.valueOf(ExpeditionThemes.current.accent)
+                    thumbTintList=progressTintList
+                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean) {
+                            if(!fromUser)return
+                            buildingTransparency=value
+                            buildingLabel.text="BUILDING TRANSPARENCY / "+value+"%"
+                            vectorBasemap?.setBuildingTransparency(value)
+                            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                                .edit().putInt("building_transparency",value).apply()
+                        }
+                        override fun onStartTrackingTouch(bar:SeekBar?) {}
+                        override fun onStopTrackingTouch(bar:SeekBar?) {}
+                    })
+                },LinearLayout.LayoutParams(-1,dp(48)))
                 val scaleLabel=label("ICON SCALE / "+MapMarkerPolicy.iconScale+"%",12,sand)
                 optionGrid.addView(scaleLabel)
                 optionGrid.addView(android.widget.SeekBar(this).apply {

@@ -30,6 +30,8 @@ internal class FreeRotationMapView(context:Context,
     private var initialMulti:MotionEvent?=null
     private var gesture=TwoFingerGesture.WAIT
     private var swallowUntilUp=false
+    private var screenDownTime=-1L
+    private val screenDown=PointF()
     private val slop=9f*resources.displayMetrics.density
 
     private fun reset() {
@@ -42,7 +44,11 @@ internal class FreeRotationMapView(context:Context,
 
     override fun dispatchTouchEvent(event:MotionEvent):Boolean {
         val action=event.actionMasked
-        if(action==MotionEvent.ACTION_DOWN)reset()
+        if(action==MotionEvent.ACTION_DOWN) {
+            reset()
+            screenDownTime=event.downTime
+            screenDown.set(event.x,event.y)
+        }
         if(swallowUntilUp) {
             if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL)reset()
             return true
@@ -138,9 +144,15 @@ internal class FreeRotationMapView(context:Context,
         invalidate()
     }
 
-    fun toMapScreen(point:Point):PointF {
-        val rotated=projection.rotateAndScalePoint(point.x,point.y,null)
-        val xy=floatArrayOf(rotated.x.toFloat(),rotated.y.toFloat())
+    fun screenTouch(event:MotionEvent):PointF =
+        if(event.downTime==screenDownTime)PointF(screenDown.x,screenDown.y)
+        else toMapScreen(event.x,event.y)
+
+    fun toMapScreen(point:Point):PointF = toMapScreen(point.x.toFloat(),point.y.toFloat())
+
+    fun toMapScreen(x:Float,y:Float):PointF {
+        val xy=floatArrayOf(x,y)
+        if(mapOrientation!=0f)projection.scaleRotateCanvasMatrix.mapPoints(xy)
         pitchMatrix.mapPoints(xy)
         return PointF(xy[0],xy[1])
     }

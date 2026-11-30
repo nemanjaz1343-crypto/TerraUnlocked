@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
+import org.osmdroid.util.GeoPoint
+import kotlin.math.cos
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
@@ -34,10 +36,26 @@ internal class BuildingHologramView(
     private var markers:List<FloatingObjective> = emptyList()
     private var markerHits:List<MarkerHit> = emptyList()
 
+    private data class EventHit(val ground:GeoPoint,val point:HologramPoint,val events:MutableList<TerraEvent>)
+    private var events:List<TerraEvent> = emptyList()
+    private var eventHits:List<EventHit> = emptyList()
+
+    fun updateEvents(value:List<TerraEvent>) {
+        if(events==value)return
+        events=value
+        eventHits=emptyList()
+        invalidate()
+    }
+
+    fun hitEvent(x:Float,y:Float):Pair<GeoPoint,List<TerraEvent>>? =
+        eventHits.minByOrNull {hypot(x-it.point.x,y-it.point.y)}
+            ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(24f)}
+            ?.let {it.ground to it.events}
+
     fun updateMarkers(value:List<FloatingObjective>) {
         if(value.isEmpty() && markers.isEmpty())return
+        if(markers!=value)markerHits=emptyList()
         markers=value
-        if(value.isEmpty())markerHits=emptyList()
         invalidate()
     }
 
@@ -59,6 +77,7 @@ internal class BuildingHologramView(
     private var previousPhase = HologramPhase.at(0)
     private var labelHit: RectF? = null
     private var roofHit: HologramPoint? = null
+    private var selectedMarkerHit: HologramPoint? = null
     private var card: View? = null
 
     fun attachCard(view: View?) {
@@ -96,6 +115,7 @@ internal class BuildingHologramView(
         val roof = roofHit
         return current?.objective?.takeIf {
             labelHit?.contains(x, y) == true ||
+                selectedMarkerHit?.let {hypot(x-it.x,y-it.y)<=dp(24f)}==true ||
                 roof != null && hypot(x - roof.x, y - roof.y) < dp(20f)
         }
     }
@@ -103,12 +123,19 @@ internal class BuildingHologramView(
     override fun onDraw(canvas: Canvas) {
         labelHit = null
         roofHit = null
+        selectedMarkerHit = null
         val now = SystemClock.uptimeMillis()
         val animate=android.animation.ValueAnimator.areAnimatorsEnabled()
         val fade = (1f - (now - dismissedAt) / HologramPhase.FADE_OUT.toFloat()).coerceIn(0f, 1f)
         if (fade <= 0f) previous = null
-        val camera = cameraProvider() ?: run {card?.visibility=INVISIBLE;markerHits=emptyList();return}
+        val camera = cameraProvider() ?: run {
+            card?.visibility=INVISIBLE
+            markerHits=emptyList()
+            eventHits=emptyList()
+            return
+        }
         drawFloatingMarkers(canvas,camera)
+        drawEvents(canvas,camera,now,animate)
         if(current==null)card?.visibility=INVISIBLE
         if(!animate)previous=null
         previous?.let { drawBuilding(canvas, camera, it, previousPhase, fade, false) }
@@ -124,11 +151,13 @@ internal class BuildingHologramView(
     ) {
         val o = scene.objective
         val metres = (scene.building?.height ?: 0.0) * camera.extrusionScale
-        val roof = camera.project(o.latitude, o.longitude, metres)
-        if (roof==null || roof.x !in 0f..width.toFloat() || roof.y !in 0f..height.toFloat()) {
+        val projected = camera.project(o.latitude, o.longitude, metres)
+        if (projected==null || !inViewport(projected,dp(36f))) {
             if(interactive)card?.visibility=INVISIBLE
             return
         }
+        val roof=HologramPoint(projected.x.coerceIn(0f,width.toFloat()),
+            projected.y.coerceIn(0f,height.toFloat()))
         if (interactive) roofHit = roof
 
         outline.rewind()
@@ -169,6 +198,7 @@ internal class BuildingHologramView(
         scene.area?.let {drawArea(canvas,camera,it,alpha*phase.roof)}
         val rise=if(camera.pitch<5.0)dp(28f) else dp(40f)
         val selectedTip=projectedTip(camera,scene,roof,(roof.y-rise).coerceAtLeast(dp(12f)))
+        if(interactive)selectedMarkerHit=selectedTip
         kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
             dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha))
         val ground=camera.project(o.latitude,o.longitude,0.0) ?: roof
@@ -249,7 +279,7 @@ internal class BuildingHologramView(
             val ground=camera.project(o.latitude,o.longitude,marker.elevation) ?: continue
             val size=dp(if(marker.important)34f else 31f)*MapMarkerPolicy.iconScale/100f
             val point=HologramPoint(ground.x,ground.y-size*.43f)
-            if(point.x !in dp(10f)..(width-dp(10f)) || point.y !in dp(10f)..(height-dp(10f)))continue
+            if(!inViewport(point,size*.5f))continue
             if(!selectedPin && selectedPoint!=null && hypot(point.x-selectedPoint.x,point.y-selectedPoint.y)<dp(26f))continue
             if(rendered.any {hypot(point.x-it.point.x,point.y-it.point.y)<dp(42f)})continue
             kitArt.draw(canvas,KitObjectiveCategory.of(o),point.x,point.y,size,
@@ -257,6 +287,26 @@ internal class BuildingHologramView(
             rendered.add(MarkerHit(marker,point))
         }
         markerHits=rendered
+    }
+
+    private fun inViewport(point:HologramPoint,margin:Float):Boolean =
+        point.x in -margin..(width+margin) && point.y in -margin..(height+margin)
+
+    private fun drawEvents(canvas:Canvas,camera:HologramCamera,now:Long,animate:Boolean) {
+        val groups=ArrayList<EventHit>()
+        val size=dp(34f)*MapMarkerPolicy.iconScale/100f
+        for(event in events) {
+            val ground=camera.project(event.lat,event.lon,0.0) ?: continue
+            val point=HologramPoint(ground.x,ground.y-size*.43f)
+            if(!inViewport(point,size*.5f))continue
+            val group=groups.firstOrNull {hypot(point.x-it.point.x,point.y-it.point.y)<dp(36f)}
+            if(group!=null)group.events.add(event)
+            else groups.add(EventHit(GeoPoint(event.lat,event.lon),point,mutableListOf(event)))
+        }
+        eventHits=groups.filterNot {group->group.events.any {"event_"+it.id==current?.objective?.id}}
+        val pulse=if(animate)(.88+.12*cos(now%2600L*2.0*Math.PI/2600.0)).toFloat() else 1f
+        for(group in eventHits)kitArt.draw(canvas,"event",group.point.x,group.point.y,size,markerAlpha(pulse))
+        if(animate && eventHits.isNotEmpty() && isShown)postInvalidateDelayed(80L)
     }
 
     private fun drawArea(canvas:Canvas,camera:HologramCamera,area:DestinationArea,alpha:Float) {
