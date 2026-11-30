@@ -1,0 +1,55 @@
+name: Publish verified TERRA v0.5.23
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-terra-0523.yml'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the verified signed Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.5.23
+          apk=TerraUnlocked-v0.5.23.apk
+          target=main
+          digest=64720e442ac275d69f47bde7e9ce03cbd034ce5c6ab0c788ccbbd3cac5e3285e
+          api="repos/$GH_REPO/releases/latest"
+          latest=$(gh api "$api" | jq -r '.tag_name')
+          [[ "$latest" == v0.5.22 || "$latest" == "$tag" ]]
+          cd "$RUNNER_TEMP"
+          gh run download 46475403675 --name terra-signed-hotfix-candidate
+          printf '%s  %s\n' "$digest" "$apk" | sha256sum -c
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$apk" --draft --target "$target" \
+              --title 'TERRA v0.5.23' \
+              --notes 'Refines map controls, centered place details, Journal, and upright transport and home/work markers. Removes optional lighting and improves wide-area zoom transitions. Package and signing certificate verified against v0.5.22. On-device verification is pending.'
+          fi
+          [[ "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" == "$target" ]]
+          if [[ "$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$apk\") | .name")" == '' ]]; then
+            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]
+            gh release upload "$tag" "$apk"
+          fi
+          mkdir draft-verification
+          gh release download "$tag" -p "$apk" -D draft-verification
+          cmp "$apk" "draft-verification/$apk"
+          gh release edit "$tag" --draft=false --latest
+          for attempt in {1..12}; do
+            gh api "$api" > latest.json
+            [[ "$(jq -r '.tag_name' latest.json)" == "$tag" ]] && break
+            sleep 5
+          done
+          [[ "$(jq -r '.tag_name' latest.json)" == "$tag" ]]
+          url=$(jq -er --arg name "$apk" '.assets[] | select(.name == $name and .state == "uploaded") | .browser_download_url' latest.json)
+          curl -fLsS --retry 3 "$url" -o public.apk
+          cmp "$apk" public.apk
+          printf 'Verified %s and public download %s\n' "$tag" "$url"
