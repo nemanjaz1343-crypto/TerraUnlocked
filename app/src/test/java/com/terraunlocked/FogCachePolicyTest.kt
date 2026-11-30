@@ -10,6 +10,14 @@ class FogCachePolicyTest {
         org.junit.Assert.assertEquals(0,FogCachePolicy.edgeFogAlpha(0,2))
         org.junit.Assert.assertEquals(255,FogCachePolicy.edgeFogAlpha(255,1))
     }
+    @Test fun staleMaskFeathersItsBoundaryWithoutRevealingOutside() {
+        val edge=(0..12).map {FogCachePolicy.edgeFogAlpha(0,it,12)}
+        assertEquals(255,edge.first())
+        assertEquals(0,edge.last())
+        assertTrue(edge.zipWithNext().all {it.first>=it.second})
+        assertTrue(edge.zipWithNext().all {it.first-it.second<40})
+        assertEquals(255,FogCachePolicy.edgeFogAlpha(255,6,12))
+    }
     @org.junit.Test fun smallRevealsAreNotBlurredAway() {
         org.junit.Assert.assertEquals(0,FogCachePolicy.blurRadius(4f))
         org.junit.Assert.assertEquals(1,FogCachePolicy.blurRadius(12f))
