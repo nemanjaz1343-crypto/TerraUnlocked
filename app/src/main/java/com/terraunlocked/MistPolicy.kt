@@ -16,10 +16,10 @@ internal object MistPolicy {
         if(pitch<8.0 || zoom<13.0 || height<=0)return 0f
         val angle=((pitch-8.0)/50.0).coerceIn(0.0,1.0)
         val scale=((zoom-13.0)/3.0).coerceIn(0.0,1.0)
-        return (height*.045*angle*scale).toFloat()
+        return (height*.025*angle*scale).toFloat()
     }
     fun upperAlpha(alpha:Int,pitch:Double):Int =
-        (alpha.coerceIn(0,255)*.24*((pitch-8.0)/50.0).coerceIn(0.0,1.0)).roundToInt()
+        (alpha.coerceIn(0,255)*.18*((pitch-8.0)/50.0).coerceIn(0.0,1.0)).roundToInt()
 
     // Keep the combined opacity of two fully covered layers equal to the
     // classic fog; only the silhouette and colour vary with height.
@@ -28,4 +28,9 @@ internal object MistPolicy {
         val u=upper.coerceIn(0,a.coerceAtMost(254))
         return ((a-u)*255.0/(255-u)).roundToInt().coerceIn(0,255)
     }
+    fun uniformAlpha(alpha:Int,confidence:Float):Int =
+        (alpha.coerceIn(0,255)*(1f-confidence.coerceIn(0f,1f))).roundToInt()
+
+    fun remainingAlpha(alpha:Int,uniform:Int):Int =
+        if(uniform>=255)0 else baseAlpha(alpha,uniform)
 }

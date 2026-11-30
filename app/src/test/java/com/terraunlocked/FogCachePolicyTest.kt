@@ -23,6 +23,17 @@ class FogCachePolicyTest {
         org.junit.Assert.assertEquals(1,FogCachePolicy.blurRadius(12f))
         org.junit.Assert.assertEquals(16,FogCachePolicy.blurRadius(2000f))
     }
+    @Test fun smallZoomChangesReuseRasterAndWideZoomOutFadesContinuously() {
+        assertFalse(FogCachePolicy.needsCameraRaster(.05,4f,6f,500,1f))
+        assertTrue(FogCachePolicy.needsCameraRaster(-.5,0f,0f,500,.7f))
+        val confidence=(20..160).map {FogCachePolicy.footprintConfidence(-1.0,it*10f,it*10f,1000,1000)}
+        assertEquals(0f,confidence.first(),0f)
+        assertEquals(1f,confidence.last(),0f)
+        assertTrue(confidence.zipWithNext().all {it.second>=it.first && it.second-it.first<.03f})
+        assertTrue(FogCachePolicy.blurRadius(80f,true)>FogCachePolicy.blurRadius(80f))
+        assertEquals(0,FogCachePolicy.revealAlpha(0f,80f,true))
+        assertEquals(255,FogCachePolicy.revealAlpha(255f,80f,true))
+    }
     @Test fun rapidZoomOutNeverShowsTinyCachedRectangle() {
         assertTrue(FogCachePolicy.staleFootprint(-3.0,240f,300f,1080,1920))
         assertFalse(FogCachePolicy.staleFootprint(-.2,1200f,2000f,1080,1920))

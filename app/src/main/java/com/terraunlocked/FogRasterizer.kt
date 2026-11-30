@@ -25,7 +25,8 @@ internal data class FogRasterInput(
     val width:Int,val height:Int,val pad:Int,
     val radiusPx:Float,
     val points:List<FogProjectedPoint>,
-    val manualLines:List<FogProjectedLine>
+    val manualLines:List<FogProjectedLine>,
+    val atmospheric:Boolean=false
 )
 internal data class FogRasterOutput(val mask:Bitmap,val route:Bitmap)
 
@@ -128,7 +129,7 @@ internal object FogRasterizer {
         bmp.getPixels(pixels,0,mw,0,0,mw,mh)
         val intermediate=IntArray(mw*mh)
         // A minimum blur of 3 erased tiny reveals completely at wide zoom.
-        val blur=FogCachePolicy.blurRadius(data.radiusPx)
+        val blur=FogCachePolicy.blurRadius(data.radiusPx,data.atmospheric)
         for(y in 0 until mh) {
             val offset=y*mw
             var sum=0
@@ -149,8 +150,7 @@ internal object FogRasterizer {
             for(y in 0 until mh) {
                 val count=min(mh-1,y+blur)-
                     (y-blur).coerceAtLeast(0)+1
-                val alpha=(((sum.toFloat()/count)-30f)*4.6f).toInt()
-                    .coerceIn(0,255)
+                val alpha=FogCachePolicy.revealAlpha(sum.toFloat()/count,data.radiusPx,data.atmospheric)
                 // Store the FINAL fog alpha (inverse of revealed alpha).
                 // Drawing this translucent bitmap requires no GPU saveLayer
                 // and no full-screen DST_OUT pass for ordinary pan/zoom.
@@ -184,8 +184,29 @@ internal object FogCachePolicy {
         viewportWidth:Int,viewportHeight:Int):Boolean =
         zoomDelta < -.65 && (width<viewportWidth*1.15f || height<viewportHeight*1.15f)
 
-    fun blurRadius(radiusPx:Float):Int =
-        (radiusPx*.65f/6f).toInt().coerceIn(0,16)
+    fun footprintConfidence(zoomDelta:Double,width:Float,height:Float,
+        viewportWidth:Int,viewportHeight:Int):Float {
+        if(zoomDelta>=-.20 || viewportWidth<=0 || viewportHeight<=0)return 1f
+        val ratio=minOf(width/viewportWidth,height/viewportHeight)
+        val t=((ratio-.48f)/.90f).coerceIn(0f,1f)
+        return t*t*(3f-2f*t)
+    }
+
+    fun blurRadius(radiusPx:Float,atmospheric:Boolean=false):Int =
+        if(atmospheric && radiusPx>=18f)(radiusPx*.95f/6f).toInt().coerceIn(2,28)
+        else (radiusPx*.65f/6f).toInt().coerceIn(0,16)
+
+    // Broad smoothstep instead of the previous steep threshold. Preserve
+    // tiny marks at city/world scale and the existing classic mode.
+    fun revealAlpha(coverage:Float,radiusPx:Float,atmospheric:Boolean):Int {
+        if(!atmospheric || radiusPx<18f)return ((coverage-30f)*4.6f).toInt().coerceIn(0,255)
+        val t=((coverage-8f)/170f).coerceIn(0f,1f)
+        return (255f*t*t*(3f-2f*t)).toInt().coerceIn(0,255)
+    }
+
+    fun needsCameraRaster(zoomDelta:Double,shiftX:Float,shiftY:Float,pad:Int,scale:Float):Boolean =
+        !zoomDelta.isFinite() || !scale.isFinite() || abs(zoomDelta)>.20 ||
+            abs(shiftX)>pad*scale*.32f || abs(shiftY)>pad*scale*.32f
 
     fun needsFreshRaster(dataChanged:Boolean,zoomDelta:Double,
         shiftX:Float,shiftY:Float,pad:Int):Boolean =

@@ -177,8 +177,19 @@ internal class VectorBasemap(
         val tilt=if(showing)requestedPitch else 0.0
         overlayMap.setPitchProjection(tilt)
         val last=lastCamera
-        if(last!=null && last.zoom==zoomLevel && last.bearing==bearing && last.tilt==tilt &&
-            last.target?.latitude==center.latitude && last.target?.longitude==center.longitude)return
+        if(last!=null && kotlin.math.abs(last.zoom-zoomLevel)<.0001 &&
+            kotlin.math.abs(last.bearing-bearing)<.02 && kotlin.math.abs(last.tilt-tilt)<.02) {
+            val target=last.target
+            if(target!=null) {
+                val world=overlayMap.projection.worldMapSize
+                val lonDelta=kotlin.math.abs(target.longitude-center.longitude)
+                val dx=minOf(lonDelta,360.0-lonDelta)*world/360.0
+                val dy=kotlin.math.abs(target.latitude-center.latitude)*world/
+                    (360.0*kotlin.math.cos(Math.toRadians(center.latitude)).coerceAtLeast(.01))
+                // Suppress camera churn from subpixel center/zoom jitter only.
+                if(dx<.15 && dy<.15)return
+            }
+        }
         val camera = CameraPosition.Builder()
             .target(LatLng(center.latitude,center.longitude))
             .zoom(zoomLevel).bearing(bearing).tilt(tilt).build()

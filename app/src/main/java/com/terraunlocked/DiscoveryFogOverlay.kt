@@ -31,6 +31,11 @@ class DiscoveryFogOverlay(
     }
     var fogVisible = true
     var atmosphericMist=false
+        set(value) {
+            if(field==value)return
+            field=value
+            invalidateData()
+        }
     private val elevatedMistPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     var opacity = MistPolicy.DEFAULT
     var showRoute = false
@@ -86,6 +91,8 @@ class DiscoveryFogOverlay(
     }
     private var organicMask:android.graphics.Bitmap?=null
     private var fogShader:BitmapShader?=null
+    private var elevatedShader:BitmapShader?=null
+    private var cachedGeneration=-1
     private val shaderMatrix=Matrix()
     private var routeRaster:android.graphics.Bitmap?=null
     private var cachedOrigin:GeoPoint?=null
@@ -134,6 +141,7 @@ class DiscoveryFogOverlay(
         organicMask=null
         routeRaster=null
         fogShader=null
+        elevatedShader=null
         activeMap=null
         fluidBrush.release()
     }
@@ -211,16 +219,7 @@ class DiscoveryFogOverlay(
             fluidBrush.cancel()
             brushCamera=null
         }
-        val urgent=if(map!=null && organicMask!=null) {
-            val bounds=cachedBounds(map)
-            val margin=(minOf(map.width,map.height)*.16f).coerceAtLeast(65f)
-            bounds.left> -margin || bounds.top> -margin ||
-                bounds.right<map.width+margin ||
-                bounds.bottom<map.height+margin ||
-                kotlin.math.abs(map.zoomLevelDouble-cachedZoom)>.12
-        }else true
-        if(urgent)scheduleRaster(35L)
-        else scheduleRaster(170L)
+        if(map!=null && needsSnapshot(map))scheduleRaster(35L)
     }
 
     fun onMapZoomed(zoom:Double,previousZoom:Double) {
@@ -248,6 +247,19 @@ class DiscoveryFogOverlay(
         mainThread.postDelayed(rebuild,delayMs)
     }
 
+    private fun needsSnapshot(map:MapView):Boolean {
+        if(organicMask==null || cachedGeneration!=generation ||
+            cachedWidth!=map.width || cachedHeight!=map.height)return true
+        cachedBounds(map)
+        // Reproject a valid overscanned mask during small camera movements.
+        // A subpixel center correction is not a reason to rasterize again.
+        val scale=cachedScale
+        val shiftX=cachedShiftX-(1f-scale)*cachedWidth*.5f
+        val shiftY=cachedShiftY-(1f-scale)*cachedHeight*.5f
+        return FogCachePolicy.needsCameraRaster(map.zoomLevelDouble-cachedZoom,
+            shiftX,shiftY,cachedPad,scale)
+    }
+
     private fun prepareSnapshot(map:MapView) {
         if(released)return
         // Never project the full history mid-drag or while brush samples are
@@ -259,11 +271,11 @@ class DiscoveryFogOverlay(
         // another pass after completion; never queue a backlog of stale bitmaps.
         if(inFlightBuilds>0)return
         if(fluidBrush.isActive)return
+        if(!fluidBrush.awaitingRaster && !needsSnapshot(map))return
         val now=android.os.SystemClock.uptimeMillis()
         if(organicMask!=null && !fluidBrush.awaitingRaster &&
-            (now-lastZoomOutAt<65L || (kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
-                now-lastPanElapsed<100L))) {
-            scheduleRaster(65L)
+            (now-lastZoomOutAt<110L || now-lastPanElapsed<120L)) {
+            scheduleRaster(120L)
             return
         }
         // Projection metadata is captured on UI thread only when idle.
@@ -316,7 +328,7 @@ class DiscoveryFogOverlay(
         }
         val request=generation
         inFlightBuilds++
-        val snapshot=FogRasterInput(w,h,pad,radius,projected,lines)
+        val snapshot=FogRasterInput(w,h,pad,radius,projected,lines,atmosphericMist)
         rasterWorker.execute {
             val raster=runCatching{FogRasterizer.render(snapshot)}.getOrNull()
             mainThread.post {
@@ -341,6 +353,9 @@ class DiscoveryFogOverlay(
                 organicMask=raster.mask
                 fogShader=BitmapShader(raster.mask,
                     Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
+                elevatedShader=BitmapShader(raster.mask,
+                    Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
+                cachedGeneration=request
                 routeRaster=raster.route
                 if(priorMask!==raster.mask)priorMask?.recycle()
                 if(priorRoute!==raster.route)priorRoute?.recycle()
@@ -354,11 +369,7 @@ class DiscoveryFogOverlay(
                     current.postInvalidateOnAnimation()
                     // A pan or zoom that occurred during this worker pass
                     // may need a replacement even when history is unchanged.
-                    val currentCenter=current.mapCenter
-                    if(kotlin.math.abs(current.zoomLevelDouble-zoom)>.035 ||
-                        currentCenter.latitude!=origin.latitude ||
-                        currentCenter.longitude!=origin.longitude)
-                        scheduleRaster(75L)
+                    if(needsSnapshot(current))scheduleRaster(75L)
                 }
             }
         }
@@ -396,15 +407,21 @@ class DiscoveryFogOverlay(
             if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
             return
         }
-        // A close-up raster shrinks into a visible rectangle on a fast
-        // zoom-out. Until a broad geographic snapshot is ready, use uniform
-        // mist instead of exposing a stale tile-shaped reveal.
-        if(FogCachePolicy.staleFootprint(mapView.zoomLevelDouble-cachedZoom,
-                bounds.width(),bounds.height(),mapView.width,mapView.height)) {
+        // Gradually attenuate a shrinking cached footprint instead of
+        // abruptly switching the whole screen between fog and reveal.
+        val fullAlpha=fogPaint.alpha
+        val confidence=FogCachePolicy.footprintConfidence(mapView.zoomLevelDouble-cachedZoom,
+            bounds.width(),bounds.height(),mapView.width,mapView.height)
+        if(confidence<1f) {
+            val uniform=MistPolicy.uniformAlpha(fullAlpha,confidence)
+            fogPaint.alpha=uniform
             if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
-            scheduleRaster(15L)
-            return
+            fogPaint.alpha=fullAlpha
+            maskPaint.alpha=MistPolicy.remainingAlpha(fullAlpha,uniform)
+            if(!pendingBuild && inFlightBuilds==0)scheduleRaster(45L)
+            if(confidence<=0f)return
         }
+        val effectiveAlpha=maskPaint.alpha
         // Coverage is in viewport pixels while the mask stays in ground coordinates.
         // No projected geometry edge can cut across the fog at the camera horizon.
         shaderMatrix.setScale(bounds.width()/fog.width,bounds.height()/fog.height)
@@ -415,12 +432,12 @@ class DiscoveryFogOverlay(
             // marching, per-building meshes, particles or a new renderer.
             val lift=MistPolicy.lift(viewport.actualPitch,mapView.zoomLevelDouble,viewport.height)
             if(atmosphericMist && lift>0f) {
-                val upper=MistPolicy.upperAlpha(fogPaint.alpha,viewport.actualPitch)
-                maskPaint.alpha=MistPolicy.baseAlpha(fogPaint.alpha,upper)
+                val upper=MistPolicy.upperAlpha(effectiveAlpha,viewport.actualPitch)
+                maskPaint.alpha=MistPolicy.baseAlpha(effectiveAlpha,upper)
                 viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
                 elevatedMistPaint.alpha=upper
-                viewport.drawGroundPaint(canvas,elevatedMistPaint,shader,shaderMatrix,-lift)
-                maskPaint.alpha=fogPaint.alpha
+                elevatedShader?.let {viewport.drawGroundPaint(canvas,elevatedMistPaint,it,shaderMatrix,-lift)}
+                maskPaint.alpha=effectiveAlpha
             } else viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
         } else {
             shader.setLocalMatrix(shaderMatrix)
@@ -447,8 +464,7 @@ class DiscoveryFogOverlay(
             lastSignature=signature
             generation++
             scheduleRaster(140L)
-        } else if(!pendingBuild && inFlightBuilds==0 &&
-            (organicMask==null || kotlin.math.abs(mapView.zoomLevelDouble-cachedZoom)>.12)) {
+        } else if(!pendingBuild && inFlightBuilds==0 && needsSnapshot(mapView)) {
             scheduleRaster(45L)
         }
         if(fogVisible && opacity>0) {
