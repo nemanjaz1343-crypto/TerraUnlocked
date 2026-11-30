@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.maplibre.android.maps.MapView
 import org.osmdroid.util.GeoPoint
 import java.io.File
 
@@ -52,6 +53,9 @@ class DesignKitReviewInstrumentedTest {
         val basemap=field("vectorBasemap").get(activity) as? VectorBasemap
         val originalTheme=ExpeditionThemes.current.id
         val readiness=StringBuilder()
+        var completeFrame=false
+        val renderListener=MapView.OnDidFinishRenderingFrameListener {fully,_,_ -> completeFrame=fully}
+        inst.runOnMainSync {basemap?.view?.addOnDidFinishRenderingFrameListener(renderListener)}
         try {
             val almas=ReconObjectives.all.single {it.id=="almas"}
             val park=ReconObjectives.all.single {it.id=="jltpark"}
@@ -59,6 +63,7 @@ class DesignKitReviewInstrumentedTest {
                 val center=if(theme=="VICE_CITY")GeoPoint(almas.latitude,almas.longitude) else GeoPoint(24.7808,56.1132)
                 val key=theme.lowercase()+"-"+(if(night)"night" else "day")
                 inst.runOnMainSync {
+                    completeFrame=false
                     settings.edit().putString("map_light",if(night)"NIGHT" else "DAY").apply()
                     map.controller.setZoom(if(theme=="VICE_CITY")17.8 else 15.9)
                     map.controller.setCenter(center)
@@ -79,7 +84,7 @@ class DesignKitReviewInstrumentedTest {
                 repeat(40) {
                     if(!ready) {
                         SystemClock.sleep(300)
-                        inst.runOnMainSync {ready=basemap?.isAvailable()==true}
+                        inst.runOnMainSync {ready=basemap?.isAvailable()==true && completeFrame}
                     }
                 }
                 if(theme=="VICE_CITY")inst.runOnMainSync {
@@ -88,7 +93,7 @@ class DesignKitReviewInstrumentedTest {
                     assertEquals(28f,map.mapOrientation,.01f)
                     assertTrue((field("hologramCard").get(activity) as View).layoutParams.width<=map.width*.76f+1)
                 }
-                SystemClock.sleep(900)
+                SystemClock.sleep(if(theme=="EXPEDITION")4_000 else 900)
                 capture(inst,output,key)
                 var building=false
                 inst.runOnMainSync {building=basemap?.hologramFor(almas)?.building!=null}
@@ -118,6 +123,7 @@ class DesignKitReviewInstrumentedTest {
             File(output,"map-readiness.txt").writeText(readiness.toString())
         } finally {
             inst.runOnMainSync {
+                basemap?.view?.removeOnDidFinishRenderingFrameListener(renderListener)
                 if(originalLight==null)settings.edit().remove("map_light").apply()
                 else settings.edit().putString("map_light",originalLight).apply()
                 ExpeditionThemes.select(app,originalTheme)
