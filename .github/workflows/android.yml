@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main, terra-v0.5.22]
+    branches: [main, terra-v0.5.23]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
   signed-candidate:
     if: |
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/terra-v0.5.22')
+      (github.event_name == 'push' && github.ref == 'refs/heads/terra-v0.5.23')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -85,6 +85,7 @@ jobs:
           unzip -qo "$archive" -d "$RUNNER_TEMP/terra-build-tools"
           printf 'TERRA_APKSIGNER=%s\n' "$RUNNER_TEMP/terra-build-tools/android-15/apksigner" >> "$GITHUB_ENV"
       - name: Verify candidate package and signing identity
+        if: github.event_name == 'push'
         run: bash scripts/check-hotfix-package.sh
       - name: Enable KVM
         if: github.event_name == 'workflow_dispatch'

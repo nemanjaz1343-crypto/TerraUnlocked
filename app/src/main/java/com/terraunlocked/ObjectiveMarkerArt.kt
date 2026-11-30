@@ -77,6 +77,13 @@ class ObjectiveMarkerArt(context:Context) {
                 line(c,x,y,-5f,9f,-2f,5f)
                 line(c,x,y,5f,9f,2f,5f)
             }
+            "TAXI" -> {
+                poly(-9f,6f,-9f,1f,-5f,-5f,5f,-5f,9f,1f,9f,6f,-9f,6f)
+                line(c,x,y,-3f,-8f,3f,-8f)
+                line(c,x,y,-9f,1f,9f,1f)
+                line(c,x,y,-6f,6f,-6f,9f)
+                line(c,x,y,6f,6f,6f,9f)
+            }
             "EVENT_DJ","EVENT_CONCERT","EVENT_OTHER" -> {
                 poly(-4f,5f,-4f,-7f,8f,-10f,8f,2f)
                 c.drawCircle(x-d(7f),y+d(5f),d(3f),paint)
@@ -125,11 +132,12 @@ class ObjectiveMarkerArt(context:Context) {
         val transit=kind=="TRANSIT"
         val anchor=kind=="HOME" || kind=="OFFICE"
         val vice=ExpeditionThemes.current.id=="VICE_CITY"
-        val circular=transit || anchor || vice
+        val circular=transit || anchor || vice || kind=="TAXI"
         val theme=ExpeditionThemes.current
         val military=theme.id=="MILITARY"
         val gold=if(military)Color.rgb(218,181,113) else theme.gold
         val color=when {
+            kind=="TAXI" -> Color.rgb(238,193,94)
             vice && !done && !active -> when(kind) {
                 "EVENT_DJ","EVENT_CONCERT","EVENT_OTHER" -> Color.rgb(255,86,184)
                 "FOOD_PREMIUM" -> Color.rgb(235,190,85)
@@ -194,13 +202,7 @@ class ObjectiveMarkerArt(context:Context) {
         stroke(visibleColor,if(active)2.0f else 1.85f)
         badge(radius-d(1.4f))
 
-        if(vice || MapMarkerPolicy.night && MapMarkerPolicy.lightsEnabled) {
-            stroke(visibleColor,3f)
-            paint.alpha=if(vice)65 else 17
-            badge(radius+d(3f))
-            paint.alpha=255
-        }
-        if(kind.startsWith("EVENT_") && !done && distance=="WITHIN 24H") {
+        if(MapMarkerPolicy.pulseEnabled && kind.startsWith("EVENT_") && !done && distance=="WITHIN 24H") {
             val phase=(android.os.SystemClock.uptimeMillis()%2400L)/2400f
             for(i in 0..1) {
                 val wave=(phase+i*.5f)%1f

@@ -11,7 +11,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
 import org.osmdroid.util.GeoPoint
-import kotlin.math.cos
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
@@ -45,18 +44,6 @@ internal class BuildingHologramView(
     private data class EventHit(val ground:GeoPoint,val point:HologramPoint,val events:MutableList<TerraEvent>)
     private var events:List<TerraEvent> = emptyList()
     private var eventHits:List<EventHit> = emptyList()
-    private var eventPulsePending=false
-    private val eventPulse=Runnable {
-        eventPulsePending=false
-        if(isShown && eventHits.isNotEmpty())invalidate()
-    }
-
-    override fun onDetachedFromWindow() {
-        removeCallbacks(eventPulse)
-        eventPulsePending=false
-        super.onDetachedFromWindow()
-    }
-
     fun updateEvents(value:List<TerraEvent>) {
         if(events==value)return
         events=value
@@ -167,9 +154,11 @@ internal class BuildingHologramView(
     private var roofHit: HologramPoint? = null
     private var selectedMarkerHit: HologramPoint? = null
     private var card: View? = null
+    private var centeredCard=false
 
-    fun attachCard(view: View?) {
+    fun attachCard(view:View?,centered:Boolean=false) {
         card=view
+        centeredCard=centered
         invalidate()
     }
 
@@ -234,7 +223,7 @@ internal class BuildingHologramView(
         }
         if(benchmarkDrawFloating) {
             drawFloatingMarkers(canvas,camera)
-            drawEvents(canvas,camera,now,animate)
+            drawEvents(canvas,camera)
         } else {
             markerHits=emptyList()
             eventHits=emptyList()
@@ -313,6 +302,7 @@ internal class BuildingHologramView(
         canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
         stroke(dp(1.3f),alpha*phase.roof*.56f)
         canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
+        if(interactive && centeredCard)return
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
         if(panel!=null) {
             val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
@@ -416,7 +406,7 @@ internal class BuildingHologramView(
     private fun inViewport(point:HologramPoint,margin:Float):Boolean =
         point.x in -margin..(width+margin) && point.y in -margin..(height+margin)
 
-    private fun drawEvents(canvas:Canvas,camera:HologramCamera,now:Long,animate:Boolean) {
+    private fun drawEvents(canvas:Canvas,camera:HologramCamera) {
         val size=dp(34f)*layoutScale/100f
         if(eventLayoutDirty) {
             val groups=ArrayList<EventHit>()
@@ -431,12 +421,8 @@ internal class BuildingHologramView(
             eventHits=groups.filterNot {group->group.events.any {"event_"+it.id==current?.objective?.id}}
             eventLayoutDirty=false
         }
-        val pulse=if(animate)(.88+.12*cos(now%2600L*2.0*Math.PI/2600.0)).toFloat() else 1f
-        val alpha=markerAlpha(pulse)
+        val alpha=markerAlpha(1f)
         for(group in eventHits)kitArt.draw(canvas,"event",group.point.x,group.point.y,size,alpha)
-        if(animate && eventHits.isNotEmpty() && isShown && !eventPulsePending) {
-            eventPulsePending=postDelayed(eventPulse,80L)
-        }
     }
 
     private fun drawArea(canvas:Canvas,camera:HologramCamera,area:DestinationArea,alpha:Float) {

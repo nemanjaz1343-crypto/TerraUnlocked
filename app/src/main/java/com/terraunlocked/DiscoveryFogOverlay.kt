@@ -107,6 +107,7 @@ class DiscoveryFogOverlay(
     private val boundProjection=Point()
     internal var benchmarkLegacyFogClip=false
     private var lastPanElapsed=0L
+    private var lastZoomOutAt=0L
     private val fluidBrush=FluidRevealPreview()
     private var brushCamera:BrushCamera?=null
     private var released=false
@@ -214,6 +215,14 @@ class DiscoveryFogOverlay(
         else scheduleRaster(170L)
     }
 
+    fun onMapZoomed(zoom:Double,previousZoom:Double) {
+        if(zoom<previousZoom) {
+            lastZoomOutAt=android.os.SystemClock.uptimeMillis()
+            pulses.clear()
+        }
+        onMapPanned()
+    }
+
     /** History import, time-machine or brush committed: use the same debounce. */
     fun invalidateData() {
         generation++
@@ -242,9 +251,10 @@ class DiscoveryFogOverlay(
         // another pass after completion; never queue a backlog of stale bitmaps.
         if(inFlightBuilds>0)return
         if(fluidBrush.isActive)return
+        val now=android.os.SystemClock.uptimeMillis()
         if(organicMask!=null && !fluidBrush.awaitingRaster &&
-            kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
-            android.os.SystemClock.uptimeMillis()-lastPanElapsed<100L) {
+            (now-lastZoomOutAt<125L || (kotlin.math.abs(map.zoomLevelDouble-cachedZoom)<.5 &&
+                now-lastPanElapsed<100L))) {
             scheduleRaster(115L)
             return
         }
@@ -303,7 +313,10 @@ class DiscoveryFogOverlay(
             val raster=runCatching{FogRasterizer.render(snapshot)}.getOrNull()
             mainThread.post {
                 inFlightBuilds=(inFlightBuilds-1).coerceAtLeast(0)
-                if(released || request!=generation) {
+                val current=activeMap
+                val outdatedZoom=current!=null && organicMask!=null &&
+                    current.zoomLevelDouble<zoom-.25 && !fluidBrush.awaitingRaster
+                if(released || request!=generation || outdatedZoom) {
                     raster?.mask?.recycle()
                     raster?.route?.recycle()
                     if(!released)scheduleRaster(20L)
@@ -420,7 +433,8 @@ class DiscoveryFogOverlay(
         }
         // A single textured quad replaces thousands of per-frame GPS line
         // projections, TraceReconstruction checks and Canvas drawLine calls.
-        if(showRoute)routeRaster?.let{canvas.drawBitmap(it,null,cachedBounds(mapView),bitmapRoutePaint)}
+        if(showRoute && mapView.zoomLevelDouble>=cachedZoom-.25)
+            routeRaster?.let{canvas.drawBitmap(it,null,cachedBounds(mapView),bitmapRoutePaint)}
         // Gentle expanding liquid edge, rendered above the revealed map.
         val now=android.os.SystemClock.uptimeMillis()
         while(pulses.isNotEmpty() && now-pulses.first().start>1100L)pulses.removeFirst()

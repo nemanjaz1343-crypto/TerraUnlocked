@@ -142,12 +142,15 @@ class MainActivity : Activity(), SensorEventListener {
     private val designKitArt by lazy {KitObjectiveArtwork(this)}
     private var angleButton:Button?=null
     private var northButton:Button?=null
-    private var mapAttribution:TextView?=null
-
-    private fun updateMapAttribution() {
-        mapAttribution?.text=if(ExpeditionThemes.current.id=="EXPEDITION")
-            "© OpenMapTiles · © OpenStreetMap · Mapzen terrain"
-        else "© OpenMapTiles · © OpenStreetMap"
+    private fun showMapCredits() {
+        val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain")
+        val urls=arrayOf("https://www.openstreetmap.org/copyright",
+            "https://openmaptiles.org/docs/terminology/attribution/",
+            "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/")
+        android.app.AlertDialog.Builder(this).setTitle("Map sources")
+            .setItems(names) {_,index->
+                startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(urls[index])))
+            }.setNegativeButton("Close",null).show()
     }
 
     private val flatHologramProjection=HologramProjectionCache()
@@ -244,11 +247,38 @@ class MainActivity : Activity(), SensorEventListener {
         rasterObjectiveHits.minByOrNull {kotlin.math.hypot(screen.x-it.screen.x,screen.y-it.screen.y)}
             ?.takeIf {kotlin.math.hypot(screen.x-it.screen.x,screen.y-it.screen.y)<=dp(25)}?.place
 
+    private val uprightMarkerInk=Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun uprightMarkerPosition(latitude:Double,longitude:Double):android.graphics.PointF {
+        val ground=map.projection.toPixels(GeoPoint(latitude,longitude),Point())
+        return map.toMapScreen(ground)
+    }
+
+    private fun drawUprightMarker(canvas:Canvas,latitude:Double,longitude:Double,kind:String) {
+        val ground=uprightMarkerPosition(latitude,longitude)
+        val lift=dp(19)*MapMarkerPolicy.iconScale/100f
+        if(ground.x !in -lift..(map.width+lift) || ground.y !in 0f..(map.height+lift))return
+        val color=ExpeditionThemes.current.accent
+        uprightMarkerInk.color=MapMarkerPolicy.passive(color,.70f)
+        uprightMarkerInk.strokeWidth=dp(1).toFloat()
+        canvas.drawLine(ground.x,ground.y,ground.x,ground.y-lift,uprightMarkerInk)
+        canvas.drawCircle(ground.x,ground.y,dp(2).toFloat(),uprightMarkerInk)
+        markerArt.draw(canvas,ground.x,ground.y-lift,kind,false,false,false)
+    }
+
+    private fun hitUprightMarker(screen:android.graphics.PointF,latitude:Double,longitude:Double):Boolean {
+        val ground=uprightMarkerPosition(latitude,longitude)
+        val lift=dp(19)*MapMarkerPolicy.iconScale/100f
+        return kotlin.math.hypot((screen.x-ground.x).toDouble(),
+            (screen.y-ground.y+lift).toDouble())<dp(20)
+    }
+
     private fun selectTappedObjective(hit:ReconObjective):Boolean {
         if(!objectiveVisible(hit) && hologramSelection?.id!=hit.id)return false
         if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
-        else if(hologramSelection?.id==hit.id && hologramCard!=null)closeHologramCard(false)
-        else showObjective(hit)
+        else if(hologramSelection?.id==hit.id && hologramCard!=null) {
+            if(compactHologram)expandObjective(hit) else closeHologramCard(false)
+        } else showObjective(hit)
         return true
     }
 
@@ -362,10 +392,14 @@ class MainActivity : Activity(), SensorEventListener {
         val marker=ReconObjective("event_"+event.id,event.title,event.category,
             point.latitude,point.longitude,event.genre,event.url)
         if(hologramSelection?.id==marker.id && hologramCard!=null) {
-            closeHologramCard(false)
+            closeHologramCard()
+            focusMapOn(point)
+            showEventDetails(items,anchor=point)
             return
         }
         showCompactObjective(marker,EventPolicy.label(event.category)+"  ·  "+event.dateLabel) {
+            closeHologramCard()
+            focusMapOn(point)
             showEventDetails(items,anchor=point)
         }
         selectedEventGroup=point to items
@@ -378,14 +412,11 @@ class MainActivity : Activity(), SensorEventListener {
         val e=active[selected]
         val point=anchor?:GeoPoint(e.lat,e.lon)
         objectiveBubble?.dismiss()
-        objectiveBubblePlace=ReconObjective("event_"+e.id,e.title,e.category,
-            point.latitude,point.longitude,e.genre,e.url)
-        objectiveBubbleBelow=false
-        val width=dp(316).coerceAtMost((map.width-dp(24)).coerceAtLeast(dp(220)))
+        val width=minOf(dp(280),(map.width*.80f).toInt()).coerceAtLeast(1)
         val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val body=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(10),dp(9),dp(10),dp(9))
+            setPadding(dp(14),dp(12),dp(14),dp(12))
             background=tacticalPanel()
         }
         body.addView(label(EventPolicy.label(e.category)+" / NEXT 7 DAYS",10,sage))
@@ -395,16 +426,22 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(0,dp(3),0,dp(5))
         })
         val columns=LinearLayout(this).apply{
-            orientation=LinearLayout.HORIZONTAL;setBaselineAligned(false)
+            orientation=LinearLayout.VERTICAL
         }
         val actions=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val info=LinearLayout(this).apply{
-            orientation=LinearLayout.VERTICAL;setPadding(dp(8),0,0,0)
+            orientation=LinearLayout.VERTICAL;setPadding(0,0,0,dp(8))
         }
-        columns.addView(actions,LinearLayout.LayoutParams(0,-2,1f))
-        columns.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+        columns.addView(info,LinearLayout.LayoutParams(-1,-2))
+        columns.addView(actions,LinearLayout.LayoutParams(-1,-2))
         body.addView(columns)
-        val popup=PopupWindow(stack,width,-2,true).apply{
+        val scroll=object:ScrollView(this) {
+            override fun onMeasure(w:Int,h:Int) {
+                val cap=minOf(dp(400),(map.height*.67f).toInt()).coerceAtLeast(1)
+                super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
+            }
+        }.apply {addView(stack)}
+        val popup=PopupWindow(scroll,width,-2,true).apply{
             isOutsideTouchable=true
             if(android.os.Build.VERSION.SDK_INT>=29)setTouchModal(false)
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -446,21 +483,14 @@ class MainActivity : Activity(), SensorEventListener {
         detail("VENUE",e.venue)
         detail("TICKETS",e.price)
         detail("SOURCE",e.source)
-        val tail=ObjectiveBubbleTail(this).apply{pointingUp=false;minimumHeight=dp(11)}
         stack.addView(body,LinearLayout.LayoutParams(-1,-2))
-        stack.addView(tail,LinearLayout.LayoutParams(-1,dp(11)))
-        objectiveBubbleStack=stack;objectiveBubbleBody=body;objectiveBubbleTail=tail
         objectiveBubble=popup
         popup.setOnDismissListener{
-            if(objectiveBubble===popup){
-                objectiveBubble=null;objectiveBubblePlace=null
-                objectiveBubbleTail=null;objectiveBubbleStack=null;objectiveBubbleBody=null
-            }
+            if(objectiveBubble===popup)objectiveBubble=null
         }
-        popup.showAtLocation(map,Gravity.TOP or Gravity.START,0,0)
+        popup.showAtLocation(map,Gravity.CENTER,0,0)
         stack.alpha=0f
         stack.animate().alpha(1f).setDuration(180L).start()
-        handler.post{updateObjectiveBubblePosition()}
     }
     private fun showUpcomingEvents() {
         val now=System.currentTimeMillis()
@@ -1251,55 +1281,6 @@ class MainActivity : Activity(), SensorEventListener {
     // arrives; do not require dismiss/reopen just to see fresh places.
     private var refreshOpenObjectives:(()->Unit)?=null
     private var objectiveBubble:PopupWindow?=null
-    private var objectiveBubblePlace:ReconObjective?=null
-    private var objectiveBubbleTail:ObjectiveBubbleTail?=null
-    private var objectiveBubbleStack:LinearLayout?=null
-    private var objectiveBubbleBody:LinearLayout?=null
-    private var objectiveBubbleBelow=false
-
-    private fun updateObjectiveBubblePosition() {
-        val popup=objectiveBubble ?: return
-        val place=objectiveBubblePlace ?: return
-        if(!popup.isShowing || map.width<=0 || map.height<=0)return
-        val ground=map.projection.toPixels(GeoPoint(place.latitude,place.longitude),Point())
-        val camera=vectorBasemap?.hologramCamera()
-        val roof=vectorBasemap?.hologramFor(place)?.let {
-            camera?.project(place.latitude,place.longitude,(it.building?.height ?: 0.0)*camera.extrusionScale)
-        }
-        val projected=map.toMapScreen(ground)
-        val marker=Point((roof?.x ?: projected.x).toInt(),(roof?.y ?: projected.y).toInt())
-        if(marker.x<0 || marker.y<0 || marker.x>map.width || marker.y>map.height) {
-            popup.dismiss();return
-        }
-        val screen=IntArray(2);map.getLocationOnScreen(screen)
-        val width=popup.width
-        val content=popup.contentView
-        content.measure(
-            View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
-        val height=content.measuredHeight
-        val above=marker.y-dp(7)
-        val below=map.height-marker.y-dp(7)
-        val placeAbove=if(roof!=null)below<height && above>below else above>=height || above>below
-        if(objectiveBubbleBelow==placeAbove) {
-            objectiveBubbleBelow=!placeAbove
-            val stack=objectiveBubbleStack
-            val tail=objectiveBubbleTail
-            if(stack!=null && tail!=null) {
-                stack.removeView(tail)
-                tail.pointingUp=!placeAbove
-                stack.addView(tail,if(placeAbove)stack.childCount else 0)
-            }
-        }
-        val left=(screen[0]+marker.x-width/2).coerceIn(screen[0]+dp(8),
-            (screen[0]+map.width-width-dp(8)).coerceAtLeast(screen[0]+dp(8)))
-        val top=(if(placeAbove)screen[1]+marker.y-height-dp(7)
-            else screen[1]+marker.y+dp(7)).coerceIn(screen[1]+dp(3),
-                (screen[1]+map.height-height-dp(3)).coerceAtLeast(screen[1]+dp(3)))
-        objectiveBubbleTail?.anchorX=(screen[0]+marker.x-left).toFloat()
-        popup.update(left,top,-1,-1)
-    }
-
     private var voicePoint:GeoPoint?=null
     private var voiceNoteTime:Long?=null
     private var recorder:MediaRecorder?=null
@@ -1360,7 +1341,6 @@ class MainActivity : Activity(), SensorEventListener {
     private var last: DiscoveryPoint? = null
     private var lastPaintTime = 0L
     private val handler = Handler(Looper.getMainLooper())
-    private val repositionBubbleAfterPan=Runnable {updateObjectiveBubblePosition()}
     private var lastCompassPaintElapsed=0L
     private var lastCompassHeading=-1
     private var simulationIndex = 0
@@ -2295,19 +2275,14 @@ class MainActivity : Activity(), SensorEventListener {
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow || !layerVisible("METRO"))return
-                val painter=markerArt
-                metroStations.forEach {station->
-                    val p=mapView.projection.toPixels(GeoPoint(station.lat,station.lon),Point())
-                    if(p.x>=0 && p.y>=0 && p.x<canvas.width && p.y<canvas.height)
-                        painter.draw(canvas,p.x.toFloat(),p.y.toFloat(),"TRANSIT",false,false,false)
+                map.drawInViewport(canvas) {
+                    metroStations.forEach {drawUprightMarker(canvas,it.lat,it.lon,"TRANSIT")}
                 }
             }
             override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW" || !layerVisible("METRO"))return false
-                val hit=metroStations.firstOrNull {station->
-                    val p=mapView.projection.toPixels(GeoPoint(station.lat,station.lon),Point())
-                    kotlin.math.hypot((e.x-p.x).toDouble(),(e.y-p.y).toDouble())<dp(20)
-                } ?: return false
+                val screen=map.screenTouch(e)
+                val hit=metroStations.firstOrNull {hitUprightMarker(screen,it.lat,it.lon)} ?: return false
                 if(measure)recordRulerPoint(GeoPoint(hit.lat,hit.lon))
                 else showTransitStation(hit)
                 return true
@@ -2394,67 +2369,45 @@ class MainActivity : Activity(), SensorEventListener {
             }
         })
         map.overlays.add(object:Overlay() {
-            private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
-                if(shadow || !taxiStandsEnabled || mapView.zoomLevelDouble<14.8)return
-                val scale=resources.displayMetrics.density
-                taxiStands.forEach {stand->
-                    val at=mapView.projection.toPixels(
-                        GeoPoint(stand.latitude,stand.longitude),Point())
-                    val x=at.x.toFloat();val y=at.y.toFloat()
-                    if(x<0f || y<0f || x>canvas.width || y>canvas.height)return@forEach
-                    // Square amber taxi-sign marker: distinct from blue Metro
-                    // circles and gold objective diamonds.
-                    ink.style=Paint.Style.FILL
-                    ink.color=MapMarkerPolicy.passive(Color.rgb(28,33,25),.72f)
-                    val w=14f*scale
-                    canvas.drawRoundRect(x-w,y-w,x+w,y+w,5f*scale,5f*scale,ink)
-                    ink.style=Paint.Style.STROKE
-                    ink.strokeWidth=1.6f*scale
-                    ink.color=MapMarkerPolicy.passive(Color.rgb(238,193,94),.82f)
-                    canvas.drawRoundRect(x-w,y-w,x+w,y+w,5f*scale,5f*scale,ink)
-                    // A clean taxi roof sign and wheels, not an animated car.
-                    ink.strokeWidth=1.7f*scale
-                    canvas.drawLine(x-7f*scale,y+3f*scale,x-5f*scale,y-3f*scale,ink)
-                    canvas.drawLine(x-5f*scale,y-3f*scale,x+5f*scale,y-3f*scale,ink)
-                    canvas.drawLine(x+5f*scale,y-3f*scale,x+7f*scale,y+3f*scale,ink)
-                    canvas.drawLine(x-8f*scale,y+3f*scale,x+8f*scale,y+3f*scale,ink)
-                    canvas.drawLine(x-6f*scale,y+3f*scale,x-6f*scale,y+6f*scale,ink)
-                    canvas.drawLine(x+6f*scale,y+3f*scale,x+6f*scale,y+6f*scale,ink)
-                    ink.style=Paint.Style.FILL
-                    ink.typeface=Typeface.create("sans-serif-condensed",Typeface.BOLD)
-                    ink.textAlign=Paint.Align.CENTER
-                    ink.textSize=6.5f*scale
-                    canvas.drawText("TAXI",x,y-6f*scale,ink)
+                if(shadow)return
+                val showTaxi=taxiStandsEnabled && mapView.zoomLevelDouble>=14.8
+                val showAnchors=layerVisible("ANCHORS")
+                if(!showTaxi && !showAnchors)return
+                map.drawInViewport(canvas) {
+                    if(showTaxi)taxiStands.forEach {
+                        drawUprightMarker(canvas,it.latitude,it.longitude,"TAXI")
+                    }
+                    if(showAnchors) {
+                        val prefs=getSharedPreferences("terra_anchors_v1",Context.MODE_PRIVATE)
+                        for(name in listOf("HOME","OFFICE")) {
+                            val lat=prefs.getString(name+"_lat",null)?.toDoubleOrNull()
+                            val lon=prefs.getString(name+"_lon",null)?.toDoubleOrNull()
+                            if(lat!=null && lon!=null)drawUprightMarker(canvas,lat,lon,name)
+                        }
+                    }
                 }
             }
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
-                if(!taxiStandsEnabled || mode!="VIEW" || mapView.zoomLevelDouble<14.8)return false
-                val hit=taxiStands.firstOrNull{stand->
-                    val at=mapView.projection.toPixels(
-                        GeoPoint(stand.latitude,stand.longitude),Point())
-                    kotlin.math.hypot((event.x-at.x).toDouble(),
-                        (event.y-at.y).toDouble())<dp(20)
+                if(mode!="VIEW")return false
+                val screen=map.screenTouch(event)
+                if(layerVisible("ANCHORS")) {
+                    val prefs=getSharedPreferences("terra_anchors_v1",Context.MODE_PRIVATE)
+                    for(name in listOf("HOME","OFFICE")) {
+                        val lat=prefs.getString(name+"_lat",null)?.toDoubleOrNull()
+                        val lon=prefs.getString(name+"_lon",null)?.toDoubleOrNull()
+                        if(lat==null || lon==null || !hitUprightMarker(screen,lat,lon))continue
+                        if(measure)recordRulerPoint(GeoPoint(lat,lon)) else showKnownLocationActions(name)
+                        return true
+                    }
+                }
+                if(!taxiStandsEnabled || mapView.zoomLevelDouble<14.8)return false
+                val hit=taxiStands.firstOrNull {
+                    hitUprightMarker(screen,it.latitude,it.longitude)
                 } ?: return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
                 else showTaxiStand(hit)
                 return true
-            }
-        })
-        map.overlays.add(object:Overlay() {
-            override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
-                if(shadow || !layerVisible("ANCHORS"))return
-                val prefs=getSharedPreferences("terra_anchors_v1",Context.MODE_PRIVATE)
-                val painter=markerArt
-                listOf("HOME","OFFICE").forEach {name->
-                    val lat=prefs.getString(name+"_lat",null)?.toDoubleOrNull()
-                    val lon=prefs.getString(name+"_lon",null)?.toDoubleOrNull()
-                    if(lat!=null&&lon!=null) {
-                        val p=mapView.projection.toPixels(GeoPoint(lat,lon),Point())
-                        if(p.x>=0 && p.y>=0 && p.x<canvas.width && p.y<canvas.height)
-                            painter.draw(canvas,p.x.toFloat(),p.y.toFloat(),name,false,false,false)
-                    }
-                }
             }
         })
         // Relocation gesture has priority over map pan, markers and radial tools.
@@ -2537,8 +2490,8 @@ class MainActivity : Activity(), SensorEventListener {
                 val hud=buildingHologram
                 val selected=hud?.hit(screen.x,screen.y)
                 if(selected!=null && !selected.category.startsWith("EVENT_"))return selectTappedObjective(selected)
-                if(selected!=null && !measure && selectedEventGroup!=null) {
-                    closeHologramCard(false)
+                if(selected!=null && !measure)selectedEventGroup?.let {(point,items)->
+                    showEventSelection(point,items)
                     return true
                 }
                 if(!measure)hud?.hitEvent(screen.x,screen.y)?.let {(pos,items)->
@@ -2555,25 +2508,17 @@ class MainActivity : Activity(), SensorEventListener {
                 MapTouchPolicy.usesTapToSelect(mode)
         })
         val mapArea=FrameLayout(this)
-        val attribution=TextView(this).apply {
-            text="© OpenMapTiles · © OpenStreetMap"
-            textSize=9f
+        val mapCredits=action("ⓘ").apply {
+            contentDescription="Map sources"
+            textSize=15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(0xB80B2032.toInt())
-            setPadding(dp(5),dp(2),dp(5),dp(2))
-            visibility=View.GONE
-            setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openfreemap.org/")))
-            }
+            setOnClickListener {showMapCredits()}
         }
-        mapAttribution=attribution
-        updateMapAttribution()
         basemapLabels=BasemapLabels.restore(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getString("basemap_labels",null))
         vectorBasemap=try {
-            VectorBasemap(this,map,::updateObjectiveBubblePosition) {visible->
+            VectorBasemap(this,map) {visible->
                 map.overlayManager.tilesOverlay.isEnabled=!visible
-                attribution.visibility=if(visible)View.VISIBLE else View.GONE
                 atmosphereView?.alpha=if(visible && tiltedMap)mapAtmosphereAlpha(freePitch) else 0f
                 map.invalidate()
             }
@@ -2616,7 +2561,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(hologramHost,FrameLayout.LayoutParams(-1,-1))
         applyPitch(if(tiltedMap)freePitch else 0.0)
-        mapArea.addView(attribution,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
+        mapArea.addView(mapCredits,FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(dp(8),0,dp(8),dp(8))
+        })
         // Tactical grid temporarily disabled.
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
@@ -2851,7 +2798,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         headingButton=headingToggle
         mapArea.addView(headingToggle,
-            FrameLayout.LayoutParams(dp(44),dp(44),
+            FrameLayout.LayoutParams(dp(31),dp(31),
                 Gravity.TOP or Gravity.START).apply {
                 topMargin=dp(8)
                 leftMargin=dp(8)
@@ -2859,20 +2806,22 @@ class MainActivity : Activity(), SensorEventListener {
         val cameraControls=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL
             val north=action("N").apply {
+                textSize=10f
                 contentDescription="Return to north without changing tilt"
                 setOnClickListener {returnMapNorth()}
             }
             northButton=north
-            addView(north,LinearLayout.LayoutParams(dp(44),dp(44)))
+            addView(north,LinearLayout.LayoutParams(dp(31),dp(31)))
             angleButton=action(if(tiltedMap)"3D" else "2D").apply {
+                textSize=10f
                 contentDescription="Toggle overhead and tilted map"
                 setOnClickListener {toggleMapPitch()}
-            }.also {addView(it,LinearLayout.LayoutParams(dp(46),dp(44)).apply {leftMargin=dp(5)})}
+            }.also {addView(it,LinearLayout.LayoutParams(dp(32),dp(31)).apply {leftMargin=dp(5)})}
         }
         styleCameraButtons()
         mapArea.addView(cameraControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)
             .apply {topMargin=dp(8);rightMargin=dp(8)})
-        mapChrome.addAll(listOf(headingToggle,cameraControls,journalDrawer))
+        mapChrome.add(journalDrawer)
         mapControlsToggle=action("⌃").apply {
             textSize=18f
             setTextColor(Color.WHITE)
@@ -3038,12 +2987,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
         viewButton.setOnClickListener {showLayers(viewButton)}
         map.addMapListener(object:org.osmdroid.events.MapListener {
+            private var previousZoom=map.zoomLevelDouble
             override fun onScroll(event:org.osmdroid.events.ScrollEvent?):Boolean {
                 // Dragging the map must not rebuild a blurred discovery mask
                 // or queue one bubble calculation per scroll event.
                 fogOverlay.onMapPanned()
-                handler.removeCallbacks(repositionBubbleAfterPan)
-                handler.postDelayed(repositionBubbleAfterPan,85L)
                 scheduleTaxiStandsRefresh()
                 scheduleMallRefresh()
                 scheduleGlobalObjectiveRefresh()
@@ -3051,9 +2999,9 @@ class MainActivity : Activity(), SensorEventListener {
                 return false
             }
             override fun onZoom(event:org.osmdroid.events.ZoomEvent?):Boolean {
-                fogOverlay.onMapPanned()
-                handler.removeCallbacks(repositionBubbleAfterPan)
-                handler.postDelayed(repositionBubbleAfterPan,110L)
+                val zoom=map.zoomLevelDouble
+                fogOverlay.onMapZoomed(zoom,previousZoom)
+                previousZoom=zoom
                 scheduleTaxiStandsRefresh()
                 scheduleMallRefresh()
                 scheduleGlobalObjectiveRefresh()
@@ -4404,7 +4352,6 @@ class MainActivity : Activity(), SensorEventListener {
     private fun applyKitTheme(id:String) {
         if(ExpeditionThemes.current.id==id)return
         ExpeditionThemes.select(this,id)
-        updateMapAttribution()
         styleCameraButtons()
         updateMapChrome()
         window.statusBarColor=ExpeditionThemes.current.dark
@@ -4450,16 +4397,33 @@ class MainActivity : Activity(), SensorEventListener {
     private fun hologramCardWidth():Int = minOf(dp(280),(map.width*.84f).toInt(),map.width-dp(16))
         .coerceAtLeast(1)
 
+    private fun focusMapOn(point:GeoPoint) {
+        followUser=false
+        if(::followButton.isInitialized)followButton.text="LOCATE ○"
+        map.controller.stopAnimation(false)
+        val zoom=map.zoomLevelDouble
+        val close=maxOf(17.6,minOf(19.4,zoom+1.0),zoom).coerceAtMost(map.maxZoomLevel)
+        map.controller.animateTo(point,close,520L)
+    }
+
+    private fun expandObjective(o:ReconObjective) {
+        focusMapOn(GeoPoint(o.latitude,o.longitude))
+        showObjectiveDetails(o)
+    }
+
     private fun hostObjectiveCard(body:View) {
         hologramCard=body
-        val width=if(compactHologram)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
-            else hologramCardWidth()
-        hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2))
+        val compact=compactHologram
+        val width=if(compact)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
+            else minOf(dp(278),(map.width*.78f).toInt())
+        val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.CENTER
+        hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2,gravity))
         body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
-        buildingHologram?.attachCard(body)
+        buildingHologram?.attachCard(if(compact)body else null,centered=!compact)
+        if(!compact)body.visibility=View.VISIBLE
         if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
             body.alpha=0f
-            body.animate().alpha(1f).setDuration(220L).start()
+            body.animate().alpha(1f).setDuration(180L).start()
         }
         refresh()
     }
@@ -4468,7 +4432,7 @@ class MainActivity : Activity(), SensorEventListener {
         globalObjectiveStore.remember(o)
         val detail=if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active"
             else FoodPricePolicy.label(o.category)
-        showCompactObjective(o,detail) {showObjectiveDetails(o)}
+        showCompactObjective(o,detail) {expandObjective(o)}
     }
 
     private fun showCompactObjective(o:ReconObjective,detail:String,openDetails:()->Unit) {
@@ -4481,7 +4445,7 @@ class MainActivity : Activity(), SensorEventListener {
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
-            setPadding(dp(12),dp(5),dp(1),dp(5))
+            setPadding(dp(12),dp(6),dp(5),dp(6))
             background=KitChrome.capsule(theme,false,dp(12).toFloat())
             isClickable=true
             visibility=View.INVISIBLE
@@ -4530,7 +4494,7 @@ class MainActivity : Activity(), SensorEventListener {
         val completed=objectiveStore.completed(o.id)
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(10),dp(4),dp(10),dp(7))
+            setPadding(dp(15),dp(8),dp(15),dp(12))
             background=KitChrome.capsule(palette,false,dp(12).toFloat())
             foreground=HologramCorners(resources.displayMetrics.density,palette.accent)
             isClickable=true
@@ -4580,11 +4544,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val roll=object:android.widget.ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(map.height-dp(190)).coerceIn(dp(28),dp(220))
+                val cap=(map.height*.34f).toInt().coerceIn(dp(44),dp(210))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
             }
         }.apply {addView(info);isFillViewport=false}
-        body.addView(roll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(4)})
+        body.addView(roll,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8)})
         info.addView(districtLabel)
         distance?.let {info.addView(label("Distance  "+it,12,palette.light))}
         info.addView(label("Check-in  ·  Within 100 m + photo",11,palette.accent))
@@ -4799,11 +4763,11 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(16),dp(16),dp(16),dp(16))
             background=KitChrome.capsule(theme,false,dp(14).toFloat())
         }
-        panel.addView(label("My Places",21,ink).apply {
+        panel.addView(label(terms.journal,21,ink).apply {
             setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL),Typeface.NORMAL)
         })
         val search=EditText(this).apply {
-            hint="Search my places";setSingleLine(true);textSize=14f
+            hint="Search journal";setSingleLine(true);textSize=14f
             setTextColor(ink);setHintTextColor(sepia)
             setPadding(dp(12),dp(9),dp(12),dp(9))
             background=KitChrome.capsule(theme,false,dp(9).toFloat())
@@ -5860,7 +5824,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(16),dp(13),dp(16),dp(13))
             background=tacticalPanel()
         }
-        panel.addView(label("TAXI STAND / OPENSTREETMAP",12,sand))
+        panel.addView(label("Taxi stand",12,sand))
         panel.addView(label(stand.name,16,sand))
         if(stand.operator.isNotBlank())
             panel.addView(label("OPERATOR / "+stand.operator,11,sage))
@@ -5874,8 +5838,7 @@ class MainActivity : Activity(), SensorEventListener {
             panel.addView(label("DISTANCE / "+formatted,12,sage))
         }
         panel.addView(label("Mapped taxi rank, not live vehicle availability.",10,sage))
-        panel.addView(label("© OpenStreetMap contributors",9,sage))
-        panel.addView(action("⌖ VIEW ON OPENSTREETMAP").apply {
+        panel.addView(action("View source map").apply {
             applyExpeditionStyle(this)
             setOnClickListener {
                 val url="https://www.openstreetmap.org/?mlat="+
@@ -5897,7 +5860,7 @@ class MainActivity : Activity(), SensorEventListener {
             panel.addView(label(if(d[0]>=1000)"%.1f km".format(d[0]/1000f) else "%.0f m".format(d[0]),12,sage))
         }
         panel.addView(label("NEXT 3 ARRIVALS / NOT AVAILABLE WITHOUT RTA LIVE FEED",11,sage))
-        panel.addView(action("⌖ VIEW ON OPENSTREETMAP").apply{
+        panel.addView(action("View source map").apply{
             setOnClickListener {
                 val url="https://www.openstreetmap.org/?mlat="+
                     station.lat+"&mlon="+station.lon
@@ -6073,8 +6036,7 @@ class MainActivity : Activity(), SensorEventListener {
         updateVectorBasemap()
         val options=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         MapMarkerPolicy.focusEnabled=options.getBoolean("focus_mode",true)
-        MapMarkerPolicy.pulseEnabled=options.getBoolean("city_pulse",true)
-        MapMarkerPolicy.lightsEnabled=false
+        MapMarkerPolicy.pulseEnabled=false
         val theme=ExpeditionThemes.current.id
         val weather=0
         val key=theme+night+weather
@@ -6114,8 +6076,6 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
-        vectorBasemap?.setNightLighting(NightLighting.read(
-            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
     }
 
@@ -6593,7 +6553,6 @@ class MainActivity : Activity(), SensorEventListener {
                     "MAP LABELS  ${basemapLabels.title}" to {chooseBasemapLabels {render(tab)}},
                     "MAP ANGLE  ${if(tiltedMap)"3D" else "2D"}" to {toggleMapPitch()},
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
-                    "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
                         fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
                     },
@@ -6630,6 +6589,7 @@ class MainActivity : Activity(), SensorEventListener {
                     },
                     "CACHE AREA" to {preloadOfflineArea()},
                     "BACKUP / DATA" to {showDataMenu()},
+                    "Map sources" to {showMapCredits()},
                     "RESET EXPLORATION" to {confirmExplorationReset()}
                 )
             }
@@ -6659,35 +6619,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
             if(tab=="DISPLAY") {
                 val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
-                optionGrid.addView(label("Night lighting",15,sand))
-                optionGrid.addView(label("Night only. Water lights are decorative and show no live vessel positions.",12,sage))
-                val lighting=NightLighting.read(displayPrefs)
-                val children=mutableListOf<android.widget.Switch>()
-                fun nightSwitch(title:String,key:String,checked:Boolean,available:Boolean=true)=
-                    android.widget.Switch(this).apply {
-                        text=title
-                        setTextColor(sand)
-                        minHeight=dp(46)
-                        isChecked=checked
-                        isEnabled=available
-                        setOnCheckedChangeListener {_,value->
-                            displayPrefs.edit().putBoolean(key,value).apply()
-                            updateVectorBasemap()
-                            if(key==NightLighting.MASTER)children.forEachIndexed {index,switch->
-                                switch.isEnabled=value && (index!=0 || NightLighting.WINDOWS_SUPPORTED)
-                            }
-                        }
-                    }
-                optionGrid.addView(nightSwitch("Night ambient lights",NightLighting.MASTER,lighting.master))
-                listOf(
-                    Triple("Building windows (unavailable)",NightLighting.WINDOWS,lighting.windows),
-                    Triple("Decorative water lights",NightLighting.WATER,lighting.water),
-                    Triple("Street accents",NightLighting.STREETS,lighting.streets)
-                ).forEachIndexed {index,(title,key,checked)->
-                    val control=nightSwitch(title,key,checked,lighting.master && (index!=0 || NightLighting.WINDOWS_SUPPORTED))
-                    children.add(control)
-                    optionGrid.addView(control)
-                }
                 val interfaceLabel=label("Interface transparency · $interfaceTransparency%",12,sand)
                 optionGrid.addView(interfaceLabel)
                 optionGrid.addView(SeekBar(this).apply {
@@ -7524,7 +7455,6 @@ class MainActivity : Activity(), SensorEventListener {
         eventRefreshQueued=false
         handler.removeCallbacks(mallRefreshTask)
         handler.removeCallbacks(taxiRefreshTask)
-        handler.removeCallbacks(repositionBubbleAfterPan)
         handler.removeCallbacks(solarTick)
         super.onPause()
         if(::sensors.isInitialized)sensors.unregisterListener(this)

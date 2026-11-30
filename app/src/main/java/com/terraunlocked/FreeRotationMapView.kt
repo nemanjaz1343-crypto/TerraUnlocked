@@ -162,22 +162,31 @@ internal class FreeRotationMapView(context:Context,
         return PointF(xy[0],xy[1])
     }
 
-    fun drawGroundPaint(canvas:Canvas,paint:Paint,shader:Shader?=null,local:Matrix?=null) {
+    fun drawInViewport(canvas:Canvas,draw:()->Unit) {
         groundToViewport.set(framePitch)
         if(mapOrientation!=0f)groundToViewport.preConcat(projection.scaleRotateCanvasMatrix)
         if(!groundToViewport.invert(viewportToGround))return
         val save=canvas.save()
         try {
             canvas.concat(viewportToGround)
-            if(shader!=null && local!=null) {
-                viewportShader.setConcat(groundToViewport,local)
-                shader.setLocalMatrix(viewportShader)
-                paint.shader=shader
-            }
-            canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+            draw()
         } finally {
-            paint.shader=null
             canvas.restoreToCount(save)
+        }
+    }
+
+    fun drawGroundPaint(canvas:Canvas,paint:Paint,shader:Shader?=null,local:Matrix?=null) {
+        drawInViewport(canvas) {
+            try {
+                if(shader!=null && local!=null) {
+                    viewportShader.setConcat(groundToViewport,local)
+                    shader.setLocalMatrix(viewportShader)
+                    paint.shader=shader
+                }
+                canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+            } finally {
+                paint.shader=null
+            }
         }
     }
 
