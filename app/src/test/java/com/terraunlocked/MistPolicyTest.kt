@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MistPolicyTest {
+    @Test fun zoomTransitionPreservesUnexploredOpacity() {
+        for(alpha in listOf(0,64,128,255))for(step in 0..10) {
+            val uniform=MistPolicy.uniformAlpha(alpha,step/10f)
+            val remaining=MistPolicy.remainingAlpha(alpha,uniform)
+            assertEquals(alpha.toDouble(),uniform+remaining-uniform*remaining/255.0,1.0)
+        }
+    }
     @Test fun elevatedLayerOnlyInTiltedStreetView() {
         assertEquals(0f,MistPolicy.lift(0.0,18.0,1000),0f)
         assertEquals(0f,MistPolicy.lift(48.0,12.0,1000),0f)
