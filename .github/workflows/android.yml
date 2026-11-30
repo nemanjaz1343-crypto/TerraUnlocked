@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main, terra-v0.5.21]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,7 +39,7 @@ jobs:
           if-no-files-found: ignore
 
   signed-candidate:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/terra-v0.5.21')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
