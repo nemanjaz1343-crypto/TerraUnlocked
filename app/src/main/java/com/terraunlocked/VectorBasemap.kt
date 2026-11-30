@@ -214,7 +214,7 @@ internal class VectorBasemap(
                 setAnchor("map")
                 setPosition(Position.fromPosition(1.35f, 305f, if(night)45f else 52f))
                 setColor(if(night)"#d0e3f1" else "#edf6fc")
-                setIntensity(if(night).34f else .43f)
+                setIntensity(if(night).50f else .72f)
             }
             if(night) {
                 val streets=LineLayer("terra-warm-street-lights","openmaptiles")
@@ -265,6 +265,8 @@ internal class VectorBasemap(
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
                 is FillLayer -> when {
                     layer.sourceLayer == "water" -> layer.setProperties(fillColor(palette.water))
+                    layer.id.contains("sand") || layer.id.contains("beach") ->
+                        layer.setProperties(fillColor(palette.sand))
                     layer.sourceLayer == "transportation" && layer.fillPattern.isNull ->
                         layer.setProperties(fillColor(palette.road))
                     layer.sourceLayer == "landuse" && layer.id !in setOf("landuse_park","landuse_pitch","landuse_track",
@@ -290,7 +292,7 @@ internal class VectorBasemap(
                     layer.id.startsWith("waterway") -> layer.setProperties(lineColor(palette.water))
                     layer.id == "park_outline" -> layer.setProperties(lineColor(palette.green))
                     layer.id == "highway_path" || layer.id.contains("path_pedestrian") ->
-                        layer.setProperties(lineColor(palette.majorRoad))
+                        layer.setProperties(lineColor(palette.path))
                     layer.sourceLayer == "transportation" && layer.id!="terra-warm-street-lights" -> {
                         val color = when {
                             layer.id.endsWith("_casing") || layer.id.endsWith("_subtle") -> palette.roadEdge
@@ -438,10 +440,16 @@ internal class VectorBasemap(
         if(center.x !in -64f..(overlayMap.width+64f) ||
             center.y !in -64f..(overlayMap.height*1.55f))return
         val source = loaded.getSourceAs<VectorSource>("openmaptiles") ?: return
-        if(target.category=="NATURE") {
-            val parks=if(target.id=="jltpark")listOfNotNull(jltPark)
-                else source.querySourceFeatures(arrayOf("park"),null)
-            destinationArea=DestinationAreaPolicy.find(parks,target.longitude,target.latitude)
+        val category=KitObjectiveCategory.of(target)
+        if(target.category=="NATURE" || category=="park" || category=="beach" || category=="water") {
+            val areas=when {
+                target.id=="jltpark" -> listOfNotNull(jltPark)
+                category=="water" -> source.querySourceFeatures(arrayOf("water"),null)
+                category=="beach" -> source.querySourceFeatures(arrayOf("landcover","park"),
+                    Expression.raw("""["any",["==",["get","class"],"sand"],["==",["get","subclass"],"beach"],["==",["get","class"],"beach"]]"""))
+                else -> source.querySourceFeatures(arrayOf("park"),null)
+            }
+            destinationArea=DestinationAreaPolicy.find(areas,target.longitude,target.latitude)
         } else {
             destinationBuilding=roofs[roofKey(target)] ?: DestinationBuildingPolicy.find(
                 source.querySourceFeatures(arrayOf("building"), null),target.longitude,target.latitude,true
@@ -459,7 +467,7 @@ internal class VectorBasemap(
         style.layers.forEach { layer ->
             when {
                 layer is FillLayer && layer.sourceLayer == "building" ->
-                    layer.setProperties(fillColor(color),fillOutlineColor(color))
+                    layer.setProperties(fillColor(VectorBasemapPalette.forTheme(theme,night).roof),fillOutlineColor(color))
                 layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillExtrusionColor(color))
             }

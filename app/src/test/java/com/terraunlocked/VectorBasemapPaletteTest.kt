@@ -6,7 +6,7 @@ import org.junit.Test
 
 class VectorBasemapPaletteTest {
     @Test fun displayThemesHaveTheirOwnLandAndBuildingColorsInBothLightModes() {
-        val themes = listOf("MILITARY", "EXPLORER", "CIVIL", "VICE_CITY")
+        val themes = listOf("EXPEDITION", "VICE_CITY")
         for (night in listOf(false, true)) {
             val palettes = themes.map { VectorBasemapPalette.forTheme(it, night) }
             assertEquals(themes.size, palettes.map { it.land }.toSet().size)
@@ -15,12 +15,18 @@ class VectorBasemapPaletteTest {
     }
 
     @Test fun nightPalettesUseDarkerLandAndLighterLabels() {
-        for (theme in listOf("MILITARY", "EXPLORER", "CIVIL", "VICE_CITY")) {
+        for (theme in listOf("EXPEDITION", "VICE_CITY")) {
             val day = VectorBasemapPalette.forTheme(theme, false)
             val night = VectorBasemapPalette.forTheme(theme, true)
             assertTrue(lightness(day.land) > lightness(night.land))
             assertTrue(lightness(night.label) > lightness(day.label))
         }
+    }
+
+    @Test fun designKitMigratesLegacyThemesToTwoIdentities() {
+        assertEquals(listOf("VICE_CITY","EXPEDITION"),ExpeditionThemes.all().map{it.id})
+        for(id in listOf("CIVIL","ADVENTURE","VICE_CITY"))assertEquals("VICE_CITY",ExpeditionThemes.canonicalId(id))
+        for(id in listOf(null,"MILITARY","EXPLORER","NATURE"))assertEquals("EXPEDITION",ExpeditionThemes.canonicalId(id))
     }
 
     private fun lightness(color: Int) =

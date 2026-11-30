@@ -191,16 +191,16 @@ internal class GlobalObjectiveStore(context:Context) {
                 nwr["natural"~"^(peak|waterfall)$"]["name"]($box);
             );out center 240;""".trimIndent()
             3->"""[out:json][timeout:22];(
-                nwr["tourism"~"^(attraction|museum|gallery|viewpoint)$"]["name"]($box);
+                nwr["tourism"~"^(attraction|museum|gallery|viewpoint|camp_site|caravan_site)$"]["name"]($box);
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance)$"]["name"]($box);
-                nwr["leisure"~"^(nature_reserve|park)$"]["name"]($box);
+                nwr["leisure"~"^(nature_reserve|park|garden)$"]["name"]($box);
             );out center 240;""".trimIndent()
             else->"""[out:json][timeout:22];(
-                nwr["tourism"~"^(attraction|museum|gallery|viewpoint|artwork)$"]["name"]($box);
+                nwr["tourism"~"^(attraction|museum|gallery|viewpoint|camp_site|caravan_site|artwork)$"]["name"]($box);
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
-                nwr["leisure"~"^(nature_reserve|park|sports_centre|stadium)$"]["name"]($box);
+                nwr["leisure"~"^(nature_reserve|park|garden|sports_centre|stadium)$"]["name"]($box);
             );out center 240;""".trimIndent()
         }
         val payload="data="+URLEncoder.encode(query,"UTF-8")

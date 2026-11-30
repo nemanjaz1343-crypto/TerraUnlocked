@@ -30,6 +30,8 @@ class HologramCardInstrumentedTest {
                 fun field(name:String)=type.getDeclaredField(name).apply{isAccessible=true}
                 type.getDeclaredMethod("showObjective",ReconObjective::class.java).apply{isAccessible=true}
                     .invoke(activity,objective)
+                val compact=field("hologramCard").get(activity) as View
+                descendants(compact).filterIsInstance<Button>().single{it.text=="›"}.performClick()
                 val card=field("hologramCard").get(activity) as View
                 val views=descendants(card).toList()
                 val title=views.filterIsInstance<TextView>().single{it.text==objective.name}
@@ -51,8 +53,11 @@ class HologramCardInstrumentedTest {
                 assertFalse(activeButtons.any{it.text=="SET ACTIVE"})
                 activeButtons.single{it.text=="×"}.performClick()
                 store.active=null
-                assertNull(field("hologramCard").get(activity))
+                val collapsed=field("hologramCard").get(activity) as View
                 assertEquals(objective,field("hologramSelection").get(activity))
+                descendants(collapsed).filterIsInstance<Button>().single{it.text=="×"}.performClick()
+                assertNull(field("hologramCard").get(activity))
+                assertNull(field("hologramSelection").get(activity))
             }
         } finally {
             inst.runOnMainSync{activity.finish()}

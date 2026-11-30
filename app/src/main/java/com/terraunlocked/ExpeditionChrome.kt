@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -23,24 +25,13 @@ internal object ExpeditionArt {
         p.style=Paint.Style.FILL;p.color=col;p.clearShadowLayer();c.drawRect(l,t,r,b,p)
     }
     fun panel(c:Canvas,rect:RectF,highlight:Boolean=false,radius:Float=12f) {
-        p.style=Paint.Style.FILL;p.color=if(highlight)
-            (if(ExpeditionThemes.current.id=="MILITARY")Color.rgb(54,49,31)
-                else ExpeditionThemes.current.raised)
-            else dark
+        p.style=Paint.Style.FILL
+        p.color=if(highlight)ExpeditionThemes.current.raised else ExpeditionThemes.current.surface
         c.drawRoundRect(rect,radius,radius,p)
-        // Faint leather/grain and military-map scuffs; deterministic, inexpensive.
-        p.style=Paint.Style.STROKE;p.strokeWidth=.45f
-        for(i in 0..31) {
-            val x=rect.left+(i*47%997)/997f*rect.width()
-            val y=rect.top+(i*73%991)/991f*rect.height()
-            p.color=if(i%3==0)Color.argb(13,205,179,122) else Color.argb(9,117,131,103)
-            if(x<rect.right-6f && y<rect.bottom-4f)c.drawLine(x,y,x+(i%5+1)*.9f,y+.65f,p)
-        }
-        if(highlight) {
-            p.style=Paint.Style.STROKE;p.strokeWidth=.55f
-            p.color=(light and 0x00ffffff) or 0x66000000
-            c.drawRoundRect(RectF(rect.left+.5f,rect.top+.5f,rect.right-.5f,rect.bottom-.5f),radius,radius,p)
-        }
+        p.style=Paint.Style.STROKE
+        p.strokeWidth=if(highlight)1f else .65f
+        p.color=if(highlight)ExpeditionThemes.current.accent else 0xB0304A58.toInt()
+        c.drawRoundRect(rect,radius,radius,p)
     }
     fun rule(c:Canvas,x1:Float,y1:Float,x2:Float,y2:Float,color:Int=gold,w:Float=.5f) {
         p.style=Paint.Style.STROKE;p.strokeWidth=w;p.strokeCap=Paint.Cap.ROUND;p.color=color
@@ -196,11 +187,8 @@ internal object ExpeditionArt {
 internal class ExpeditionHeaderView(context:Context,
     val onMissions:()->Unit,val onOperations:()->Unit,
     val onMap:()->Unit,val onSolar:()->Unit,
-    val onNorth:()->Unit):View(context) {
+    val onNorth:()->Unit,val onTheme:()->Unit):View(context) {
     var bearing:Int?=null;set(value){field=value;invalidate()}
-    private val rotationIcons by lazy {
-        MapRotationMode.values().associateWith { context.getDrawable(rotationIconResource(it)) }
-    }
     var rotationMode=MapRotationMode.NORTH;set(value){if(field!=value){field=value;invalidate()}}
     var temperature:Int?=null;set(value){field=value;invalidate()}
     var solarSnapshot:SolarCycle.Snapshot?=null;set(value){field=value;invalidate()}
@@ -211,32 +199,25 @@ internal class ExpeditionHeaderView(context:Context,
         val scale=w/393f
         c.save();c.scale(scale,scale)
         val hh=h/scale
-        ExpeditionArt.fill(c,0f,0f,393f,hh,ExpeditionArt.dark)
-        val missionHeading=ExpeditionWording.current.plural
-        val operationHeading=ExpeditionWording.current.journeyHeading
-        ExpeditionArt.label(c,missionHeading,37f,hh/2f+4f,
-            if(missionHeading.length>9)8.3f else 10.5f,ExpeditionArt.light,true)
-        ExpeditionArt.label(c,operationHeading,112f,hh/2f+4f,
-            if(operationHeading.length>10)8.2f else 9.5f,ExpeditionArt.light,true)
-        ExpeditionArt.rule(c,74f,hh/2f-10f,74f,hh/2f+10f,ExpeditionArt.muted,.45f)
-        c.drawBitmap(crest,null,RectF(153f,hh/2f-17f,187f,hh/2f+17f),
+        val theme=ExpeditionThemes.current
+        val p=ExpeditionArt.p
+        ExpeditionArt.fill(c,0f,0f,393f,hh,theme.dark)
+        ExpeditionArt.panel(c,RectF(2f,2f,391f,hh-1f),false,12f)
+        ExpeditionArt.label(c,"MISSIONS",37f,hh/2f+3f,10.5f,theme.light)
+        ExpeditionArt.label(c,ExpeditionWording.current.journeyHeading,99f,hh/2f+3f,8.7f,theme.muted)
+        ExpeditionArt.rule(c,66f,hh/2f-12f,66f,hh/2f+12f,0x8065808B.toInt())
+        c.drawBitmap(crest,null,RectF(129f,hh/2f-14f,157f,hh/2f+14f),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        ExpeditionArt.label(c,"T E R R A",229f,hh/2f+5f,15f,ExpeditionArt.light,true,.3f)
-        ExpeditionArt.rule(c,199f,hh/2f+11f,259f,hh/2f+11f,ExpeditionArt.gold,.55f)
-        rotationIcons[rotationMode]?.let { icon ->
-            c.save()
-            c.translate(274f,hh/2f-21f)
-            icon.setBounds(0,0,28,28)
-            icon.draw(c)
-            c.restore()
-        }
-        ExpeditionArt.label(c,when(rotationMode) {
-            MapRotationMode.COMPASS -> "⇧ UP"
-            MapRotationMode.FREE -> "FREE"
-            MapRotationMode.NORTH -> "N "+(bearing?.let{"%03d°".format(it)} ?: "---°")
-            },
-            288f,hh/2f+19f,10f)
-        ExpeditionArt.rule(c,313f,7f,313f,hh-7f,ExpeditionArt.muted)
+        ExpeditionArt.label(c,"TERRA",191f,hh/2f+4f,15f,theme.light,false,1.8f)
+        val mode=RectF(230f,hh/2f-14f,319f,hh/2f+14f)
+        p.style=Paint.Style.FILL
+        p.shader=LinearGradient(mode.left,0f,mode.right,0f,theme.raised,theme.surface,Shader.TileMode.CLAMP)
+        c.drawRoundRect(mode,14f,14f,p)
+        p.style=Paint.Style.STROKE;p.strokeWidth=1f
+        p.shader=LinearGradient(mode.left,0f,mode.right,0f,theme.accent,theme.secondary,Shader.TileMode.CLAMP)
+        c.drawRoundRect(mode,14f,14f,p)
+        p.shader=null
+        ExpeditionArt.label(c,theme.label.uppercase(),mode.centerX(),hh/2f+3.5f,10f,theme.light)
         // Compact offline Solar Dial. Gold daylight arc, moss night arc;
         // the moving dot marks the current point in the day/night cycle.
         val cy=hh/2f-7f
@@ -278,11 +259,12 @@ internal class ExpeditionHeaderView(context:Context,
             val frac=event.x/width
             if(abs(event.x-down)<60*d) {
                 when {
-                    frac<74f/393f->onMissions()
-                    frac<149f/393f->onOperations()
-                    frac in .7f.. .805f->onNorth()
-                    frac>=.895f->onMap()
-                    frac in .805f.. .895f->onSolar()
+                    frac<66f/393f->onMissions()
+                    frac<128f/393f->onOperations()
+                    frac<226f/393f->onNorth()
+                    frac<322f/393f->onTheme()
+                    frac<359f/393f->onSolar()
+                    else->onMap()
                 }
             }
             return true
@@ -332,7 +314,7 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
             }
             if(slot==5)
                 ExpeditionArt.rule(c,3*d+slot*step,11*d,3*d+slot*step,h-10*d,ExpeditionArt.muted,.45f*d)
-            ExpeditionArt.icon(c,icons[i],x,17*d,18*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else (if(ExpeditionThemes.current.id=="MILITARY")
+            ExpeditionArt.icon(c,icons[i],x,h*.36f,21*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else (if(ExpeditionThemes.current.id=="MILITARY")
                 Color.rgb(183,178,150) else ExpeditionThemes.current.secondary))
             if(i==0 && gpsSearching){
                 // Two widening radar rings show that Android has not delivered its first fix.

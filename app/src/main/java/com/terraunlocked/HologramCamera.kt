@@ -58,12 +58,12 @@ internal class HologramCamera(
 
 internal data class HologramPhase(val roof: Float, val beam: Float, val label: Float) {
     companion object {
-        const val DURATION = 700L
+        const val DURATION = 240L
         const val FADE_OUT = 130L
         fun at(ms: Long): HologramPhase = HologramPhase(
-            (ms / 130f).coerceIn(0f, 1f),
-            ((ms - 110f) / 390f).coerceIn(0f, 1f),
-            ((ms - 500f) / 200f).coerceIn(0f, 1f)
+            (ms / 95f).coerceIn(0f, 1f),
+            ((ms - 48f) / 105f).coerceIn(0f, 1f),
+            ((ms - 153f) / 87f).coerceIn(0f, 1f)
         )
     }
 }

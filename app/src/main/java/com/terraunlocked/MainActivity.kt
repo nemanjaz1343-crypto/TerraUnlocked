@@ -117,6 +117,9 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var hologramHost:FrameLayout
     private var hologramCard:View?=null
     private var hologramSelection:ReconObjective?=null
+    private var dismissedHologramId:String?=null
+    private var compactHologram=false
+    private val designKitArt by lazy {KitObjectiveArtwork(this)}
     private var angleButton:Button?=null
 
     private fun hologramCamera():HologramCamera? {
@@ -130,7 +133,11 @@ class MainActivity : Activity(), SensorEventListener {
     private fun closeHologramCard(keepSelection:Boolean=true) {
         hologramCard?.let{hologramHost.removeView(it)}
         hologramCard=null
-        if(!keepSelection)hologramSelection=null
+        if(!keepSelection) {
+            dismissedHologramId=hologramSelection?.id ?: objectiveStore.active
+            hologramSelection=null
+        }
+        compactHologram=false
         buildingHologram?.attachCard(null)
         refresh()
     }
@@ -1431,6 +1438,7 @@ class MainActivity : Activity(), SensorEventListener {
         weatherView=label("--°",10,sage)
         val cachedTemperature=weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
         expeditionHeader=ExpeditionHeaderView(this,
+            onTheme={showKitThemes()},
             onMissions={showObjectives()},
             onOperations={showOperations()},
             onMap={chooseMapSource()},
@@ -1442,7 +1450,7 @@ class MainActivity : Activity(), SensorEventListener {
             }}
         ).also {
             if(cachedTemperature!=Int.MIN_VALUE)it.temperature=cachedTemperature
-            root.addView(it,LinearLayout.LayoutParams(-1,dp(45)))
+            root.addView(it,LinearLayout.LayoutParams(-1,dp(58)))
         }
         // The status text remains available to services; no extra row obscures the map.
         status=label("GPS OFFLINE  |  FOG 82%  |  R 20m",10,sage).apply{
@@ -1954,7 +1962,6 @@ class MainActivity : Activity(), SensorEventListener {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
                 val painter=markerArt
-                val user=fogOverlay.currentPosition
                 val width=mapView.width.toFloat()
                 val height=mapView.height.toFloat()
                 val journeyIds=if(mode=="JOURNEY_PLAN")
@@ -1988,7 +1995,7 @@ class MainActivity : Activity(), SensorEventListener {
                         camera.latitude,camera.longitude,it.latitude,it.longitude))}
                     .thenBy{it.id.startsWith("osm_")})
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
-                val destinationId=hologramSelection?.id ?: pendingId ?: activeId
+                val destinationId=hologramSelection?.id ?: pendingId ?: activeId?.takeUnless {it==dismissedHologramId}
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null) {
                     all.firstOrNull {it.id==destinationId}
                 } else null
@@ -2097,18 +2104,14 @@ class MainActivity : Activity(), SensorEventListener {
                         if(occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<
                                 if(selected || inJourney)dp(28) else if(FoodPricePolicy.isFood(o.category))dp(19) else spacing})
                             return@forEach
-                        val distance=user?.let {
-                            val m=FloatArray(1)
-                            android.location.Location.distanceBetween(it.latitude,it.longitude,o.latitude,o.longitude,m)
-                            if(m[0]<1000f)"${m[0].toInt()} m" else "%.1f km".format(java.util.Locale.US,m[0]/1000f)
-                        }
-                        val overlap=occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<dp(43)}
-                        val showDistance=!overlap && (selected ||
-                            (!FoodPricePolicy.isFood(o.category) && distance!=null && mapView.zoomLevelDouble>=16.5))
                         if(!floating && (hologram?.objective?.id!=o.id || hologram?.building==null)) {
                             val muted=hologram!=null && hologram.objective.id!=o.id && !selected && !inJourney
-                            painter.draw(canvas,x,y,o.category,selected,objectiveStore.completed(o.id),muted,
-                                if(showDistance && !muted)distance else null)
+                            canvas.save()
+                            canvas.rotate(-mapView.mapOrientation,x,y)
+                            designKitArt.draw(canvas,KitObjectiveCategory.of(o),x,y-dp(11),
+                                dp(if(selected)42 else 34).toFloat()*MapMarkerPolicy.iconScale/100f,
+                                (255*MapMarkerPolicy.iconOpacity/100f*if(muted).88f else 1f).toInt())
+                            canvas.restore()
                         }
                         rendered.add(o)
                         if(inJourney) {
@@ -2155,6 +2158,7 @@ class MainActivity : Activity(), SensorEventListener {
                             ?.takeIf {objectiveMarkerDistance(it,mapView,event)<dp(26)})
                     ?: return false
                 if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
+                else if(hologramSelection?.id==hit.id && hologramCard!=null)closeHologramCard(false)
                 else showObjective(hit)
                 return true
             }
@@ -2390,7 +2394,6 @@ class MainActivity : Activity(), SensorEventListener {
         })
         // Time-limited events are informational overlays, not completion missions.
         map.overlays.add(object:Overlay(){
-            private val pulsePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
                 if(mapView.zoomLevelDouble<10.0){eventMarkers=emptyList();return}
@@ -2410,30 +2413,14 @@ class MainActivity : Activity(), SensorEventListener {
                     else groups.add(pos to mutableListOf(e))
                 }
                 eventMarkers=groups.map{it.first to it.second.toList()}
-                var pulseVisible=false
-                val phase=(android.os.SystemClock.uptimeMillis()%2600L)/2600f
-                val pulseAllowed=android.provider.Settings.Global.getFloat(contentResolver,
-                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f
-                for((pos,items) in eventMarkers) {
+                for((pos,_) in eventMarkers) {
                     val px=mapView.projection.toPixels(pos,Point())
-                    if(pulseAllowed && items.any{EventPolicy.imminent(it,now)}){
-                        pulseVisible=true
-                        pulsePaint.color=MapMarkerPolicy.passive(Color.argb(
-                            (62*(1f-phase)).toInt(),202,163,231))
-                        pulsePaint.strokeWidth=dp(1).toFloat()
-                        canvas.drawCircle(px.x.toFloat(),px.y.toFloat(),
-                            dp(18)+dp(10)*phase,pulsePaint)
-                    }
-                    val quiet=MapMarkerPolicy.pulseEnabled && items.none{EventPolicy.imminent(it,now)} && !MapMarkerPolicy.night
-                    val saved=if(quiet)canvas.saveLayerAlpha(px.x- dp(70).toFloat(),px.y-dp(70).toFloat(),px.x+dp(70).toFloat(),px.y+dp(70).toFloat(),185) else -1
-                    markerArt.draw(canvas,px.x.toFloat(),px.y.toFloat(),
-                        items.first().category,false,false,false,
-                        if(items.size>1)items.size.toString()+" events"
-                        else if(items.any{EventPolicy.imminent(it,now)})"WITHIN 24H" else null)
-                    if(saved>=0)canvas.restoreToCount(saved)
+                    canvas.save()
+                    canvas.rotate(-mapView.mapOrientation,px.x.toFloat(),px.y.toFloat())
+                    designKitArt.draw(canvas,"event",px.x.toFloat(),px.y.toFloat(),dp(34).toFloat(),
+                        (255f*MapMarkerPolicy.iconOpacity/100f).toInt())
+                    canvas.restore()
                 }
-                if(pulseVisible && mapView.isShown && hasWindowFocus())
-                    mapView.postInvalidateDelayed(200L)
             }
             override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW" || measure)return false
@@ -2882,7 +2869,7 @@ class MainActivity : Activity(), SensorEventListener {
             },LinearLayout.LayoutParams(0,-1,1f))
         }
         accessibleBottom.addView(semanticBar,FrameLayout.LayoutParams(-1,-1))
-        root.addView(accessibleBottom,LinearLayout.LayoutParams(-1,dp(49)))
+        root.addView(accessibleBottom,LinearLayout.LayoutParams(-1,dp(64)))
         setContentView(root)
         if(metroStations.isEmpty())handler.post{refreshMetro()}
         handler.postDelayed({maybeRecoverPaths()},12000L)
@@ -4248,7 +4235,108 @@ class MainActivity : Activity(), SensorEventListener {
             .setTextColor(Color.rgb(227,128,112))
     }
 
+    private fun applyKitTheme(id:String) {
+        if(ExpeditionThemes.current.id==id)return
+        ExpeditionThemes.select(this,id)
+        window.statusBarColor=ExpeditionThemes.current.dark
+        window.navigationBarColor=ExpeditionThemes.current.dark
+        status.setBackgroundColor(ExpeditionThemes.current.dark)
+        status.setTextColor(sage)
+        (status.parent as? View)?.setBackgroundColor(ExpeditionThemes.current.dark)
+        (status.parent?.parent as? View)?.setBackgroundColor(ExpeditionThemes.current.screen)
+        expeditionHeader?.invalidate()
+        expeditionBottom?.invalidate()
+        expeditionPalette?.invalidate()
+        applyAdaptiveMapStyle(true)
+        if(hologramCard!=null)hologramSelection?.let {
+            if(compactHologram)showObjective(it) else showObjectiveDetails(it)
+        }
+        refresh()
+        refreshOpenObjectives?.invoke()
+    }
+
+    private fun showKitThemes() {
+        val modes=ExpeditionThemes.all()
+        val row=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(9),dp(14),dp(12))}
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA STYLE").setView(row)
+            .setNegativeButton("CLOSE",null).create()
+        modes.forEach {theme->
+            row.addView(action(theme.label.uppercase()).apply {
+                background=KitChrome.capsule(theme,theme.id==ExpeditionThemes.current.id,dp(18).toFloat())
+                setTextColor(theme.light)
+                setOnClickListener {applyKitTheme(theme.id);dialog.dismiss()}
+            },LinearLayout.LayoutParams(-1,dp(48)).apply {topMargin=dp(6)})
+        }
+        dialog.show()
+    }
+
+    private fun hologramCardWidth():Int = minOf(dp(240),(map.width*.76f).toInt())
+        .coerceAtLeast(1)
+
+    private fun hostObjectiveCard(body:View) {
+        hologramCard=body
+        hologramHost.addView(body,FrameLayout.LayoutParams(hologramCardWidth(),-2))
+        body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
+        buildingHologram?.attachCard(body)
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            body.alpha=0f
+            body.animate().alpha(1f).setDuration(220L).start()
+        }
+        refresh()
+    }
+
     private fun showObjective(o:ReconObjective) {
+        globalObjectiveStore.remember(o)
+        objectiveBubble?.dismiss()
+        closeHologramCard()
+        hologramSelection=o
+        dismissedHologramId=null
+        compactHologram=true
+        val theme=ExpeditionThemes.current
+        val body=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(12),dp(5),dp(1),dp(5))
+            background=KitChrome.capsule(theme,false,dp(12).toFloat())
+            isClickable=true
+            visibility=View.INVISIBLE
+        }
+        val contents=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            minimumHeight=dp(44)
+            gravity=Gravity.CENTER_VERTICAL
+            contentDescription="Details for "+o.name
+            setOnClickListener {showObjectiveDetails(o)}
+        }
+        contents.addView(label(o.name,13,theme.light).apply {
+            typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
+        })
+        val distance=fogOverlay.currentPosition?.let {
+            val metres=GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)
+            if(metres<1000)"${metres.toInt()} m" else "%.1f km".format(java.util.Locale.US,metres/1000)
+        }
+        contents.addView(label(listOfNotNull(
+            if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active" else FoodPricePolicy.label(o.category),
+            distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1})
+        body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
+        body.addView(action("›").apply {
+            contentDescription="Open objective details"
+            textSize=21f
+            background=null
+            setOnClickListener {showObjectiveDetails(o)}
+        },LinearLayout.LayoutParams(dp(44),dp(44)))
+        body.addView(action("×").apply {
+            contentDescription="Clear objective selection"
+            textSize=16f
+            background=null
+            setOnClickListener {closeHologramCard(false)}
+        },LinearLayout.LayoutParams(dp(44),dp(44)))
+        hostObjectiveCard(body)
+    }
+
+    private fun showObjectiveDetails(o:ReconObjective) {
         globalObjectiveStore.remember(o)
         objectiveBubble?.dismiss()
         closeHologramCard()
@@ -4284,7 +4372,7 @@ class MainActivity : Activity(), SensorEventListener {
             textSize=20f
             setTextColor(palette.accent)
             background=null
-            setOnClickListener {closeHologramCard()}
+            setOnClickListener {showObjective(o)}
         },LinearLayout.LayoutParams(dp(44),dp(44)))
         body.addView(header)
         body.addView(label(o.name,18,palette.light).apply {
@@ -4346,7 +4434,7 @@ class MainActivity : Activity(), SensorEventListener {
             objectiveStore.active=if(remove)null else o.id
             status.text=if(remove)terms.single+" DEACTIVATED / "+o.name.take(30)
                 else terms.single+" ACTIVE / "+o.name.take(30)
-            showObjective(o)
+            showObjectiveDetails(o)
         }
         val photoAction:()->Unit={
             closeHologramCard()
@@ -4372,7 +4460,7 @@ class MainActivity : Activity(), SensorEventListener {
                         1->{
                             val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
                             status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
-                            showObjective(o)
+                            showObjectiveDetails(o)
                         }
                         2->{closeHologramCard();showOperations()}
                         3->{
@@ -4455,13 +4543,7 @@ class MainActivity : Activity(), SensorEventListener {
                 },0,LinearLayout.LayoutParams(-1,dp(85)))
             }
         }.start()
-        hologramCard=body
-        hologramHost.addView(body,FrameLayout.LayoutParams((map.width-dp(28)).coerceIn(dp(175),dp(310)),-2))
-        body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
-        buildingHologram?.attachCard(body)
-        body.alpha=0f
-        body.animate().alpha(1f).setDuration(160L).start()
-        refresh()
+        hostObjectiveCard(body)
     }
     private fun showExpeditionJournal() {
         notes.clear();notes.addAll(fieldNotes.load())
@@ -5000,10 +5082,8 @@ class MainActivity : Activity(), SensorEventListener {
             return spinner
         }
         heading("1 / YOUR STYLE")
-        val styleIds=listOf("MILITARY","EXPLORER","CIVIL","VICE_CITY")
-        val style=choices(listOf("TACTICAL","EXPLORER","CIVIL","VICE CITY"),when(ExpeditionThemes.current.id){
-            "EXPLORER"->"EXPLORER";"CIVIL"->"CIVIL";"VICE_CITY"->"VICE CITY";else->"TACTICAL"
-        })
+        val kitModes=ExpeditionThemes.all()
+        val style=choices(kitModes.map{it.label.uppercase()},ExpeditionThemes.current.label.uppercase())
         heading("2 / WHAT INTERESTS YOU?")
         val checks=DiscoveryPreferences.interests.map{(id,name)->
             id to android.widget.CheckBox(this).apply{
@@ -5036,10 +5116,9 @@ class MainActivity : Activity(), SensorEventListener {
                     checks.filter{it.second.isChecked}.map{it.first}.toSet(),
                     travel.selectedItem.toString(),motivation.selectedItem.toString())
                 DiscoveryPreferences.save(this,discoveryProfile)
-                val theme=styleIds[style.selectedItemPosition]
+                val theme=kitModes[style.selectedItemPosition].id
                 if(theme!=ExpeditionThemes.current.id) {
-                    ExpeditionThemes.select(this,theme)
-                    recreate()
+                    applyKitTheme(theme)
                 } else {
                     refresh()
                     refreshOpenObjectives?.invoke()
@@ -6348,16 +6427,11 @@ class MainActivity : Activity(), SensorEventListener {
                     val button=action((if(selected)"✓ " else "")+palette.label.uppercase()).apply {
                         textSize=10f
                         setTextColor(palette.light)
-                        background=GradientDrawable().apply {
-                            cornerRadius=dp(8).toFloat()
-                            setColor(palette.surface)
-                            if(selected)setStroke(uiStroke(),subtleOutline(palette.gold,150))
-                        }
+                        background=KitChrome.capsule(palette,selected,dp(18).toFloat())
                         setOnClickListener {
                             if(!selected) {
-                                ExpeditionThemes.select(this@MainActivity,palette.id)
-                                layersPopup?.dismiss()
-                                recreate()
+                                applyKitTheme(palette.id)
+                                render(tab)
                             }
                         }
                     }
@@ -6366,10 +6440,6 @@ class MainActivity : Activity(), SensorEventListener {
                     })
                 }
                 optionGrid.addView(themes)
-                optionGrid.addView(label("MILITARY: OLIVE / BRASS   •   EXPLORER: PINE / GOLD   •   CIVIL: DUBAI SAND / CHAMPAGNE",9,sage).apply {
-                    setPadding(dp(4),dp(2),dp(2),dp(5))
-                    maxLines=2
-                })
             }
         }
         tabs.forEach {tab->

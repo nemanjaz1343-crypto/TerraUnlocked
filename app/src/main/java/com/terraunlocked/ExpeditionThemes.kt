@@ -1,42 +1,42 @@
 package com.terraunlocked
 
 import android.content.Context
-import android.graphics.Color
 
-/** Common night HUD materials with a distinct accent for each activity style. */
 internal object ExpeditionThemes {
     data class Palette(
         val id:String,val label:String,
         val dark:Int,val gold:Int,val light:Int,val moss:Int,val muted:Int,
-        val surface:Int,val raised:Int,val secondary:Int,val screen:Int,
-        val accent:Int
+        val surface:Int,val raised:Int,val secondary:Int,val screen:Int,val accent:Int
     )
-    private fun rgb(hex:Long):Int=Color.rgb(
-        ((hex shr 16) and 255).toInt(),
-        ((hex shr 8) and 255).toInt(),
-        (hex and 255).toInt()
+    private fun rgb(hex:Int)=hex or 0xff000000.toInt()
+    private fun palette(id:String,label:String,dark:Int,surface:Int,accent:Int,secondary:Int,raised:Int)=Palette(
+        id,label,rgb(dark),rgb(accent),rgb(0xE8F2F5),rgb(surface),rgb(0x9DB5BF),
+        rgb(surface),rgb(raised),rgb(secondary),rgb(dark),rgb(accent)
     )
-    private fun palette(id:String,label:String,accent:Long)=Palette(id,label,
-        rgb(0x071525),rgb(accent),rgb(0xE0F3FA),rgb(0x112B3D),rgb(0x66899D),
-        rgb(0x0B2032),rgb(0x163B4D),rgb(0x82BFCD),rgb(0x0E2A3E),rgb(accent))
-
-    val military=palette("MILITARY","Military",0x5ADDE9)
-    val explorer=palette("EXPLORER","Explorer",0x72D9C7)
-    val civil=palette("CIVIL","Civil",0x9DDCEE)
-    val viceCity=palette("VICE_CITY","Vice City",0xA1BEF5)
-    private val all=listOf(military,explorer,civil,viceCity)
-    var current:Palette=military
+    val expedition=palette("EXPEDITION","Expedition",0x071918,0x10241F,0xF4C66D,0xA5D86C,0x23362B)
+    val viceCity=palette("VICE_CITY","Vice City",0x081725,0x0B1924,0x4DEEFF,0xEE80CD,0x163650)
+    var current=expedition
         private set
-    fun byId(id:String?):Palette=all.firstOrNull{it.id==id}?:military
+
+    fun canonicalId(id:String?):String = when(id?.trim()?.uppercase()) {
+        "VICE_CITY","VICE CITY","VICE","CIVIL","ADVENTURE","URBAN" -> "VICE_CITY"
+        else -> "EXPEDITION"
+    }
+
+    fun byId(id:String?):Palette=if(canonicalId(id)=="VICE_CITY")viceCity else expedition
+
     fun select(context:Context,id:String) {
-        val palette=byId(id)
-        current=palette
+        current=byId(id)
         context.getSharedPreferences("terra_ui_theme",Context.MODE_PRIVATE)
-            .edit().putString("selected",palette.id).apply()
+            .edit().putString("selected",current.id).apply()
     }
+
     fun load(context:Context) {
-        current=byId(context.getSharedPreferences("terra_ui_theme",Context.MODE_PRIVATE)
-            .getString("selected","MILITARY"))
+        val prefs=context.getSharedPreferences("terra_ui_theme",Context.MODE_PRIVATE)
+        val saved=prefs.getString("selected",null)
+        current=byId(saved)
+        if(saved!=current.id)prefs.edit().putString("selected",current.id).apply()
     }
-    fun all():List<Palette> =all
+
+    fun all()=listOf(viceCity,expedition)
 }
