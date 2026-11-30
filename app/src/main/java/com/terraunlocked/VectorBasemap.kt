@@ -213,6 +213,7 @@ internal class VectorBasemap(
             if(loaded.getLayer("building")!=null)loaded.addLayerBelow(streets,"building")
             else loaded.addLayer(streets)
             addTerrainRelief(loaded)
+            addCoastalShading(loaded)
             addPoiLabels(loaded)
             style = loaded
             applyPalette(loaded)
@@ -228,6 +229,21 @@ internal class VectorBasemap(
         }
         style.addSource(RasterDemSource("terra-elevation",tiles,256))
         style.addLayerBelow(HillshadeLayer("terra-relief","terra-elevation").apply {minZoom=8f},water.id)
+    }
+
+    private fun addCoastalShading(style:Style) {
+        val water=style.layers.filterIsInstance<FillLayer>().firstOrNull {it.sourceLayer=="water"} ?: return
+        val coast=LineLayer("terra-water-edge","openmaptiles").withSourceLayer("water")
+            .withFilter(Expression.raw("""["==",["get","class"],"ocean"]"""))
+            .withProperties(lineBlur(4f),lineWidth(9f))
+            .apply {minZoom=12f}
+        style.addLayerAbove(coast,water.id)
+        val sand=style.getLayer("landcover_sand") ?: return
+        val beach=LineLayer("terra-sand-edge","openmaptiles").withSourceLayer("landcover")
+            .withFilter(Expression.raw("""["==",["get","class"],"sand"]"""))
+            .withProperties(lineBlur(3.5f),lineWidth(5f))
+            .apply {minZoom=14f}
+        style.addLayerAbove(beach,sand.id)
     }
 
     private fun addPoiLabels(style: Style) {
@@ -298,6 +314,12 @@ internal class VectorBasemap(
                 is LineLayer -> when {
                     layer.id=="terra-warm-street-lights" ->
                         layer.setProperties(visibility(if(night)Property.VISIBLE else Property.NONE))
+                    layer.id=="terra-water-edge" -> layer.setProperties(
+                        lineColor(androidx.core.graphics.ColorUtils.blendARGB(palette.water,0xff92eee2.toInt(),.55f)),
+                        lineOpacity(if(night).24f else .38f))
+                    layer.id=="terra-sand-edge" -> layer.setProperties(
+                        lineColor(androidx.core.graphics.ColorUtils.blendARGB(palette.sand,0xffffe8b8.toInt(),.6f)),
+                        lineOpacity(if(night).25f else .42f))
                     layer.id.startsWith("waterway") -> layer.setProperties(lineColor(palette.water))
                     layer.id == "park_outline" -> layer.setProperties(lineColor(palette.green))
                     layer.id == "highway_path" || layer.id.contains("path_pedestrian") ->

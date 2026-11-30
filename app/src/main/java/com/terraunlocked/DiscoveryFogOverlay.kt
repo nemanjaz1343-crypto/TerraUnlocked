@@ -371,7 +371,7 @@ class DiscoveryFogOverlay(
         val dy=((ca*h+sa*w-h)*.5f).coerceAtLeast(0f)+8f
         val extent=android.graphics.RectF(-dx,-dy,w+dx,h+dy)
         if(mapView is FreeRotationMapView && mapView.hasPitch)extent.union(android.graphics.RectF(canvas.clipBounds))
-        fogPaint.alpha=(opacity.coerceIn(0,255)*.36f).toInt()
+        fogPaint.alpha=MistPolicy.alpha(opacity)
         maskPaint.alpha=fogPaint.alpha
         val fog=organicMask
         val shader=fogShader
@@ -434,7 +434,7 @@ class DiscoveryFogOverlay(
             scheduleRaster(45L)
         }
         val bounds=cachedBounds(mapView)
-        if(fogVisible) {
+        if(fogVisible && opacity>0) {
             // During a pen gesture the brush owns one cached fog bitmap and
             // updates only the small feathered circle under the finger.
             // This replaces full-screen per-frame saveLayer + all-point path
