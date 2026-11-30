@@ -23,8 +23,8 @@ jobs:
           apk=TerraUnlocked-v0.5.21.apk
           target=main
           digest=68e842fca7561621cbc27ca824267a7a02fbc7d451f02e38c520794ea9c5178a
-          api="https://api.github.com/repos/$GH_REPO/releases/latest"
-          latest=$(curl -fLsS "$api" | jq -r '.tag_name')
+          api="repos/$GH_REPO/releases/latest"
+          latest=$(gh api "$api" | jq -r '.tag_name')
           [[ "$latest" == v0.5.20 || "$latest" == "$tag" ]]
           cd "$RUNNER_TEMP"
           gh run download 46467394880 --name terra-verified-signed-candidate
@@ -44,7 +44,7 @@ jobs:
           cmp "$apk" "draft-verification/$apk"
           gh release edit "$tag" --draft=false --latest
           for attempt in {1..12}; do
-            curl -fLsS -H 'Cache-Control: no-cache' "$api" > latest.json
+            gh api "$api" > latest.json
             [[ "$(jq -r '.tag_name' latest.json)" == "$tag" ]] && break
             sleep 5
           done
