@@ -107,7 +107,6 @@ class DiscoveryFogOverlay(
     private val fogIntersection=android.graphics.RectF()
     private val fogBounds=android.graphics.RectF()
     private val fogClip=android.graphics.Rect()
-    private val fogEdgePaint=Paint()
     private val boundProjection=Point()
     internal var benchmarkLegacyFogClip=false
     private var lastPanElapsed=0L
@@ -395,32 +394,23 @@ class DiscoveryFogOverlay(
             scheduleRaster(20L)
             return
         }
-        val inside=fogIntersection.apply {set(extent)}
-        if(!inside.intersect(bounds)) {
-            canvas.drawRect(extent,fogPaint)
-            scheduleRaster(20L)
-            return
-        }
-        // CLAMP on a transparent/revealed edge creates long radial streaks
-        // when zooming out. Paint unknown outside the raster independently.
-        if(benchmarkLegacyFogClip) {
+        // FogRasterizer makes the outer texels fully opaque. CLAMP now
+        // supplies identical fog outside the bitmap, with no seam between
+        // separately transformed rectangles during a fast zoom or rotation.
+        val area=if(benchmarkLegacyFogClip) {
             val save=canvas.save()
             canvas.clipOutRect(bounds)
             canvas.drawRect(extent,fogPaint)
             canvas.restoreToCount(save)
-        } else if(inside!=extent) {
-            fogEdgePaint.color=fogPaint.color
-            FogComposite.drawOutside(canvas,extent,inside,fogEdgePaint)
-        }
-        // Share a hard seam with the complementary rectangles. Filtering
-        // remains enabled on the mask, so the reveal edge stays feathered.
-        maskPaint.isAntiAlias=benchmarkLegacyFogClip || inside==extent
-        shaderMatrix.setScale(bounds.width()/fog.width,
-            bounds.height()/fog.height)
+            fogIntersection.set(extent)
+            if(!fogIntersection.intersect(bounds))return
+            fogIntersection
+        } else extent
+        shaderMatrix.setScale(bounds.width()/fog.width,bounds.height()/fog.height)
         shaderMatrix.postTranslate(bounds.left,bounds.top)
         shader.setLocalMatrix(shaderMatrix)
         maskPaint.shader=shader
-        canvas.drawRect(inside,maskPaint)
+        canvas.drawRect(area,maskPaint)
         maskPaint.shader=null
     }
 

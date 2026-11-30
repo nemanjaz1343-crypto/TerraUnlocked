@@ -25,7 +25,7 @@ class BetaUpgradeInstrumentedTest {
 
     @Test fun seedPreviousRelease() {
         requireUpgradeRun()
-        assertEquals("0.5.17",context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertEquals(arguments.getString("previousVersion"),context.packageManager.getPackageInfo(context.packageName,0).versionName)
         assertTrue(DiscoveryStore(context).load().isEmpty())
         DiscoveryStore(context).add(fix)
         FieldNotes(context).save(listOf(note))
@@ -53,7 +53,7 @@ class BetaUpgradeInstrumentedTest {
 
     @Test fun prepareBaselineMap() {
         requireUpgradeRun()
-        assertEquals("0.5.17",context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertEquals(arguments.getString("previousVersion"),context.packageManager.getPackageInfo(context.packageName,0).versionName)
         prepareViewport()
     }
 
@@ -74,7 +74,7 @@ class BetaUpgradeInstrumentedTest {
 
     @Test fun verifyOnDiskBeforeUpgrade() {
         requireUpgradeRun()
-        assertEquals("0.5.17",context.packageManager.getPackageInfo(context.packageName,0).versionName)
+        assertEquals(arguments.getString("previousVersion"),context.packageManager.getPackageInfo(context.packageName,0).versionName)
         assertProfile()
         val raw=context.getSharedPreferences("terra_global_objectives_v1",Context.MODE_PRIVATE)
             .getString("pinned","").orEmpty()

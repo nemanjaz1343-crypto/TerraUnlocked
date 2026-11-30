@@ -59,6 +59,23 @@ class MainActivity : Activity(), SensorEventListener {
     private var mapSourceIndex = 0
     private var basemapLabels = BasemapLabels.PUBLIC
     private var buildingTransparency = 0
+    private var interfaceTransparency = 0
+    private val mapChrome = mutableListOf<View>()
+    private var mapControlsHidden = false
+    private var mapControlsToggle:Button? = null
+
+    private fun updateMapChrome() {
+        val opacity=1f-interfaceTransparency/100f
+        mapChrome.forEach {
+            it.alpha=opacity
+            it.visibility=if(mapControlsHidden)View.GONE else View.VISIBLE
+        }
+        mapControlsToggle?.apply {
+            text=if(mapControlsHidden)"⌄" else "⌃"
+            contentDescription=if(mapControlsHidden)"Show map controls" else "Hide map controls"
+            background=KitChrome.capsule(ExpeditionThemes.current,false,dp(9).toFloat())
+        }
+    }
     private lateinit var compassView: TextView
     private lateinit var weatherView: TextView
     private var weatherLastFetch=0L
@@ -661,6 +678,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         refresh()
+        if(category=="FOOTPATHS")updateVectorBasemap()
         if(category=="GRID")tacticalGrid?.visibility=if(show)View.VISIBLE else View.GONE
         if(category=="DINING" && show)scheduleGlobalObjectiveRefresh(0L)
         if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
@@ -680,7 +698,7 @@ class MainActivity : Activity(), SensorEventListener {
                 setStroke(uiStroke(),subtleOutline(Color.rgb(189,156,92)))
             }
         }
-        panel.addView(label("◈  MAP / OVERLAY FILTERS",15,sand).apply{
+        panel.addView(label("Map Layers",15,sand).apply{
             setTypeface(Typeface.SERIF,Typeface.BOLD)
         },LinearLayout.LayoutParams(-1,dp(33)))
         panel.addView(label("Choose what appears on your map",10,sage),
@@ -717,7 +735,7 @@ class MainActivity : Activity(), SensorEventListener {
                 "METRO" to "Ⓜ  METRO",
                 "TAXI" to "▣  TAXI (${taxiStands.size})"),
             "TRAILS" to listOf(
-                "ESTIMATES" to "⌁  PATH ESTIMATES"),
+                "FOOTPATHS" to "Dotted paths", "ESTIMATES" to "⌁  PATH ESTIMATES"),
             "PERSONAL" to listOf(
                 "ANCHORS" to "⌖  HOME / WORK",
                 "JOURNAL" to "▤  MY PINS")
@@ -1500,7 +1518,7 @@ class MainActivity : Activity(), SensorEventListener {
         malls.addAll(mallStore.load())
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
-            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","GRID"))
+            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","FOOTPATHS","GRID"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
             layerFilters["DINING"]=prefs.getBoolean("DINING",prefs.getBoolean("FOOD_PREMIUM",true))
         }
@@ -1532,6 +1550,7 @@ class MainActivity : Activity(), SensorEventListener {
             }}
         ).also {
             if(cachedTemperature!=Int.MIN_VALUE)it.temperature=cachedTemperature
+            mapChrome.add(it)
             root.addView(it,LinearLayout.LayoutParams(-1,dp(58)))
         }
         // The status text remains available to services; no extra row obscures the map.
@@ -1549,6 +1568,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         statusRow.addView(status,LinearLayout.LayoutParams(0,dp(23),1f))
         statusRow.addView(action("▤ LAYERS").apply{
+            contentDescription="Map Layers"
             textSize=10f
             setTextColor(sand)
             background=GradientDrawable().apply{
@@ -1559,6 +1579,7 @@ class MainActivity : Activity(), SensorEventListener {
         },LinearLayout.LayoutParams(dp(84),dp(22)).apply{
             setMargins(dp(2),0,dp(8),0)
         })
+        mapChrome.add(statusRow)
         root.addView(statusRow,LinearLayout.LayoutParams(-1,dp(23)))
         map = FreeRotationMapView(this,
             canRotate={mapRotationMode==MapRotationMode.FREE && mode=="VIEW"},
@@ -2487,7 +2508,11 @@ class MainActivity : Activity(), SensorEventListener {
         // Last drawing layer: user location stays above all other markers.
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
-                if(!shadow)fogOverlay.drawCurrentPosition(canvas,mapView)
+                if(!shadow) {
+                    val camera=vectorBasemap?.hologramCamera()
+                    if(camera==null || camera.pitch<8.0)fogOverlay.drawCurrentPosition(canvas,mapView)
+                    buildingHologram?.updateUserPosition(fogOverlay.currentPosition)
+                }
             }
         })
         // The highest-priority tap listener handles temporary map workflows
@@ -2580,6 +2605,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
         val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        interfaceTransparency=displayPrefs.getInt("interface_transparency",0).coerceIn(0,75)
         buildingTransparency=displayPrefs.getInt("building_transparency",0).coerceIn(0,100)
         tiltedMap=displayPrefs.getBoolean("tilted_map",true)
         freePitch=displayPrefs.getFloat("last_pitch",48f).toDouble()
@@ -2598,34 +2624,30 @@ class MainActivity : Activity(), SensorEventListener {
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
             visibility=View.GONE
-            setPadding(dp(8),0,dp(4),0)
-            background=GradientDrawable().apply {
-                cornerRadius=dp(9).toFloat()
-                setColor(Color.argb(239,23,34,27))
-                setStroke(uiStroke(),subtleOutline(Color.rgb(218,181,113)))
-            }
+            setPadding(dp(10),dp(4),dp(4),dp(4))
+            background=KitChrome.capsule(ExpeditionThemes.current,false,dp(9).toFloat())
         }
         rulerBar=measureBar
-        val rulerText=label("Tap the starting point",11,sand).apply{
-            isSingleLine=true
+        val rulerText=label("Tap the starting point",13,sand).apply{
+            maxLines=2
             ellipsize=android.text.TextUtils.TruncateAt.END
         }
         rulerCaption=rulerText
         measureBar.addView(rulerText,LinearLayout.LayoutParams(0,-2,1f))
-        measureBar.addView(action("CLEAR").apply{
-            textSize=10f
+        measureBar.addView(action("Clear").apply{
+            textSize=12f
             setOnClickListener {
                 measurePoints.clear()
                 updateRulerCaption()
                 refresh()
             }
-        },LinearLayout.LayoutParams(dp(55),dp(36)).apply{rightMargin=dp(5)})
-        measureBar.addView(action("× EXIT").apply{
-            textSize=10f
+        },LinearLayout.LayoutParams(dp(56),dp(44)).apply{rightMargin=dp(5)})
+        measureBar.addView(action("Done").apply{
+            textSize=12f
             setOnClickListener{toggleRuler(false)}
-        },LinearLayout.LayoutParams(dp(60),dp(36)))
-        mapArea.addView(measureBar,FrameLayout.LayoutParams(-1,dp(47),Gravity.TOP).apply{
-            setMargins(dp(8),dp(7),dp(8),0)
+        },LinearLayout.LayoutParams(dp(60),dp(44)))
+        mapArea.addView(measureBar,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{
+            setMargins(dp(8),dp(58),dp(8),0)
         })
         confirmButton=action("CONFIRM PATH").apply {
             visibility=View.GONE
@@ -2849,6 +2871,18 @@ class MainActivity : Activity(), SensorEventListener {
         styleCameraButtons()
         mapArea.addView(cameraControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)
             .apply {topMargin=dp(8);rightMargin=dp(8)})
+        mapChrome.addAll(listOf(headingToggle,cameraControls,journalDrawer))
+        mapControlsToggle=action("⌃").apply {
+            textSize=18f
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                mapControlsHidden=!mapControlsHidden
+                updateMapChrome()
+            }
+        }.also {
+            mapArea.addView(it,FrameLayout.LayoutParams(dp(44),dp(44),
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {topMargin=dp(8)})
+        }
         updateHeadingLockUi()
         root.addView(mapArea,LinearLayout.LayoutParams(-1,0,1f))
         // Hidden adapter buttons preserve existing activity actions; visual chrome is Canvas based.
@@ -2941,7 +2975,9 @@ class MainActivity : Activity(), SensorEventListener {
             },LinearLayout.LayoutParams(0,-1,1f))
         }
         accessibleBottom.addView(semanticBar,FrameLayout.LayoutParams(-1,-1))
-        root.addView(accessibleBottom,LinearLayout.LayoutParams(-1,dp(64)))
+        mapChrome.add(accessibleBottom)
+        root.addView(accessibleBottom,LinearLayout.LayoutParams(-1,dp(48)))
+        updateMapChrome()
         setContentView(root)
         if(metroStations.isEmpty())handler.post{refreshMetro()}
         handler.postDelayed({maybeRecoverPaths()},12000L)
@@ -4753,25 +4789,31 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showExpeditionJournal() {
         notes.clear();notes.addAll(fieldNotes.load())
-        val ink=sand
-        val sepia=sage
+        val theme=ExpeditionThemes.current
+        val ink=theme.light
+        val sepia=theme.secondary
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(16),dp(16),dp(16),dp(16))
-            background=tacticalPanel()
+            background=KitChrome.capsule(theme,false,dp(14).toFloat())
         }
-        panel.addView(label(terms.journal,16,ink).apply {
-            setTypeface(Typeface.SERIF,Typeface.BOLD)
+        panel.addView(label(terms.journal,21,ink).apply {
+            setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL),Typeface.NORMAL)
         })
-        panel.addView(label("${notes.size} PLACES / ${notes.count{it.visits.isNotEmpty()}} REVISITED",11,sepia))
         val search=EditText(this).apply {
             hint="Search my places";setSingleLine(true);textSize=14f
             setTextColor(ink);setHintTextColor(sepia)
+            setPadding(dp(12),dp(9),dp(12),dp(9))
+            background=KitChrome.capsule(theme,false,dp(9).toFloat())
         }
-        panel.addView(search)
+        panel.addView(search,LinearLayout.LayoutParams(-1,-2).apply {setMargins(0,dp(8),0,dp(10))})
         val list=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
-        panel.addView(android.widget.ScrollView(this).apply {addView(list)},LinearLayout.LayoutParams(-1,dp(350)))
-        val dialog=android.app.AlertDialog.Builder(this).setView(panel).setNegativeButton("CLOSE",null).create()
+        panel.addView(android.widget.ScrollView(this).apply {addView(list)},LinearLayout.LayoutParams(-1,minOf(dp(350),(map.height*.48f).toInt().coerceAtLeast(dp(96)))))
+        val dialog=android.app.AlertDialog.Builder(this).setView(panel).create()
+        panel.addView(action("Close").apply {
+            applyExpeditionStyle(this)
+            setOnClickListener {dialog.dismiss()}
+        },LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(8)})
         fun populate(query:String) {
             list.removeAllViews()
             val entries=notes.filter{it.title.contains(query,true)||it.body.contains(query,true)}
@@ -4783,7 +4825,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val card=LinearLayout(this).apply {
                     orientation=LinearLayout.VERTICAL
                     setPadding(dp(10),dp(8),dp(10),dp(8))
-                    background=tacticalPanel()
+                    background=KitChrome.capsule(theme,false,dp(9).toFloat())
                 }
                 val contents=LinearLayout(this).apply{
                     orientation=LinearLayout.HORIZONTAL
@@ -4792,7 +4834,7 @@ class MainActivity : Activity(), SensorEventListener {
                 photoFiles(entry).firstOrNull()?.let{filename->
                     contents.addView(android.widget.ImageView(this).apply{
                         scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
-                        setImageBitmap(loadOrientedPhoto(File(filesDir,filename),180))
+                        setImageBitmap(runCatching {loadOrientedPhoto(File(filesDir,filename),180)}.getOrNull())
                     },LinearLayout.LayoutParams(dp(62),dp(62)).apply{rightMargin=dp(9)})
                 }
                 val summary=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -4800,7 +4842,7 @@ class MainActivity : Activity(), SensorEventListener {
                     maxLines=2
                     ellipsize=android.text.TextUtils.TruncateAt.END
                 })
-                summary.addView(label("$date / ${entry.visits.size} VISITS / $photos PHOTOS",11,sepia))
+                summary.addView(label("$date · ${entry.visits.size} visits · $photos photos",11,sepia))
                 if(entry.body.isNotBlank()&&entry.kind!="VOICE"&&entry.kind!="PHOTO")
                     summary.addView(label(entry.body.take(100),12,ink))
                 contents.addView(summary,LinearLayout.LayoutParams(0,-2,1f))
@@ -6069,7 +6111,10 @@ class MainActivity : Activity(), SensorEventListener {
         0f,0f,0f,1f,0f))
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
+        vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
+        vectorBasemap?.setNightLighting(NightLighting.read(
+            getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)),fogEnabled)
     }
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
@@ -6548,7 +6593,7 @@ class MainActivity : Activity(), SensorEventListener {
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
                     "CITY PULSE" to {toggleAtmosphereOption("city_pulse")},
                     "FOG  ${if(fogEnabled) "ON" else "OFF"}" to {
-                        fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;refresh()
+                        fogEnabled=!fogEnabled;fogOverlay.fogVisible=fogEnabled;updateVectorBasemap();refresh()
                     },
                     "MARKERS  ${if(fogOverlay.showCheckpoints) "ON" else "OFF"}" to {
                         fogOverlay.showCheckpoints=!fogOverlay.showCheckpoints;refresh()
@@ -6611,6 +6656,54 @@ class MainActivity : Activity(), SensorEventListener {
                 optionGrid.addView(row)
             }
             if(tab=="DISPLAY") {
+                val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                optionGrid.addView(label("Night lighting",15,sand))
+                optionGrid.addView(label("Night only. Water lights are decorative and show no live vessel positions.",12,sage))
+                val lighting=NightLighting.read(displayPrefs)
+                val children=mutableListOf<android.widget.Switch>()
+                fun nightSwitch(title:String,key:String,checked:Boolean,available:Boolean=true)=
+                    android.widget.Switch(this).apply {
+                        text=title
+                        setTextColor(sand)
+                        minHeight=dp(46)
+                        isChecked=checked
+                        isEnabled=available
+                        setOnCheckedChangeListener {_,value->
+                            displayPrefs.edit().putBoolean(key,value).apply()
+                            updateVectorBasemap()
+                            if(key==NightLighting.MASTER)children.forEachIndexed {index,switch->
+                                switch.isEnabled=value && (index!=0 || NightLighting.WINDOWS_SUPPORTED)
+                            }
+                        }
+                    }
+                optionGrid.addView(nightSwitch("Night ambient lights",NightLighting.MASTER,lighting.master))
+                listOf(
+                    Triple("Building windows (unavailable)",NightLighting.WINDOWS,lighting.windows),
+                    Triple("Decorative water lights",NightLighting.WATER,lighting.water),
+                    Triple("Street accents",NightLighting.STREETS,lighting.streets)
+                ).forEachIndexed {index,(title,key,checked)->
+                    val control=nightSwitch(title,key,checked,lighting.master && (index!=0 || NightLighting.WINDOWS_SUPPORTED))
+                    children.add(control)
+                    optionGrid.addView(control)
+                }
+                val interfaceLabel=label("Interface transparency · $interfaceTransparency%",12,sand)
+                optionGrid.addView(interfaceLabel)
+                optionGrid.addView(SeekBar(this).apply {
+                    max=75
+                    progress=interfaceTransparency
+                    contentDescription="Interface transparency"
+                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean) {
+                            if(!fromUser)return
+                            interfaceTransparency=value
+                            interfaceLabel.text="Interface transparency · $value%"
+                            updateMapChrome()
+                            displayPrefs.edit().putInt("interface_transparency",value).apply()
+                        }
+                        override fun onStartTrackingTouch(bar:SeekBar?) {}
+                        override fun onStopTrackingTouch(bar:SeekBar?) {}
+                    })
+                },LinearLayout.LayoutParams(-1,dp(48)))
                 val strengthLabel=label("",12,sand)
                 fun showStrength(value:Int) {
                     strengthLabel.text="FOG INTENSITY  "+String.format(java.util.Locale.US,"%.2f",value/100.0)
@@ -7398,8 +7491,12 @@ class MainActivity : Activity(), SensorEventListener {
     }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if(hologramCard!=null)closeHologramCard()
-        else super.onBackPressed()
+        if(measure)toggleRuler(false)
+        else if(hologramCard!=null)closeHologramCard()
+        else if(mapControlsHidden) {
+            mapControlsHidden=false
+            updateMapChrome()
+        } else super.onBackPressed()
     }
 
     override fun onPause() {

@@ -3,6 +3,8 @@ package com.terraunlocked
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -87,7 +89,7 @@ internal class BuildingHologramView(
         publishedTheme=theme
         publishedOpacity=opacity
         publishedScale=scale
-        if(current!=null || previous!=null || markers.isNotEmpty() || events.isNotEmpty())invalidate()
+        if(current!=null || previous!=null || markers.isNotEmpty() || events.isNotEmpty() || userPosition!=null)invalidate()
     }
 
     fun updateMarkers(value:List<FloatingObjective>) {
@@ -101,6 +103,53 @@ internal class BuildingHologramView(
     fun hitMarker(x:Float,y:Float):ReconObjective? =
         markerHits.minByOrNull {hypot(x-it.point.x,y-it.point.y)}
             ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(24f)}?.marker?.objective
+    private var userPosition:GeoPoint?=null
+    private val userBeamPaint=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val userBeamShape=Path()
+    private val userBeamShader=LinearGradient(0f,0f,0f,1f,
+        intArrayOf(0x00FF6649,0x76FF6649,0xDFFF9374.toInt()),
+        floatArrayOf(0f,.46f,1f),Shader.TileMode.CLAMP)
+    private val userBeamMatrix=android.graphics.Matrix()
+
+    fun updateUserPosition(position:GeoPoint?) {
+        if(userPosition==position)return
+        userPosition=position?.let {GeoPoint(it.latitude,it.longitude)}
+        invalidate()
+    }
+
+    private fun drawUserBeam(canvas:Canvas,camera:HologramCamera) {
+        val position=userPosition ?: return
+        if(camera.pitch<8.0)return
+        val ground=camera.project(position.latitude,position.longitude,0.0) ?: return
+        if(!inViewport(ground,dp(28f)))return
+        val nominalHeight=75.0*camera.extrusionScale
+        val tip=camera.project(position.latitude,position.longitude,nominalHeight)
+            ?: camera.project(position.latitude,position.longitude,nominalHeight*.25) ?: ground
+        val rise=ground.y-tip.y
+        if(rise>=dp(5f)) {
+            val top=tip.y.coerceAtLeast(-dp(24f))
+            val x=ground.x+(tip.x-ground.x)*(ground.y-top)/rise
+            userBeamMatrix.setScale(1f,ground.y-top)
+            userBeamMatrix.postTranslate(0f,top)
+            userBeamShader.setLocalMatrix(userBeamMatrix)
+            userBeamPaint.shader=userBeamShader
+            userBeamShape.rewind()
+            userBeamShape.moveTo(x-dp(3f),top)
+            userBeamShape.lineTo(x+dp(3f),top)
+            userBeamShape.lineTo(ground.x+dp(6f),ground.y)
+            userBeamShape.lineTo(ground.x-dp(6f),ground.y)
+            userBeamShape.close()
+            canvas.drawPath(userBeamShape,userBeamPaint)
+            userBeamPaint.shader=null
+        }
+        userBeamPaint.color=0x64FF694E
+        canvas.drawOval(ground.x-dp(10f),ground.y-dp(5f),ground.x+dp(10f),ground.y+dp(5f),userBeamPaint)
+        userBeamPaint.color=0xFFFF775E.toInt()
+        canvas.drawCircle(ground.x,ground.y,dp(4.5f),userBeamPaint)
+        userBeamPaint.color=0xFFFFD1C0.toInt()
+        canvas.drawCircle(ground.x,ground.y,dp(1.7f),userBeamPaint)
+    }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -192,6 +241,7 @@ internal class BuildingHologramView(
             markerLayoutDirty=true
             eventLayoutDirty=true
         }
+        drawUserBeam(canvas,camera)
         if(current==null || !benchmarkDrawSelection)card?.visibility=INVISIBLE
         if(!benchmarkDrawSelection)return
         if(!animate)previous=null
