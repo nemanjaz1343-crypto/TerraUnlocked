@@ -255,9 +255,9 @@ class TrackingService:Service(),SensorEventListener {
             diagnostics.record(loc,age,0.0,0.0,0,"AUTO/NETWORK",
                 "ESTIMATE","NETWORK_PREVIEW_ONLY")
         }
-        if(NetworkEstimatePolicy.showEstimate(
+        if(NetworkEstimatePolicy.showIndoorPreview(
                 loc.accuracy,age,now-lastVerifiedFixElapsed) &&
-            System.currentTimeMillis()-lastBroadcast>=12000L) {
+            System.currentTimeMillis()-lastBroadcast>=4000L) {
             lastBroadcast=System.currentTimeMillis()
             broadcastFix(loc,false,ecoMode,weak=true,source="NETWORK")
         }
@@ -439,7 +439,8 @@ class TrackingService:Service(),SensorEventListener {
                 if(prev!=null && seconds>45.0)previous=null
                 // Report the uncertainty without recording inaccurate exploration.
                 val now=System.currentTimeMillis()
-                if(now-lastBroadcast>12000L && loc.accuracy<=120f) {
+                if(!jump && now-lastBroadcast>4000L &&
+                    loc.accuracy>0f && loc.accuracy<=GpsDisplayPolicy.PREVIEW_MAX_ACCURACY) {
                     lastBroadcast=now
                     broadcastFix(loc,false,ecoMode,weak=true,sampleTime=now,source=source)
                 }

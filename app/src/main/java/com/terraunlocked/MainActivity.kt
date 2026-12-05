@@ -315,9 +315,6 @@ class MainActivity : Activity(), SensorEventListener {
         if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
         else if(hologramSelection?.id==hit.id && hologramCard!=null) {
             if(compactHologram)expandObjective(hit) else closeHologramCard(false)
-        } else if(KitObjectiveCategory.of(hit) in setOf("beach","park")) {
-            showObjective(hit)
-            expandObjective(hit)
         } else showObjective(hit)
         return true
     }
@@ -1053,16 +1050,39 @@ class MainActivity : Activity(), SensorEventListener {
     private var lastTrackTapElapsed=0L
     private val gpsStatusTick=object:Runnable {
         override fun run() {
+            if(::fogOverlay.isInitialized && fogOverlay.previewTime>0L && fogOverlay.livePreview()==null) {
+                fogOverlay.clearPreview();refresh()
+                if(status.text.startsWith("APPROXIMATE"))status.text=if(lastKnownFixTime>0L)lastKnownLabel()+" / NO FRESH FIX" else "GPS / NO FRESH FIX"
+            }
             if(tracking && !TrackingService.resting &&
                 lastVerifiedGpsElapsed>0L &&
                 android.os.SystemClock.elapsedRealtime()-lastVerifiedGpsElapsed>45000L) {
-                status.text="GPS SIGNAL WEAK / NO FRESH VERIFIED POSITION / CHECK OPEN SKY"
-                expeditionBottom?.gpsSearching=true
+                if(fogOverlay.livePreview()==null)status.text="GPS SIGNAL WEAK / NO FRESH VERIFIED POSITION / CHECK OPEN SKY"
+                expeditionBottom?.gpsSearching=fogOverlay.livePreview()==null
             }
             handler.postDelayed(this,15000L)
         }
     }
     private var lastKnownFixTime=0L
+    private var lastPreviewCenterElapsed=0L
+    private fun showPositionPreview(point:GeoPoint,accuracy:Float,fixTime:Long,recenter:Boolean):Boolean {
+        val now=System.currentTimeMillis()
+        if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude) ||
+            !GpsDisplayPolicy.previewAccepts(accuracy,fixTime,now,lastKnownFixTime) ||
+            !GpsDisplayPolicy.preferPreview(accuracy,fixTime,fogOverlay.previewAccuracy,fogOverlay.previewTime,now))return false
+        fogOverlay.previewPosition=point;fogOverlay.previewAccuracy=accuracy;fogOverlay.previewTime=fixTime
+        if(recenter && followUser && !MapTouchPolicy.drawsWithRawTouch(mode)) {
+            val elapsed=android.os.SystemClock.elapsedRealtime()
+            val center=map.mapCenter
+            val distance=GlobalObjectivePolicy.distanceMetres(center.latitude,center.longitude,point.latitude,point.longitude)
+            if(elapsed-lastPreviewCenterElapsed>=8000L && (lastPreviewCenterElapsed==0L || distance>maxOf(40.0,accuracy.toDouble()))) {
+                lastPreviewCenterElapsed=elapsed
+                map.controller.setCenter(point)
+            }
+        }
+        refresh()
+        return true
+    }
     private fun restoreLastKnownFix():Boolean {
         if(!::fogOverlay.isInitialized)return false
         val prefs=getSharedPreferences("terra_last_fix",Context.MODE_PRIVATE)
@@ -1153,6 +1173,9 @@ class MainActivity : Activity(), SensorEventListener {
                 fogOverlay.currentPosition=point
                 fogOverlay.positionAccuracy=accuracy
                 lastKnownFixTime=fixTime
+                fogOverlay.clearPreview()
+            } else if(intent.getBooleanExtra("weak",false)) {
+                showPositionPreview(point,accuracy,fixTime,followUser)
             }
             if(followUser && !weak && mode=="VIEW") {
                 val viewCenter=map.mapCenter
@@ -1188,7 +1211,9 @@ class MainActivity : Activity(), SensorEventListener {
                 lastVerifiedGpsElapsed=android.os.SystemClock.elapsedRealtime()
                 expeditionBottom?.gpsSearching=false
             }
-            status.text=(if(weak)"GPS ESTIMATE" else
+            status.text=(if(weak) {
+                if(fogOverlay.livePreview()!=null)"APPROXIMATE / NO REVEAL" else "GPS ESTIMATE"
+            } else
                 if(intent.getBooleanExtra("eco",false))"GPS ECO" else "GPS VERIFIED")+
                 " / "+(intent.getStringExtra("motionProfile") ?: "WALK")+
                 " / "+(intent.getStringExtra("source") ?: "FUSED")+
@@ -2516,7 +2541,9 @@ class MainActivity : Activity(), SensorEventListener {
                 if(!shadow) {
                     val camera=vectorBasemap?.hologramCamera()
                     if(camera==null || camera.pitch<8.0)fogOverlay.drawCurrentPosition(canvas,mapView)
-                    buildingHologram?.updateUserPosition(fogOverlay.currentPosition)
+                    val preview=fogOverlay.livePreview()
+                    buildingHologram?.updateUserPosition(preview ?: fogOverlay.currentPosition,
+                        if(preview!=null)fogOverlay.previewAccuracy else 0f)
                 }
             }
         })
@@ -3043,14 +3070,22 @@ class MainActivity : Activity(), SensorEventListener {
             val age=System.currentTimeMillis()-lastKnownFixTime
             val fresh=lastKnownFixTime>0L && age in 0L..120000L
             val point=if(fresh)fogOverlay.currentPosition else null
-            if(point!=null) {
+            if(point!=null && age<=25000L) {
                 val next=LocateZoomPolicy.next(map.zoomLevelDouble,
                     map.maxZoomLevel.toDouble())
                 map.controller.setZoom(next)
                 map.controller.animateTo(point)
                 status.text="LOCATE / FOLLOW ACTIVE / ZOOM %.1f".format(
                     java.util.Locale.US,next)
-            } else locateOnce()
+            } else {
+                val approximate=fogOverlay.livePreview()
+                if(approximate!=null) {
+                    map.controller.animateTo(approximate)
+                    status.text="APPROXIMATE / ±${fogOverlay.previewAccuracy.toInt()}m / NO REVEAL"
+                }
+                if(!tracking)locateOnce()
+                else if(approximate==null && point!=null)map.controller.animateTo(point)
+            }
         }
         markButton.setOnClickListener {
             val opening=palette.visibility!=View.VISIBLE
@@ -5426,12 +5461,14 @@ class MainActivity : Activity(), SensorEventListener {
      */
     private var locateGeneration=0
     private var locateToken:com.google.android.gms.tasks.CancellationTokenSource?=null
+    private var locateBalancedToken:com.google.android.gms.tasks.CancellationTokenSource?=null
     private var locateSources:PlatformLocationSources?=null
     private var locateTimeout:Runnable?=null
 
     private fun cancelLocate() {
         locateGeneration++
         locateToken?.cancel();locateToken=null
+        locateBalancedToken?.cancel();locateBalancedToken=null
         locateSources?.stop();locateSources=null
         locateTimeout?.let{handler.removeCallbacks(it)}
         locateTimeout=null
@@ -5458,16 +5495,24 @@ class MainActivity : Activity(), SensorEventListener {
         }
         cancelLocate()
         val generation=locateGeneration
-        if(recenter)status.text="LOCATE / SEARCHING FOR POSITION"
-        fun accept(fix:android.location.Location?) {
+        if(recenter && fogOverlay.livePreview()==null)status.text="LOCATE / SEARCHING FOR POSITION"
+        fun accept(fix:android.location.Location?,source:String) {
             if(generation!=locateGeneration || !mapResumed || isFinishing || isDestroyed ||
                 fix==null || !fix.hasAccuracy())return
             val age=(android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1000000L
             val now=System.currentTimeMillis()
             val measuredAt=now-age.coerceIn(0L,120000L)
-            if(age !in 0L..25000L || !GpsDisplayPolicy.validCoordinate(fix.latitude,fix.longitude) ||
-                !GpsDisplayPolicy.accepts(false,fix.accuracy,measuredAt,now,lastKnownFixTime))return
+            if(age !in 0L..GpsDisplayPolicy.PREVIEW_MAX_AGE || !GpsDisplayPolicy.validCoordinate(fix.latitude,fix.longitude))return
+            // Wi-Fi/cell and balanced fused requests are ALWAYS preview-only.
+            val trusted=source in setOf("GNSS","FUSED_HIGH") &&
+                GpsDisplayPolicy.accepts(false,fix.accuracy,measuredAt,now,lastKnownFixTime)
+            if(!trusted) {
+                if(showPositionPreview(GeoPoint(fix.latitude,fix.longitude),fix.accuracy,measuredAt,recenter))
+                    if(!tracking)status.text="APPROXIMATE / ±${fogOverlay.previewAccuracy.toInt()}m / NO REVEAL"
+                return
+            }
             cancelLocate()
+            fogOverlay.clearPreview()
             val position=GeoPoint(fix.latitude,fix.longitude)
             fogOverlay.currentPosition=position
             fogOverlay.positionAccuracy=fix.accuracy
@@ -5488,19 +5533,27 @@ class MainActivity : Activity(), SensorEventListener {
         // Fused and direct GNSS run concurrently for a bounded foreground
         // acquisition. Network-only estimates must not unlock exploration.
         locateSources=PlatformLocationSources(this,{fix,source->
-            if(source=="GNSS")accept(fix)
+            accept(fix,source)
         },{})
         locateSources?.start()
         val token=com.google.android.gms.tasks.CancellationTokenSource()
         locateToken=token
         try {
             client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,token.token)
-                .addOnSuccessListener {fix->accept(fix)}
+                .addOnSuccessListener {fix->accept(fix,"FUSED_HIGH")}
+            val balanced=com.google.android.gms.tasks.CancellationTokenSource()
+            locateBalancedToken=balanced
+            client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY,balanced.token)
+                .addOnSuccessListener {fix->accept(fix,"FUSED_BALANCED")}
+            // Fresh cached network fixes can provide an immediate indoor hint.
+            client.lastLocation.addOnSuccessListener {fix->accept(fix,"CACHE")}
         } catch(_:SecurityException) {}
         locateTimeout=Runnable {
             if(generation==locateGeneration) {
                 cancelLocate()
-                if(recenter)status.text="LOCATE / NO PRECISE FIX / CHECK OPEN SKY"
+                if(recenter)status.text=if(fogOverlay.livePreview()!=null)
+                    "APPROXIMATE / ±${fogOverlay.previewAccuracy.toInt()}m / NO REVEAL"
+                    else "LOCATE / NO PRECISE FIX / CHECK OPEN SKY"
             }
         }.also {handler.postDelayed(it,25000L)}
     }

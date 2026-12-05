@@ -91,6 +91,7 @@ internal class BuildingHologramView(
         markerHits.minByOrNull {hypot(x-it.point.x,y-it.point.y)}
             ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(24f)}?.marker?.objective
     private var userPosition:GeoPoint?=null
+    private var approximateUserAccuracy=0f
     private val userBeamPaint=Paint(Paint.ANTI_ALIAS_FLAG)
     private val userBeamShape=Path()
     private val userBeamShader=LinearGradient(0f,0f,0f,1f,
@@ -98,8 +99,9 @@ internal class BuildingHologramView(
         floatArrayOf(0f,.46f,1f),Shader.TileMode.CLAMP)
     private val userBeamMatrix=android.graphics.Matrix()
 
-    fun updateUserPosition(position:GeoPoint?) {
-        if(userPosition==position)return
+    fun updateUserPosition(position:GeoPoint?,approximateAccuracy:Float=0f) {
+        if(userPosition==position && approximateUserAccuracy==approximateAccuracy)return
+        approximateUserAccuracy=approximateAccuracy
         userPosition=position?.let {GeoPoint(it.latitude,it.longitude)}
         invalidate()
     }
@@ -109,6 +111,29 @@ internal class BuildingHologramView(
         if(camera.pitch<8.0)return
         val ground=camera.project(position.latitude,position.longitude,0.0) ?: return
         if(!inViewport(ground,dp(28f)))return
+        if(approximateUserAccuracy>0f) {
+            val ring=Path()
+            var started=false
+            for(i in 0..48) {
+                val angle=2.0*Math.PI*i/48
+                val lat=position.latitude+approximateUserAccuracy*kotlin.math.sin(angle)/111320.0
+                val lon=position.longitude+approximateUserAccuracy*kotlin.math.cos(angle)/
+                    (111320.0*kotlin.math.cos(Math.toRadians(position.latitude)).coerceAtLeast(.01))
+                val p=camera.project(lat,lon,0.0) ?: continue
+                if(!started){ring.moveTo(p.x,p.y);started=true}else ring.lineTo(p.x,p.y)
+            }
+            if(started) {
+                ring.close()
+                val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=0x2846BDE7;style=Paint.Style.FILL}
+                canvas.drawPath(ring,ink)
+                ink.color=0xB946BDE7.toInt();ink.style=Paint.Style.STROKE;ink.strokeWidth=dp(1.5f)
+                ink.pathEffect=android.graphics.DashPathEffect(floatArrayOf(dp(4f),dp(3f)),0f)
+                canvas.drawPath(ring,ink)
+                ink.pathEffect=null;ink.style=Paint.Style.FILL
+                canvas.drawCircle(ground.x,ground.y,dp(4.5f),ink)
+            }
+            return
+        }
         val nominalHeight=75.0*camera.extrusionScale
         val tip=camera.project(position.latitude,position.longitude,nominalHeight)
             ?: camera.project(position.latitude,position.longitude,nominalHeight*.25) ?: ground

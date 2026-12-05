@@ -205,6 +205,11 @@ class BetaUpgradeInstrumentedTest {
                 val selected=type.getDeclaredMethod("selectTappedObjective",ReconObjective::class.java)
                     .apply {isAccessible=true}.invoke(activity,hotel)
                 assertEquals(true,selected)
+                assertTrue("First tap opens compact card",field("compactHologram").getBoolean(activity))
+                assertNull("First tap must not zoom",field("cameraBeforeCard").get(activity))
+                assertEquals(true,type.getDeclaredMethod("selectTappedObjective",ReconObjective::class.java)
+                    .apply {isAccessible=true}.invoke(activity,hotel))
+                assertFalse("Second tap opens full details",field("compactHologram").getBoolean(activity))
                 val beachCard=field("hologramCard").get(activity) as android.view.ViewGroup
                 val labels=mutableListOf<String>()
                 fun walk(view:android.view.View) {
