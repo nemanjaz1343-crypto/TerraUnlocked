@@ -4711,6 +4711,7 @@ class MainActivity : Activity(), SensorEventListener {
         right.addView(activityBlock)
         fun renderActivities(scan:PlaceActivities.Scan?,state:String) {
             activityBlock.removeAllViews()
+            activityBlock.addView(label("ACTIVITIES & FACILITIES",10,palette.accent).apply {setPadding(0,dp(4),0,dp(4))})
             fun addSection(title:String,ids:Set<String>) {
                 if(ids.isEmpty())return
                 activityBlock.addView(label(title,10,palette.muted).apply {setPadding(0,dp(5),0,dp(4))})
