@@ -43,6 +43,14 @@ class DiscoveryFogOverlay(
     var backtrack = false
     var currentPosition: GeoPoint? = null
     var positionAccuracy = 0f
+    // Memory-only display estimate, never used by discovery/check-in logic.
+    var previewPosition:GeoPoint?=null
+    var previewAccuracy=0f
+    var previewTime=0L
+    fun livePreview():GeoPoint?=previewPosition?.takeIf {
+        System.currentTimeMillis()-previewTime in 0L..GpsDisplayPolicy.PREVIEW_MAX_AGE
+    }
+    fun clearPreview(){previewPosition=null;previewAccuracy=0f;previewTime=0L}
     var northAzimuth = 0f
     private val pulsePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.STROKE}
     private val fogPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -550,6 +558,22 @@ class DiscoveryFogOverlay(
     }
     /** Called by the final map overlay so the user's marker always wins z-order. */
     fun drawCurrentPosition(canvas:Canvas,mapView:MapView) {
+        val estimate=livePreview()
+        if(estimate!=null) {
+            val p=toPoint(mapView,estimate.latitude,estimate.longitude)
+            val east=toPoint(mapView,estimate.latitude,estimate.longitude+
+                previewAccuracy/(111320.0*cos(Math.toRadians(estimate.latitude)).coerceAtLeast(.01)))
+            val r=kotlin.math.hypot((east.x-p.x).toDouble(),(east.y-p.y).toDouble()).toFloat()
+            val x=p.x.toFloat();val y=p.y.toFloat()
+            val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=0x2846BDE7;style=Paint.Style.FILL}
+            canvas.drawCircle(x,y,r,ink)
+            ink.color=0xB946BDE7.toInt();ink.style=Paint.Style.STROKE;ink.strokeWidth=2f
+            ink.pathEffect=android.graphics.DashPathEffect(floatArrayOf(6f,5f),0f)
+            canvas.drawCircle(x,y,r,ink)
+            ink.pathEffect=null;ink.style=Paint.Style.FILL
+            canvas.drawCircle(x,y,7f,ink)
+            return
+        }
         currentPosition?.let { loc ->
             val pixel=toPoint(mapView,loc.latitude,loc.longitude)
             val x=pixel.x.toFloat();val y=pixel.y.toFloat()
