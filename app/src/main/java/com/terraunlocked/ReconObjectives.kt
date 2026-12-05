@@ -2,7 +2,8 @@ package com.terraunlocked
 
 import android.content.Context
 
-data class ReconObjective(val id:String,val name:String,val category:String,val latitude:Double,val longitude:Double,val brief:String,val source:String)
+data class ReconObjective(val id:String,val name:String,val category:String,val latitude:Double,val longitude:Double,val brief:String,val source:String,
+    val beachAccess:String?=null,val amenities:Set<String> = emptySet())
 
 object ReconObjectives {
     // Curated Dubai destinations. Coordinates locate the destination area;
