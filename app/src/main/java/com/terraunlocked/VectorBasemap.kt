@@ -26,6 +26,7 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.RasterDemSource
 import org.maplibre.android.style.sources.TileSet
 import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.light.Position
 import org.maplibre.geojson.Feature
 import kotlin.math.log2
@@ -61,6 +62,12 @@ internal class VectorBasemap(
     private var diningVisible = true
     private var buildingOpacity = 1f
     private var footpathsVisible=true
+    private var beachAccessVisible=false
+    private val beachStore=BeachAccessStore(context)
+    private var beachJson=BeachAccessStore.EMPTY
+    private val beachRefresh=Runnable {refreshBeaches()}
+    private val beachSourceId="terra-beach-access"
+    private val beachPatternId="terra-beach-hatch"
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
         ["!=",["get","brunnel"],"tunnel"],
@@ -155,6 +162,7 @@ internal class VectorBasemap(
             MapLibre.setConnected(if (offline) false else null)
         }
         if (!requested) {
+            view.removeCallbacks(beachRefresh)
             updateVisibility(false)
             view.visibility = View.INVISIBLE
             return
@@ -165,6 +173,7 @@ internal class VectorBasemap(
         if (!wasEnabled || themeChanged || lightChanged) style?.let(::applyPalette)
         if (!wasEnabled || labelsChanged || lightChanged) style?.let(::applyLabels)
         if (!wasEnabled && renderedStyle) updateVisibility(true)
+        if(!wasEnabled) scheduleBeaches()
     }
 
     fun syncCamera() {
@@ -198,6 +207,7 @@ internal class VectorBasemap(
         lastCamera = camera
         if (crossedBuildingZoom) scheduleBuildingQuery()
         map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
+        scheduleBeaches()
     }
 
     fun retryStyle() {
@@ -207,6 +217,8 @@ internal class VectorBasemap(
     fun destroy() {
         view.removeCallbacks(buildingQuery)
         view.removeCallbacks(roofQuery)
+        view.removeCallbacks(beachRefresh)
+        beachStore.close()
         if (networkBlocked) MapLibre.setConnected(null)
         view.onDestroy()
     }
@@ -241,6 +253,7 @@ internal class VectorBasemap(
             addDottedPaths(loaded)
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
+            addBeachAccess(loaded)
             addPoiLabels(loaded)
             nativePoiFilters.clear()
             loaded.layers.filterIsInstance<SymbolLayer>().filter {it.sourceLayer=="poi"}
@@ -248,6 +261,7 @@ internal class VectorBasemap(
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
+            scheduleBeaches()
         }
     }
 
@@ -304,6 +318,71 @@ internal class VectorBasemap(
             .withProperties(lineBlur(2f),lineWidth(5f))
             .apply {minZoom=14f}
         style.addLayerAbove(beach,sand.id)
+    }
+
+    fun setBeachAccessVisible(visible:Boolean) {
+        if(beachAccessVisible==visible)return
+        beachAccessVisible=visible
+        style?.let(::applyBeachVisibility)
+        if(visible)scheduleBeaches() else view.removeCallbacks(beachRefresh)
+    }
+
+    private fun scheduleBeaches() {
+        view.removeCallbacks(beachRefresh)
+        if(!enabled || !beachAccessVisible || networkBlocked || (lastCamera?.zoom ?: 0.0)<12.0)return
+        view.postDelayed(beachRefresh,650L)
+    }
+    private fun refreshBeaches() {
+        if(!enabled || !beachAccessVisible || networkBlocked)return
+        val camera=lastCamera ?: return
+        if(camera.zoom<12.0)return
+        val center=camera.target ?: return
+        beachStore.request(center.latitude,center.longitude) {json->
+            if(beachJson!=json) {
+                beachJson=json
+                style?.getSourceAs<GeoJsonSource>(beachSourceId)?.setGeoJson(json)
+            }
+        }
+    }
+
+    private fun applyBeachVisibility(style:Style) {
+        BeachAccess.entries.forEach {status->
+            val prefix="terra-beach-"+status.name.lowercase(java.util.Locale.ROOT)
+            for(id in listOf(prefix+"-fill",prefix+"-edge"))
+                style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
+        }
+        style.getLayer("terra-beach-private-hatch")?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
+    }
+
+    private fun addBeachAccess(style:Style) {
+        style.addSource(GeoJsonSource(beachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(beachJson)))
+        val upper=style.layers.firstOrNull {it is FillExtrusionLayer || it is SymbolLayer}
+        fun add(layer:org.maplibre.android.style.layers.Layer) {
+            if(upper!=null)style.addLayerBelow(layer,upper.id) else style.addLayer(layer)
+        }
+        // A tiny repeatable transparent hatch texture, rendered on the
+        // polygon by the GPU. No additional geometry or frame callbacks.
+        val hatch=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888)
+        val hc=android.graphics.Canvas(hatch)
+        val ink=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color=0xbbe6a16e.toInt();strokeWidth=2f
+        }
+        for(x in -16..16 step 16)hc.drawLine(x.toFloat(),16f,(x+16).toFloat(),0f,ink)
+        style.addImage(beachPatternId,hatch)
+        for(status in BeachAccess.entries) {
+            val prefix="terra-beach-"+status.name.lowercase(java.util.Locale.ROOT)
+            val filter=Expression.eq(Expression.get("access_status"),Expression.literal(status.name))
+            add(FillLayer(prefix+"-fill",beachSourceId).withFilter(filter)
+                .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).19f else .42f))
+                .apply {minZoom=12f})
+            if(status==BeachAccess.PRIVATE)add(FillLayer("terra-beach-private-hatch",beachSourceId)
+                .withFilter(filter).withProperties(fillPattern(beachPatternId),fillOpacity(.65f)).apply {minZoom=13f})
+            val edge=LineLayer(prefix+"-edge",beachSourceId).withFilter(filter)
+                .withProperties(lineColor(status.color),lineWidth(1.4f),lineOpacity(.82f)).apply {minZoom=12f}
+            if(status==BeachAccess.PRIVATE)edge.setProperties(lineDasharray(arrayOf(2f,2f)))
+            add(edge)
+        }
+        applyBeachVisibility(style)
     }
 
     private fun addPoiLabels(style: Style) {
