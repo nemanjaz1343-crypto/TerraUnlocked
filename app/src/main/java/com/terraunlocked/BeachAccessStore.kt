@@ -1,0 +1,227 @@
+package com.terraunlocked
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import kotlin.math.floor
+
+internal enum class BeachAccess(val color:Int,val label:String) {
+    PUBLIC(0xff65d7bb.toInt(),"PUBLIC"),
+    PAID(0xffe3c776.toInt(),"DAY PASS"),
+    PRIVATE(0xffe6a16e.toInt(),"PRIVATE"),
+    UNKNOWN(0xff899395.toInt(),"UNKNOWN")
+}
+
+internal object BeachAccessPolicy {
+    // Missing tags are not evidence of public access. Customer-only access
+    // is not a day pass; a fee alone does not override a restriction.
+    fun classify(access:String,fee:String,conditional:Boolean=false,foot:String=""):BeachAccess {
+        val a=access.trim().lowercase(java.util.Locale.ROOT)
+        val f=fee.trim().lowercase(java.util.Locale.ROOT)
+        val walking=foot.trim().lowercase(java.util.Locale.ROOT)
+        if(a in setOf("private","no","customers","permit","members","residents","destination") ||
+            walking in setOf("private","no","customers","permit","members","residents","destination"))
+            return BeachAccess.PRIVATE
+        if(conditional)return BeachAccess.UNKNOWN
+        if(a in setOf("yes","public","permissive") || (a.isEmpty() && walking in setOf("yes","permissive","public"))) {
+            if(f=="yes")return BeachAccess.PAID
+            if(f=="no")return BeachAccess.PUBLIC
+        }
+        return BeachAccess.UNKNOWN
+    }
+    fun cell(lat:Double,lon:Double)=
+        "${floor(lat/.10).toInt()}_${floor(lon/.10).toInt()}"
+    fun bounds(key:String):DoubleArray {
+        val parts=key.split("_")
+        val lat=parts[0].toInt()*.10
+        val lon=parts[1].toInt()*.10
+        return doubleArrayOf((lat-.025).coerceAtLeast(-90.0),(lon-.025).coerceAtLeast(-180.0),
+            (lat+.125).coerceAtMost(90.0),(lon+.125).coerceAtMost(180.0))
+    }
+
+    // Geometry must be an actual closed OSM ring, not a bounding rectangle.
+    internal data class XY(val lon:Double,val lat:Double)
+    fun joinRings(parts:List<List<XY>>):List<List<XY>>? {
+        val remaining=parts.filter{it.size>=2}.toMutableList()
+        if(remaining.size!=parts.size)return null
+        val output=mutableListOf<List<XY>>()
+        while(remaining.isNotEmpty()) {
+            val chain=remaining.removeAt(0).toMutableList()
+            while(chain.first()!=chain.last()) {
+                val i=remaining.indexOfFirst{it.first()==chain.last() || it.last()==chain.last()}
+                if(i<0)return null
+                val next=remaining.removeAt(i)
+                chain.addAll((if(next.first()==chain.last())next else next.reversed()).drop(1))
+            }
+            if(chain.size<4 || chain.dropLast(1).distinct().size<3)return null
+            output.add(chain)
+        }
+        return output
+    }
+    fun contains(ring:List<XY>,p:XY):Boolean {
+        var inside=false
+        var prev=ring.last()
+        for(next in ring) {
+            if((next.lat>p.lat)!=(prev.lat>p.lat) &&
+                p.lon<(prev.lon-next.lon)*(p.lat-next.lat)/(prev.lat-next.lat)+next.lon)inside=!inside
+            prev=next
+        }
+        return inside
+    }
+}
+
+/**
+ * Regional beach geometry cache, independent of the discovery/route stores.
+ * All parsing, disk reads and HTTP run on one worker. No map-frame requests.
+ * The only request location is a coarse map cell, never the device GPS fix.
+ */
+internal class BeachAccessStore(context:Context) {
+    private val prefs=context.applicationContext.getSharedPreferences("terra_beach_access_v1",Context.MODE_PRIVATE)
+    private val worker=Executors.newSingleThreadExecutor()
+    private val main=Handler(Looper.getMainLooper())
+    private var closed=false
+    private var running=false
+    private var wanted:String?=null
+    private var delivered:String?=null
+    private val attempted=HashMap<String,Long>()
+    private var callback:((String)->Unit)?=null
+    fun request(lat:Double,lon:Double,receive:(String)->Unit) {
+        if(closed || !lat.isFinite() || !lon.isFinite())return
+        val key=BeachAccessPolicy.cell(lat,lon)
+        callback=receive
+        wanted=key
+        if(running)return
+        load(key)
+    }
+    private fun load(key:String) {
+        if(closed || running)return
+        val now=System.currentTimeMillis()
+        if(now-(attempted[key]?:0L)<300000L && delivered==key)return
+        if(now-(attempted[key]?:0L)<300000L)return
+        attempted[key]=now
+        running=true
+        worker.execute {
+            val cached=prefs.getString("cell_"+key,null)
+            if(cached!=null)main.post {
+                if(!closed && wanted==key) {delivered=key;callback?.invoke(cached)}
+            }
+            val fresh=now-prefs.getLong("at_"+key,0L)<86400000L
+            val result=if(fresh && cached!=null)null else runCatching{fetch(key)}.getOrNull()
+            if(result!=null) {
+                val keys=(prefs.getString("keys","")?:"").split(",").filter{it.isNotBlank() && it!=key}.toMutableList()
+                keys.add(key)
+                val edit=prefs.edit().putString("cell_"+key,result).putLong("at_"+key,now)
+                while(keys.size>12) {
+                    val old=keys.removeAt(0)
+                    edit.remove("cell_"+old).remove("at_"+old)
+                }
+                edit.putString("keys",keys.joinToString(",")).apply()
+            }
+            main.post {
+                running=false
+                if(closed)return@post
+                if(wanted==key && result!=null) {delivered=key;callback?.invoke(result)}
+                val next=wanted
+                if(next!=null && next!=key)load(next)
+            }
+        }
+    }
+    fun close() {closed=true;callback=null;worker.shutdownNow()}
+
+    private fun fetch(key:String):String {
+        val box=BeachAccessPolicy.bounds(key).joinToString(",")
+        val query="[out:json][timeout:22];(way[\"natural\"=\"beach\"]($box);relation[\"natural\"=\"beach\"][\"type\"=\"multipolygon\"]($box););out geom;"
+        val data="data="+URLEncoder.encode(query,"UTF-8")
+        for(host in listOf("https://overpass.private.coffee/api/interpreter","https://overpass-api.de/api/interpreter")) {
+            val result=runCatching {
+                val conn=URL(host).openConnection() as HttpURLConnection
+                try {
+                    conn.requestMethod="POST"
+                    conn.doOutput=true
+                    conn.connectTimeout=8000
+                    conn.readTimeout=28000
+                    conn.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
+                    conn.setRequestProperty("User-Agent","TerraUnlocked Beach Access")
+                    conn.outputStream.use{it.write(data.toByteArray(Charsets.UTF_8))}
+                    if(conn.responseCode!=200)throw java.io.IOException("Overpass HTTP "+conn.responseCode)
+                    val raw=conn.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()}
+                    if(raw.length>8_000_000)throw java.io.IOException("Beach region too large")
+                    val json=JSONObject(raw)
+                    if(json.optString("remark").isNotBlank())throw java.io.IOException("Incomplete OSM data")
+                    decode(json.getJSONArray("elements"))
+                } finally {conn.disconnect()}
+            }.getOrNull()
+            if(result!=null)return result
+        }
+        throw java.io.IOException("Beach geometry unavailable")
+    }
+    private fun points(a:JSONArray?):List<BeachAccessPolicy.XY>? {
+        if(a==null || a.length()>20000)return null
+        return (0 until a.length()).map {i->
+            val item=a.optJSONObject(i)?:return null
+            val lon=item.optDouble("lon");val lat=item.optDouble("lat")
+            if(!lon.isFinite() || !lat.isFinite() || lon !in -180.0..180.0 || lat !in -90.0..90.0)return null
+            BeachAccessPolicy.XY(lon,lat)
+        }
+    }
+    private fun ringJson(ring:List<BeachAccessPolicy.XY>)=JSONArray().apply {
+        ring.forEach{put(JSONArray().put(it.lon).put(it.lat))}
+    }
+    private fun decode(elements:JSONArray):String {
+        val features=JSONArray()
+        for(i in 0 until elements.length().coerceAtMost(1500)) {
+            val e=elements.optJSONObject(i)?:continue
+            val tags=e.optJSONObject("tags")?:continue
+            val type=e.optString("type")
+            val id=e.optLong("id")
+            if(id<=0)continue
+            val polygons=mutableListOf<MutableList<List<BeachAccessPolicy.XY>>>()
+            if(type=="way") {
+                val ring=points(e.optJSONArray("geometry"))?:continue
+                if(ring.size<4 || ring.first()!=ring.last())continue
+                polygons.add(mutableListOf(ring))
+            } else if(type=="relation") {
+                val members=e.optJSONArray("members")?:continue
+                val outer=mutableListOf<List<BeachAccessPolicy.XY>>()
+                val inner=mutableListOf<List<BeachAccessPolicy.XY>>()
+                var complete=true
+                for(j in 0 until members.length()) {
+                    val m=members.optJSONObject(j)?:continue
+                    if(m.optString("type")!="way")continue
+                    val p=points(m.optJSONArray("geometry"))
+                    if(p==null) {complete=false;break}
+                    if(m.optString("role")=="inner")inner.add(p)
+                    else if(m.optString("role")=="outer" || m.optString("role").isEmpty())outer.add(p)
+                    else {complete=false;break}
+                }
+                if(!complete)continue
+                val outs=BeachAccessPolicy.joinRings(outer)?:continue
+                val ins=BeachAccessPolicy.joinRings(inner)?:continue
+                if(outs.isEmpty())continue
+                outs.forEach{polygons.add(mutableListOf(it))}
+                for(hole in ins) {
+                    val owner=polygons.firstOrNull{BeachAccessPolicy.contains(it.first(),hole.first())}
+                    if(owner==null) {complete=false;break}
+                    owner.add(hole)
+                }
+                if(!complete)continue
+            } else continue
+            val conditional=tags.has("access:conditional") || tags.has("foot:conditional") || tags.has("fee:conditional")
+            val access=BeachAccessPolicy.classify(tags.optString("access"),tags.optString("fee"),conditional,tags.optString("foot"))
+            val geometry=JSONObject().put("type","MultiPolygon").put("coordinates",JSONArray().apply {
+                polygons.forEach{poly->put(JSONArray().apply{poly.forEach{put(ringJson(it))}})}
+            })
+            features.put(JSONObject().put("type","Feature").put("id","${type}_$id")
+                .put("geometry",geometry).put("properties",JSONObject()
+                    .put("access_status",access.name).put("name",tags.optString("name:en",tags.optString("name")))
+                    .put("source","https://www.openstreetmap.org/$type/$id")))
+        }
+        return JSONObject().put("type","FeatureCollection").put("features",features).toString()
+    }
+}
