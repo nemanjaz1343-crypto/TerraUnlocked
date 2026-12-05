@@ -15,6 +15,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.BackgroundLayer
+import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.HillshadeLayer
@@ -69,6 +70,7 @@ internal class VectorBasemap(
         private set
     private val beachRefresh=Runnable {refreshBeaches()}
     private val beachSourceId="terra-beach-access"
+    private val hotelBeachSourceId="terra-hotel-beach-catalog"
     private val beachPatternId="terra-beach-hatch"
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
@@ -355,12 +357,16 @@ internal class VectorBasemap(
             for(id in listOf(prefix+"-fill",prefix+"-edge"))
                 style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
         }
-        for(id in listOf("terra-beach-private-hatch","terra-beach-fallback-fill","terra-beach-fallback-edge"))
+        for(id in listOf("terra-beach-private-hatch","terra-beach-fallback-fill","terra-beach-fallback-edge",
+            "terra-beach-hotel-private-dot","terra-beach-hotel-private-label","terra-beach-hotel-paid-dot","terra-beach-hotel-paid-label",
+            "terra-beach-hotel-overlap-private-fill","terra-beach-hotel-overlap-private-edge",
+            "terra-beach-hotel-overlap-paid-fill","terra-beach-hotel-overlap-paid-edge"))
             style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
     }
 
     private fun addBeachAccess(style:Style) {
         style.addSource(GeoJsonSource(beachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(beachJson)))
+        style.addSource(GeoJsonSource(hotelBeachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(HotelBeachCatalog.featureCollection())))
         // Put the access polygons ABOVE the complete basemap surface stack.
         // The first symbol layer can occur BEFORE landcover in Liberty.
         // In that case inserting below it hides the polygons under the sand.
@@ -389,7 +395,8 @@ internal class VectorBasemap(
         style.addImage(beachPatternId,hatch)
         for(status in BeachAccess.entries) {
             val prefix="terra-beach-"+status.name.lowercase(java.util.Locale.ROOT)
-            val filter=Expression.eq(Expression.get("access_status"),Expression.literal(status.name))
+            val filter=Expression.all(Expression.eq(Expression.get("access_status"),Expression.literal(status.name)),
+                Expression.not(Expression.has("hotel_overlap")))
             add(FillLayer(prefix+"-fill",beachSourceId).withFilter(filter)
                 .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).40f else .60f))
                 .apply {minZoom=12f})
@@ -399,6 +406,24 @@ internal class VectorBasemap(
                 .withProperties(lineColor(status.color),lineWidth(2.3f),lineOpacity(.95f)).apply {minZoom=12f}
             if(status==BeachAccess.PRIVATE)edge.setProperties(lineDasharray(arrayOf(2f,2f)))
             add(edge)
+        }
+        // Only inferred overlaps get a dashed outline and lighter fill.
+        // Hotel point labels are on a separate bundled source: no HTTP required.
+        for(status in listOf(BeachAccess.PRIVATE,BeachAccess.PAID)) {
+            val suffix=status.name.lowercase(java.util.Locale.ROOT)
+            val filter=Expression.eq(Expression.get("hotel_overlap"),Expression.literal(status.name))
+            add(FillLayer("terra-beach-hotel-overlap-$suffix-fill",beachSourceId).withFilter(filter)
+                .withProperties(fillColor(status.color),fillOpacity(.37f)).apply {minZoom=13f})
+            add(LineLayer("terra-beach-hotel-overlap-$suffix-edge",beachSourceId).withFilter(filter)
+                .withProperties(lineColor(status.color),lineWidth(2.4f),lineDasharray(arrayOf(2f,2f))).apply {minZoom=13f})
+            val hotelFilter=Expression.eq(Expression.get("access_status"),Expression.literal(status.name))
+            style.addLayer(CircleLayer("terra-beach-hotel-$suffix-dot",hotelBeachSourceId).withFilter(hotelFilter)
+                .withProperties(circleColor(status.color),circleRadius(6f),circleStrokeWidth(2f),
+                    circleStrokeColor(0xff19313b.toInt())).apply {minZoom=12f})
+            style.addLayer(SymbolLayer("terra-beach-hotel-$suffix-label",hotelBeachSourceId).withFilter(hotelFilter)
+                .withProperties(textField(Expression.get("label")),textFont(arrayOf("Noto Sans Regular")),
+                    textSize(11f),textColor(status.color),textHaloColor(0xff19313b.toInt()),textHaloWidth(2f),
+                    textAnchor("top"),textOffset(arrayOf(0f,1.1f)),textAllowOverlap(false)).apply {minZoom=14f})
         }
         applyBeachVisibility(style)
     }
