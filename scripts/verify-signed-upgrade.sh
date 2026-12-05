@@ -11,7 +11,7 @@ mkdir -p "$output"
 curl --fail --silent --show-error --location --retry 3 --max-time 90 \
   'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.32/TerraUnlocked-v0.5.32.apk' \
   -o "$work/previous.apk"
-printf '%s  %s\n' '5c649ec8ea7870a65db0708d81d32b12a3628e6e6e7c9dc71e93c32018bbb59c' "$work/previous.apk" | sha256sum -c
+printf '%s  %s\n' 'd8b7ecaa075caab1edd4441cdbf0178452a5d3087c5a24a3bda64072d90d0001' "$work/previous.apk" | sha256sum -c
 
 die() { echo "::error::$*" >&2; exit 1; }
 signer="${TERRA_APKSIGNER:-$ANDROID_HOME/build-tools/35.0.0/apksigner}"
