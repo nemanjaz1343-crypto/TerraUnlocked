@@ -15,13 +15,13 @@ internal object KitObjectiveCategory {
         return when {
             FoodPricePolicy.isFood(o.category) -> "food"
             o.category.startsWith("EVENT_") -> "event"
-            tag in setOf("beach","coastline") || o.id in setOf("marinabeach","jbrwalk") -> "beach"
+            o.id.startsWith("hotel_beach_") || tag in setOf("beach","coastline") || o.id=="marinabeach" -> "beach"
             tag=="camp_site" || tag=="caravan_site" -> "camp"
             tag=="viewpoint" -> "viewpoint"
             tag in setOf("water","lake","reservoir","spring","waterfall") -> "water"
             tag=="tower" || o.id in setOf("almas","frame","burj","burjkhalifa") -> "tower"
             tag in setOf("peak","monument","memorial") || o.category=="HERITAGE" -> "landmark"
-            tag in setOf("park","garden","nature_reserve") || o.id=="jltpark" -> "park"
+            tag in setOf("park","garden","nature_reserve","recreation_ground","village_green","grass") || o.id=="jltpark" -> "park"
             else -> "attraction"
         }
     }
