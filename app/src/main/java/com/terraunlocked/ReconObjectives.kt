@@ -3,7 +3,15 @@ package com.terraunlocked
 import android.content.Context
 
 data class ReconObjective(val id:String,val name:String,val category:String,val latitude:Double,val longitude:Double,val brief:String,val source:String,
-    val beachAccess:String?=null,val amenities:Set<String> = emptySet())
+    val beachAccess:String?,val amenities:Set<String>) {
+    // The signed upgrade companion also runs against v0.5.31. Keep the
+    // original JVM constructor instead of compiling seven-argument calls
+    // into Kotlin's new synthetic default-argument constructor.
+    constructor(id:String,name:String,category:String,latitude:Double,longitude:Double,brief:String,source:String):
+        this(id,name,category,latitude,longitude,brief,source,null,emptySet())
+    constructor(id:String,name:String,category:String,latitude:Double,longitude:Double,brief:String,source:String,beachAccess:String?):
+        this(id,name,category,latitude,longitude,brief,source,beachAccess,emptySet())
+}
 
 object ReconObjectives {
     // Curated Dubai destinations. Coordinates locate the destination area;
