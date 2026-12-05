@@ -315,6 +315,9 @@ class MainActivity : Activity(), SensorEventListener {
         if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
         else if(hologramSelection?.id==hit.id && hologramCard!=null) {
             if(compactHologram)expandObjective(hit) else closeHologramCard(false)
+        } else if(KitObjectiveCategory.of(hit) in setOf("beach","park")) {
+            showObjective(hit)
+            expandObjective(hit)
         } else showObjective(hit)
         return true
     }
@@ -323,6 +326,12 @@ class MainActivity : Activity(), SensorEventListener {
     // Draw only reads this snapshot; networking/cache writes run on a worker.
     private val globalObjectiveStore by lazy{GlobalObjectiveStore(applicationContext)}
     private val objectiveLinkResolver by lazy{ObjectiveLinkResolver(applicationContext)}
+    private val activityWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
+    private val activityCache=object:LinkedHashMap<String,Pair<Long,PlaceActivities.Scan>>(32,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,PlaceActivities.Scan>>?)=size>64
+    }
     private var regionalObjectives:List<ReconObjective> = emptyList()
     private val globalObjectiveWorker=java.util.concurrent.Executors.newSingleThreadExecutor{
         job->Thread(job,"terra-global-objectives").apply{isDaemon=true}
@@ -556,7 +565,7 @@ class MainActivity : Activity(), SensorEventListener {
     /** Only displayed goals should be used in draw; saved Journey metadata
      * must remain resolvable across regions, zoom bands and offline relaunch. */
     private fun allObjectives():List<ReconObjective> =
-        (ReconObjectives.all + objectiveStore.customPlaces() +
+        (ReconObjectives.all + HotelBeachCatalog.objectives + objectiveStore.customPlaces() +
             regionalObjectives + DubaiDiningSeed.nearby(map.mapCenter.latitude,map.mapCenter.longitude,map.zoomLevelDouble) +
             globalObjectiveStore.savedObjectives()
                 .filter{it.id in journeyStore.ids()}).distinctBy{it.id}
@@ -588,7 +597,7 @@ class MainActivity : Activity(), SensorEventListener {
         val lon=map.mapCenter.longitude
         val zoom=map.zoomLevelDouble
         val previous=regionalObjectives
-        val legacy=ReconObjectives.all+objectiveStore.customPlaces()
+        val legacy=ReconObjectives.all+HotelBeachCatalog.objectives+objectiveStore.customPlaces()
         regionalObjectives=GlobalObjectivePolicy.distinct(
             legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
                 globalObjectiveStore.savedForZoom(zoom))
@@ -710,6 +719,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun objectiveVisible(o:ReconObjective):Boolean {
         if(objectiveStore.isHidden(o.id))return false
+        if(KitObjectiveCategory.of(o)=="beach" && !layerVisible("BEACH_ACCESS"))return false
         val category=o.category.uppercase(java.util.Locale.US)
         return layerVisible(if(category in objectiveLayerCategories)category else "OTHER") &&
             profileVisible(o)
@@ -4518,7 +4528,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showObjective(o:ReconObjective) {
         globalObjectiveStore.remember(o)
         val detail=if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active"
-            else FoodPricePolicy.label(o.category)
+            else PlaceActivities.beachLabel(o) ?: FoodPricePolicy.label(o.category)
         showCompactObjective(o,detail) {expandObjective(o)}
     }
 
@@ -4614,7 +4624,9 @@ class MainActivity : Activity(), SensorEventListener {
         val statusLabel=label("",10,palette.accent).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
         fun updateCardStatus() {
             statusLabel.text=listOfNotNull(terms.single,
-                if(saved)"SAVED" else FoodPricePolicy.label(o.category),
+                if(saved)"SAVED" else when(KitObjectiveCategory.of(o)) {
+                    "beach"->"BEACH";"park"->"PARK / GREEN AREA";else->FoodPricePolicy.label(o.category)
+                },
                 if(completed)"COMPLETE" else if(objectiveStore.active==o.id)"ACTIVE" else null,
                 if(stopIndex>=0)"STOP "+(stopIndex+1) else null).joinToString(" / ")
         }
@@ -4664,6 +4676,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
         left.addView(districtLabel)
         distance?.let {left.addView(label("Distance  "+it,12,palette.light))}
+        PlaceActivities.beachLabel(o)?.let {access->
+            left.addView(label(access,11,palette.accent).apply {
+                setTypeface(Typeface.DEFAULT,Typeface.BOLD);setPadding(0,dp(5),0,dp(3))
+            })
+        }
         val within=lastKnownFixTime>0L &&
             System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
             fogOverlay.currentPosition?.let {
@@ -4688,6 +4705,47 @@ class MainActivity : Activity(), SensorEventListener {
         val coordinates=String.format(java.util.Locale.US,"%.5f, %.5f",o.latitude,o.longitude)
         expandedInfo.addView(label(coordinates,11,palette.muted))
         left.addView(expandedInfo)
+        // Shared activity section for every destination card. A mapped nearby
+        // feature is explicitly distinguished from a verified on-site amenity.
+        val activityBlock=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(0,dp(8),0,0)}
+        right.addView(activityBlock)
+        fun renderActivities(scan:PlaceActivities.Scan?,state:String) {
+            activityBlock.removeAllViews()
+            activityBlock.addView(label("ACTIVITIES & FACILITIES",10,palette.accent).apply {setPadding(0,dp(4),0,dp(4))})
+            fun addSection(title:String,ids:Set<String>) {
+                if(ids.isEmpty())return
+                activityBlock.addView(label(title,10,palette.muted).apply {setPadding(0,dp(5),0,dp(4))})
+                for(item in PlaceActivities.items(ids)) {
+                    val line=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+                    line.addView(label(item.glyph,15,palette.accent).apply {gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(24),dp(26)))
+                    line.addView(label(item.title,11,palette.light),LinearLayout.LayoutParams(0,-2,1f))
+                    line.contentDescription=item.title
+                    activityBlock.addView(line)
+                }
+            }
+            addSection("AT THIS PLACE / MAPPED",o.amenities)
+            addSection(if(scan?.inside==true)"WITHIN MAPPED AREA" else "NEARBY / WITHIN 150 M",scan?.items.orEmpty()-o.amenities)
+            if(state.isNotBlank())activityBlock.addView(label(state,10,palette.muted))
+        }
+        val cachedActivity=activityCache[o.id]?.takeIf{System.currentTimeMillis()-it.first<3600000L}
+        if(cachedActivity!=null)renderActivities(cachedActivity.second,
+            if(cachedActivity.second.items.isEmpty() && o.amenities.isEmpty())"No mapped activities found" else "")
+        else if(offline)renderActivities(null,"Nearby data unavailable offline")
+        else {
+            renderActivities(null,"Loading mapped activities…")
+            activityWorker.execute {
+                val fetched=runCatching{PlaceActivities.scan(o)}.getOrNull()
+                handler.post {
+                    if(isDestroyed || isFinishing)return@post
+                    if(fetched!=null)activityCache[o.id]=System.currentTimeMillis() to fetched
+                    if(hologramCard===body)renderActivities(fetched,when {
+                        fetched==null->"Nearby data unavailable"
+                        fetched.items.isEmpty() && o.amenities.isEmpty()->"No mapped activities found"
+                        else->""
+                    })
+                }
+            }
+        }
 
         fun cardButton(caption:String,primary:Boolean=false,click:()->Unit)=action(caption).apply {
             maxLines=2
@@ -6817,7 +6875,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 beachState.postDelayed(updateBeachState,1000L)
-                optionGrid.addView(label("Hotel points: 8 local records, independent of Overpass. Dashed areas are mapped overlaps, not legal access boundaries. Confirm entry on site.",11,sage))
+                optionGrid.addView(label("Blue palms open access details. Hotel points: 8 local records. Dashed areas are mapped overlaps, not legal access boundaries.",11,sage))
                 optionGrid.addView(android.widget.Switch(this).apply {
                     text="Atmospheric 3D mist (experimental)"
                     setTextColor(sand)
@@ -7702,6 +7760,7 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(mallRefreshTask)
         handler.removeCallbacks(globalRefreshTask)
         globalObjectiveWorker.shutdown()
+        activityWorker.shutdownNow()
         foodWorker.shutdown()
         handler.removeCallbacks(eventRefreshTask)
         eventWorker.shutdown()

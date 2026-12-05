@@ -104,6 +104,8 @@ internal object GlobalObjectivePolicy {
         val bName=nameKey(b.name)
         val food=FoodPricePolicy.isFood(a.category) || FoodPricePolicy.isFood(b.category)
         if(food && FoodPricePolicy.isFood(a.category)!=FoodPricePolicy.isFood(b.category))return false
+        val generic=a.name in setOf("Neighbourhood park","Green area") || b.name in setOf("Neighbourhood park","Green area")
+        if(generic && a.id!=b.id)return false
         return aName==bName && distanceMetres(
             a.latitude,a.longitude,b.latitude,b.longitude)<(if(food)35.0 else 400.0)
     }

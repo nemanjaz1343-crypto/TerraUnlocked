@@ -15,7 +15,6 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.BackgroundLayer
-import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.HillshadeLayer
@@ -70,7 +69,6 @@ internal class VectorBasemap(
         private set
     private val beachRefresh=Runnable {refreshBeaches()}
     private val beachSourceId="terra-beach-access"
-    private val hotelBeachSourceId="terra-hotel-beach-catalog"
     private val beachPatternId="terra-beach-hatch"
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
@@ -366,7 +364,6 @@ internal class VectorBasemap(
 
     private fun addBeachAccess(style:Style) {
         style.addSource(GeoJsonSource(beachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(beachJson)))
-        style.addSource(GeoJsonSource(hotelBeachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(HotelBeachCatalog.featureCollection())))
         // Put the access polygons ABOVE the complete basemap surface stack.
         // The first symbol layer can occur BEFORE landcover in Liberty.
         // In that case inserting below it hides the polygons under the sand.
@@ -381,9 +378,9 @@ internal class VectorBasemap(
         // Generic sand (e.g. desert) must not be presented as a beach.
         val nativeBeach=Expression.raw("""["any",["==",["get","class"],"beach"],["==",["get","subclass"],"beach"]]""")
         add(FillLayer("terra-beach-fallback-fill","openmaptiles").withSourceLayer("landcover")
-            .withFilter(nativeBeach).withProperties(fillColor(BeachAccess.UNKNOWN.color),fillOpacity(.22f)).apply {minZoom=12f})
+            .withFilter(nativeBeach).withProperties(fillColor(BeachAccess.UNKNOWN.color),fillOpacity(.06f)).apply {minZoom=12f})
         add(LineLayer("terra-beach-fallback-edge","openmaptiles").withSourceLayer("landcover")
-            .withFilter(nativeBeach).withProperties(lineColor(BeachAccess.UNKNOWN.color),lineWidth(1.6f),lineOpacity(.85f)).apply {minZoom=12f})
+            .withFilter(nativeBeach).withProperties(lineColor(BeachAccess.UNKNOWN.color),lineWidth(1f),lineOpacity(.30f)).apply {minZoom=12f})
         // A tiny repeatable transparent hatch texture, rendered on the
         // polygon by the GPU. No additional geometry or frame callbacks.
         val hatch=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888)
@@ -398,12 +395,12 @@ internal class VectorBasemap(
             val filter=Expression.all(Expression.eq(Expression.get("access_status"),Expression.literal(status.name)),
                 Expression.not(Expression.has("hotel_overlap")))
             add(FillLayer(prefix+"-fill",beachSourceId).withFilter(filter)
-                .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).40f else .60f))
+                .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).06f else .13f))
                 .apply {minZoom=12f})
             if(status==BeachAccess.PRIVATE)add(FillLayer("terra-beach-private-hatch",beachSourceId)
-                .withFilter(filter).withProperties(fillPattern(beachPatternId),fillOpacity(.65f)).apply {minZoom=13f})
+                .withFilter(filter).withProperties(fillPattern(beachPatternId),fillOpacity(.12f)).apply {minZoom=13f})
             val edge=LineLayer(prefix+"-edge",beachSourceId).withFilter(filter)
-                .withProperties(lineColor(status.color),lineWidth(2.3f),lineOpacity(.95f)).apply {minZoom=12f}
+                .withProperties(lineColor(status.color),lineWidth(1.1f),lineOpacity(.45f)).apply {minZoom=12f}
             if(status==BeachAccess.PRIVATE)edge.setProperties(lineDasharray(arrayOf(2f,2f)))
             add(edge)
         }
@@ -413,17 +410,10 @@ internal class VectorBasemap(
             val suffix=status.name.lowercase(java.util.Locale.ROOT)
             val filter=Expression.eq(Expression.get("hotel_overlap"),Expression.literal(status.name))
             add(FillLayer("terra-beach-hotel-overlap-$suffix-fill",beachSourceId).withFilter(filter)
-                .withProperties(fillColor(status.color),fillOpacity(.37f)).apply {minZoom=13f})
+                .withProperties(fillColor(status.color),fillOpacity(.12f)).apply {minZoom=13f})
             add(LineLayer("terra-beach-hotel-overlap-$suffix-edge",beachSourceId).withFilter(filter)
-                .withProperties(lineColor(status.color),lineWidth(2.4f),lineDasharray(arrayOf(2f,2f))).apply {minZoom=13f})
-            val hotelFilter=Expression.eq(Expression.get("access_status"),Expression.literal(status.name))
-            style.addLayer(CircleLayer("terra-beach-hotel-$suffix-dot",hotelBeachSourceId).withFilter(hotelFilter)
-                .withProperties(circleColor(status.color),circleRadius(6f),circleStrokeWidth(2f),
-                    circleStrokeColor(0xff19313b.toInt())).apply {minZoom=12f})
-            style.addLayer(SymbolLayer("terra-beach-hotel-$suffix-label",hotelBeachSourceId).withFilter(hotelFilter)
-                .withProperties(textField(Expression.get("label")),textFont(arrayOf("Noto Sans Regular")),
-                    textSize(11f),textColor(status.color),textHaloColor(0xff19313b.toInt()),textHaloWidth(2f),
-                    textAnchor("top"),textOffset(arrayOf(0f,1.1f)),textAllowOverlap(false)).apply {minZoom=14f})
+                .withProperties(lineColor(status.color),lineWidth(1.2f),lineOpacity(.50f),lineDasharray(arrayOf(2f,2f))).apply {minZoom=13f})
+
         }
         applyBeachVisibility(style)
     }
