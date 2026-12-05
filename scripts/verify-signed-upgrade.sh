@@ -83,6 +83,7 @@ instrument verifyOnDiskBeforeUpgrade
 adb install -r "$candidate"
 instrument verifyUpdatedRelease
 instrument verifyPublicDestinationProtection
+instrument verifyBundledHotelBeachCatalog
 instrument verifyCardCameraRestoration
 launch upgraded
 pan_sample upgraded
