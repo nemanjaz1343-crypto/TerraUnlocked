@@ -35,6 +35,20 @@ internal object BeachAccessPolicy {
         }
         return BeachAccess.UNKNOWN
     }
+    // Official Dubai tourism sources confirm these named public beaches.
+    // Match ONLY an explicitly named OSM beach polygon in Dubai, never a
+    // nearby unnamed stretch of sand or the entirety of a hotel property.
+    fun officialPublic(name:String,lat:Double,lon:Double):String? {
+        if(lat !in 24.90..25.40 || lon !in 54.90..55.55)return null
+        return when(name.trim().lowercase(java.util.Locale.ROOT)) {
+            "kite beach","sunset beach","nessnass beach","jumeirah open beach","jumeirah public beach" ->
+                "https://www.visitdubai.com/en/explore-dubai/dubai-neighbourhoods/jumeirah"
+            "the beach at jbr","the beach, jbr","jbr beach" ->
+                "https://www.visitdubai.com/en/places-to-visit/jumeirah-nessnass-beach"
+            "dubai islands beach" -> "https://www.visitdubai.com/en/places-to-visit/dubai-islands-beach"
+            else -> null
+        }
+    }
     fun cell(lat:Double,lon:Double)=
         "${floor(lat/.10).toInt()}_${floor(lon/.10).toInt()}"
     fun bounds(key:String):DoubleArray {
@@ -82,6 +96,7 @@ internal object BeachAccessPolicy {
  * The only request location is a coarse map cell, never the device GPS fix.
  */
 internal class BeachAccessStore(context:Context) {
+    companion object { const val EMPTY="{\"type\":\"FeatureCollection\",\"features\":[]}" }
     private val prefs=context.applicationContext.getSharedPreferences("terra_beach_access_v1",Context.MODE_PRIVATE)
     private val worker=Executors.newSingleThreadExecutor()
     private val main=Handler(Looper.getMainLooper())
@@ -102,9 +117,11 @@ internal class BeachAccessStore(context:Context) {
     private fun load(key:String) {
         if(closed || running)return
         val now=System.currentTimeMillis()
-        if(now-(attempted[key]?:0L)<300000L && delivered==key)return
-        if(now-(attempted[key]?:0L)<300000L)return
-        attempted[key]=now
+        val recentlyAttempted=now-(attempted[key]?:0L)<300000L
+        if(recentlyAttempted && delivered==key)return
+        // A return to a recently visited cell must still deliver its disk cache.
+        val retryAllowed=!recentlyAttempted
+        if(retryAllowed)attempted[key]=now
         running=true
         worker.execute {
             val cached=prefs.getString("cell_"+key,null)
@@ -112,7 +129,7 @@ internal class BeachAccessStore(context:Context) {
                 if(!closed && wanted==key) {delivered=key;callback?.invoke(cached)}
             }
             val fresh=now-prefs.getLong("at_"+key,0L)<86400000L
-            val result=if(fresh && cached!=null)null else runCatching{fetch(key)}.getOrNull()
+            val result=if(!retryAllowed || (fresh && cached!=null))null else runCatching{fetch(key)}.getOrNull()
             if(result!=null) {
                 val keys=(prefs.getString("keys","")?:"").split(",").filter{it.isNotBlank() && it!=key}.toMutableList()
                 keys.add(key)
@@ -127,6 +144,7 @@ internal class BeachAccessStore(context:Context) {
                 running=false
                 if(closed)return@post
                 if(wanted==key && result!=null) {delivered=key;callback?.invoke(result)}
+                else if(wanted==key && cached==null) {delivered=key;callback?.invoke(EMPTY)}
                 val next=wanted
                 if(next!=null && next!=key)load(next)
             }
@@ -213,13 +231,21 @@ internal class BeachAccessStore(context:Context) {
                 if(!complete)continue
             } else continue
             val conditional=tags.has("access:conditional") || tags.has("foot:conditional") || tags.has("fee:conditional")
-            val access=BeachAccessPolicy.classify(tags.optString("access"),tags.optString("fee"),conditional,tags.optString("foot"))
+            var access=BeachAccessPolicy.classify(tags.optString("access"),tags.optString("fee"),conditional,tags.optString("foot"))
+            val name=tags.optString("name:en",tags.optString("name"))
+            val first=polygons.first().first().first()
+            val evidence=if(access==BeachAccess.UNKNOWN && !conditional &&
+                tags.optString("access") in setOf("","yes","public","permissive") &&
+                tags.optString("foot") in setOf("","yes","public","permissive") &&
+                tags.optString("fee") in setOf("","no")) BeachAccessPolicy.officialPublic(name,first.lat,first.lon) else null
+            if(evidence!=null)access=BeachAccess.PUBLIC
             val geometry=JSONObject().put("type","MultiPolygon").put("coordinates",JSONArray().apply {
                 polygons.forEach{poly->put(JSONArray().apply{poly.forEach{put(ringJson(it))}})}
             })
             features.put(JSONObject().put("type","Feature").put("id","${type}_$id")
                 .put("geometry",geometry).put("properties",JSONObject()
-                    .put("access_status",access.name).put("name",tags.optString("name:en",tags.optString("name")))
+                    .put("access_status",access.name).put("name",name)
+                    .put("evidence",evidence ?: "OSM access/fee tags")
                     .put("source","https://www.openstreetmap.org/$type/$id")))
         }
         return JSONObject().put("type","FeatureCollection").put("features",features).toString()
