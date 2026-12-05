@@ -201,6 +201,19 @@ class BetaUpgradeInstrumentedTest {
                 assertEquals(16.5,map.zoomLevelDouble,.05)
                 assertEquals(original.latitude,map.mapCenter.latitude,.0002)
                 assertEquals(original.longitude,map.mapCenter.longitude,.0002)
+                val hotel=HotelBeachCatalog.objectives.first {it.beachAccess=="PRIVATE"}
+                val selected=type.getDeclaredMethod("selectTappedObjective",ReconObjective::class.java)
+                    .apply {isAccessible=true}.invoke(activity,hotel)
+                assertEquals(true,selected)
+                val beachCard=field("hologramCard").get(activity) as android.view.ViewGroup
+                val labels=mutableListOf<String>()
+                fun walk(view:android.view.View) {
+                    if(view is android.widget.TextView)labels.add(view.text.toString())
+                    if(view is android.view.ViewGroup)for(i in 0 until view.childCount)walk(view.getChildAt(i))
+                }
+                walk(beachCard)
+                assertTrue(labels.contains("PRIVATE / HOTEL BEACH"))
+                assertTrue(labels.contains("ACTIVITIES & FACILITIES"))
             }
         } finally {
             inst.runOnMainSync {activity.finish()}
