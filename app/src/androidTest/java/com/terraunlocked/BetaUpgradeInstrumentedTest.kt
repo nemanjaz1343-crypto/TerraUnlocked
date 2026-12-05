@@ -225,6 +225,56 @@ class BetaUpgradeInstrumentedTest {
         }
     }
 
+    @Test fun verifyCompletedPhotoCards() {
+        requireUpgradeRun()
+        val o=ReconObjectives.all.single{it.id=="almas"}
+        val filename="mission_1234567890.jpg"
+        val photoFile=File(context.filesDir,filename)
+        val image=android.graphics.Bitmap.createBitmap(40,30,android.graphics.Bitmap.Config.ARGB_8888)
+        image.eraseColor(android.graphics.Color.BLUE)
+        photoFile.outputStream().use{assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it))}
+        image.recycle()
+        val journal=FieldNotes(context)
+        val originalNotes=journal.load()
+        val state=context.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
+        val wasDone=state.getBoolean("done_"+o.id,false)
+        journal.save(originalNotes+FieldNote(o.latitude,o.longitude,o.name,"CHECKPOINT","Photo fixture",1L,"⚑",listOf(filename)))
+        ObjectiveStore(context).complete(o.id)
+        val activity=instrument.startActivitySync(android.content.Intent(context,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val type=MainActivity::class.java
+        fun field(name:String)=type.getDeclaredField(name).apply{isAccessible=true}
+        fun invoke(name:String)=type.getDeclaredMethod(name,ReconObjective::class.java).apply{isAccessible=true}.invoke(activity,o)
+        fun views(v:android.view.View):List<android.view.View> =
+            listOf(v)+if(v is android.view.ViewGroup)(0 until v.childCount).flatMap{views(v.getChildAt(it))} else emptyList()
+        try {
+            instrument.runOnMainSync{invoke("showObjective")}
+            android.os.SystemClock.sleep(600)
+            instrument.runOnMainSync{
+                val card=field("hologramCard").get(activity) as android.view.View
+                val thumb=views(card).filterIsInstance<android.widget.ImageView>()
+                    .firstOrNull{it.contentDescription=="Completed place photo"}
+                assertNotNull(thumb);assertNotNull(thumb!!.drawable)
+                invoke("expandObjective")
+            }
+            android.os.SystemClock.sleep(600)
+            instrument.runOnMainSync{
+                val card=field("hologramCard").get(activity) as android.view.View
+                val all=views(card)
+                assertTrue(all.filterIsInstance<android.widget.TextView>().any{it.text=="UPDATE PHOTO"})
+                val thumb=all.filterIsInstance<android.widget.ImageView>()
+                    .firstOrNull{it.contentDescription=="Check-in photo for "+o.name}
+                assertNotNull(thumb);assertNotNull(thumb!!.drawable)
+                assertTrue(ObjectiveStore(context).completed(o.id))
+            }
+        } finally {
+            instrument.runOnMainSync{activity.finish()}
+            journal.save(originalNotes)
+            state.edit().putBoolean("done_"+o.id,wasDone).commit()
+            photoFile.delete()
+        }
+    }
+
     private fun assertProfile() {
         assertEquals(listOf(fix),DiscoveryStore(context).load())
         assertEquals(listOf(note),FieldNotes(context).load())

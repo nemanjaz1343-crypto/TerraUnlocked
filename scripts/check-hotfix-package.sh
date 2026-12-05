@@ -6,7 +6,7 @@ previous_url=https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/downl
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 curl -fLsS --retry 3 --max-time 90 "$previous_url" -o "$tmp/previous.apk"
-printf '%s  %s\n' '5c649ec8ea7870a65db0708d81d32b12a3628e6e6e7c9dc71e93c32018bbb59c' "$tmp/previous.apk" | sha256sum -c
+printf '%s  %s\n' 'd8b7ecaa075caab1edd4441cdbf0178452a5d3087c5a24a3bda64072d90d0001' "$tmp/previous.apk" | sha256sum -c
 cert() {
   "$TERRA_APKSIGNER" verify --print-certs "$1" |
     awk '/certificate SHA-256 digest:/ {print $NF}'

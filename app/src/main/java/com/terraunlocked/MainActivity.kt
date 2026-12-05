@@ -3628,8 +3628,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
             val bitmap=android.graphics.BitmapFactory.decodeFile(file.absolutePath,options)
                 ?: return@runCatching null
-            val exif=android.media.ExifInterface(file.absolutePath)
-            val angle=when(exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)) {
+            val orientation=runCatching{android.media.ExifInterface(file.absolutePath)
+                .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)}.getOrDefault(1)
+            val angle=when(orientation) {
                 6 -> 90f
                 3 -> 180f
                 8 -> 270f
@@ -4386,10 +4387,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun requestObjectiveProofPhoto(o:ReconObjective) {
-        if(objectiveStore.completed(o.id)) {
-            status.text=terms.single+" ALREADY COMPLETED / "+o.name.take(30)
-            return
-        }
+        // Completed destinations can receive a new verified photo. The old
+        // photograph and original completion remain intact until save succeeds.
+        if(objectivePhotoTargetId!=null)return
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
             objectivePhotoPermissionId=o.id
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),12)
@@ -4567,6 +4567,39 @@ class MainActivity : Activity(), SensorEventListener {
         showCompactObjective(o,detail) {expandObjective(o)}
     }
 
+    private fun objectiveNameUnique(o:ReconObjective):Boolean =
+        knownObjectives().none{it.id!=o.id && it.name.trim().equals(o.name.trim(),true)}
+
+    private fun objectivePhotoCandidates(o:ReconObjective):List<String> =
+        ObjectivePhotoPolicy.candidates(o,fieldNotes.load(),objectiveNameUnique(o))
+
+    private fun bindObjectivePhoto(o:ReconObjective,owner:View,thumb:android.widget.ImageView,
+        maxDimension:Int,onLoaded:((String)->Unit)?=null,onMissing:(()->Unit)?=null) {
+        val files=objectivePhotoCandidates(o)
+        if(files.isEmpty()){onMissing?.invoke();return}
+        objectivePhotoWorker.execute {
+            var chosen:String?=null
+            var bitmap:android.graphics.Bitmap?=null
+            for(name in files) {
+                val candidate=loadOrientedPhoto(File(filesDir,name),maxDimension)
+                if(candidate!=null){chosen=name;bitmap=candidate;break}
+            }
+            val decoded=bitmap
+            val file=chosen
+            handler.post {
+                if(isDestroyed || hologramCard!==owner){decoded?.recycle();return@post}
+                if(decoded!=null && file!=null) {
+                    thumb.setImageBitmap(decoded)
+                    thumb.visibility=View.VISIBLE
+                    onLoaded?.invoke(file)
+                } else onMissing?.invoke()
+            }
+        }
+    }
+    private val objectivePhotoWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(2),
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
+
     private fun showCompactObjective(o:ReconObjective,detail:String,openDetails:()->Unit) {
         objectiveBubble?.dismiss()
         closeHologramCard()
@@ -4599,6 +4632,14 @@ class MainActivity : Activity(), SensorEventListener {
             if(metres<1000)"${metres.toInt()} m" else "%.1f km".format(java.util.Locale.US,metres/1000)
         }
         contents.addView(label(listOfNotNull(detail,distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1})
+        val completed=objectiveStore.completed(o.id)
+        val photo=if(completed)android.widget.ImageView(this).apply {
+            scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+            visibility=View.GONE
+            contentDescription="Completed place photo"
+            setOnClickListener {openDetails()}
+        } else null
+        if(photo!=null)body.addView(photo,LinearLayout.LayoutParams(dp(48),dp(48)).apply{rightMargin=dp(8)})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         body.addView(action("›").apply {
             contentDescription="Open place details"
@@ -4607,6 +4648,7 @@ class MainActivity : Activity(), SensorEventListener {
             setOnClickListener {openDetails()}
         },LinearLayout.LayoutParams(dp(44),dp(44)))
         hostObjectiveCard(body)
+        photo?.let{bindObjectivePhoto(o,body,it,180)}
     }
 
     private fun showObjectiveDetails(o:ReconObjective) {
@@ -4865,7 +4907,7 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         if(primaryIsPhoto)icon("Ⅱ","Deactivate follow",5)
-        else if(!completed)icon("▣","Photo check-in",6)
+        else icon("▣",if(completed)"Update check-in photo" else "Photo check-in",6)
         icon(if(stopIndex>=0)"−" else "+",if(stopIndex>=0)"Remove from expedition" else "Add to expedition",1)
         icon("≋","Open expeditions",2)
         if(saved)icon("⌖","Move pin",3)
@@ -4900,29 +4942,55 @@ class MainActivity : Activity(), SensorEventListener {
                 }
             }.start()
         }
-        val proof=notes.lastOrNull {it.kind=="CHECKPOINT" && it.title==o.name &&
-            GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<100.0}
-            ?.attachments?.lastOrNull {it.startsWith("mission_") && it.endsWith(".jpg") && File(it).name==it}
-        if(district==null || proof!=null)Thread {
-            val area=if(district==null)runCatching {
+        if(district==null)Thread {
+            val area=runCatching {
                 @Suppress("DEPRECATION")
                 android.location.Geocoder(this,java.util.Locale.ENGLISH)
                     .getFromLocation(o.latitude,o.longitude,1)?.firstOrNull()?.let {it.subLocality ?: it.locality}
-            }.getOrNull() else null
-            val photo=proof?.let {runCatching {loadOrientedPhoto(File(filesDir,it),560)}.getOrNull()}
+            }.getOrNull()
             runOnUiThread {
-                if(hologramCard!==body || isDestroyed){photo?.recycle();return@runOnUiThread}
-                if(!area.isNullOrBlank()) {
+                if(hologramCard===body && !isDestroyed && !area.isNullOrBlank()) {
                     districtLabel.text=area
                     districtLabel.visibility=View.VISIBLE
                 }
-                if(photo!=null)expandedInfo.addView(android.widget.ImageView(this).apply {
-                    setImageBitmap(photo)
-                    scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
-                    contentDescription="Check-in photo for "+o.name
-                },0,LinearLayout.LayoutParams(-1,dp(85)))
             }
         }.start()
+        if(completed) {
+            val photoPanel=LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL
+                setPadding(0,0,0,dp(9))
+            }
+            val thumb=android.widget.ImageView(this).apply {
+                scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+                contentDescription="Check-in photo for "+o.name
+                visibility=View.GONE
+            }
+            photoPanel.addView(thumb,LinearLayout.LayoutParams(-1,dp(116)))
+            val photoStatus=label("CHECK-IN PHOTO",10,palette.muted)
+            photoPanel.addView(photoStatus)
+            val update=cardButton("UPDATE PHOTO",false,photoAction)
+            photoPanel.addView(update,LinearLayout.LayoutParams(-1,dp(36)))
+            info.addView(photoPanel,2)
+            hostObjectiveCard(body)
+            bindObjectivePhoto(o,body,thumb,560,onLoaded={name->
+                thumb.setOnClickListener {
+                    objectivePhotoWorker.execute {
+                        val bitmap=loadOrientedPhoto(File(filesDir,name),1200)
+                        handler.post {
+                            if(isDestroyed || hologramCard!==body){bitmap?.recycle();return@post}
+                            if(bitmap!=null)android.app.AlertDialog.Builder(this)
+                                .setTitle(o.name).setView(android.widget.ImageView(this).apply {
+                                    setImageBitmap(bitmap);adjustViewBounds=true
+                                }).setPositiveButton("CLOSE",null).show()
+                        }
+                    }
+                }
+            },onMissing={
+                photoStatus.text="NO SAVED PHOTO"
+                update.text="ADD PHOTO"
+            })
+            return
+        }
         hostObjectiveCard(body)
     }
     private fun showObjectiveActions(anchor:View,options:List<Pair<Int,String>>,select:(Int)->Unit) {
@@ -7134,16 +7202,21 @@ class MainActivity : Activity(), SensorEventListener {
             val id=objectivePhotoTargetId
             val uri=cameraUri
             if(resultCode==RESULT_OK && id!=null && uri!=null) {
-                val objective=allObjectives()
+                val objective=knownObjectives()
                     .firstOrNull{it.id==id}
                 if(objective!=null) {
-                    val file=File(filesDir,"mission_"+System.currentTimeMillis()+".jpg")
+                    val wasCompleted=objectiveStore.completed(id)
+                    val file=File(filesDir,ObjectivePhotoPolicy.filename(id,System.currentTimeMillis()))
                     runCatching {
                         contentResolver.openInputStream(uri)?.use {input->
                             file.outputStream().use {output->input.copyTo(output)}
                         } ?: error("Cannot read camera image")
                         require(file.length()>0L) {"Empty camera image"}
-                        val idx=notes.indexOfFirst{it.kind=="CHECKPOINT" && it.title==objective.name}
+                        val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                        android.graphics.BitmapFactory.decodeFile(file.absolutePath,bounds)
+                        require(bounds.outWidth>0 && bounds.outHeight>0) {"Invalid camera image"}
+                        notes.clear();notes.addAll(fieldNotes.load())
+                        val idx=ObjectivePhotoPolicy.noteIndex(objective,notes,objectiveNameUnique(objective))
                         if(idx>=0) {
                             notes[idx]=notes[idx].copy(attachments=notes[idx].attachments+file.name)
                         } else {
@@ -7155,7 +7228,9 @@ class MainActivity : Activity(), SensorEventListener {
                         // captured, successfully saved photo for EACH stop.
                         fieldNotes.save(notes)
                         objectiveStore.complete(id)
-                        if(journeyStore.enabled && id in journeyStore.ids()) {
+                        if(wasCompleted) {
+                            status.text=terms.single+" / PHOTO UPDATED / COMPLETION KEPT"
+                        } else if(journeyStore.enabled && id in journeyStore.ids()) {
                             val next=journeyStore.next{objectiveStore.completed(it)}
                             objectiveStore.active=next
                             val (done,total)=journeyStore.progress{objectiveStore.completed(it)}
@@ -7164,13 +7239,17 @@ class MainActivity : Activity(), SensorEventListener {
                             else terms.single+" COMPLETE / "+terms.journey+
                                 " "+done+"/"+total+" / NEXT READY"
                         } else status.text=terms.single+" COMPLETED / GPS + PHOTO VERIFIED"
-                        refresh()
+                    }.onSuccess {
+                        // UI failure must never delete a successfully stored image.
+                        runCatching {refresh();if(wasCompleted)showObjectiveDetails(objective)}
                     }.onFailure {
                         file.delete()
-                        status.text=terms.single+" NOT COMPLETED / PHOTO SAVE FAILED"
+                        notes.clear();notes.addAll(fieldNotes.load())
+                        status.text=if(wasCompleted)"PHOTO UPDATE FAILED / COMPLETION KEPT" else terms.single+" NOT COMPLETED / PHOTO SAVE FAILED"
                     }
                 } else status.text=terms.single+" NOT COMPLETED / DESTINATION NOT FOUND"
-            } else status.text=terms.single+" NOT COMPLETED / PHOTO CANCELLED"
+            } else status.text=if(id!=null && objectiveStore.completed(id))
+                "PHOTO UPDATE CANCELLED / COMPLETION KEPT" else terms.single+" NOT COMPLETED / PHOTO CANCELLED"
             uri?.let {runCatching{contentResolver.delete(it,null,null)}}
             cameraUri=null
             objectivePhotoTargetId=null
@@ -7814,6 +7893,7 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(globalRefreshTask)
         globalObjectiveWorker.shutdown()
         activityWorker.shutdownNow()
+        objectivePhotoWorker.shutdownNow()
         foodWorker.shutdown()
         handler.removeCallbacks(eventRefreshTask)
         eventWorker.shutdown()
