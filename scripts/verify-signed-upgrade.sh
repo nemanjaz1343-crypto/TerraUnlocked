@@ -85,6 +85,7 @@ instrument verifyUpdatedRelease
 instrument verifyPublicDestinationProtection
 instrument verifyBundledHotelBeachCatalog
 instrument verifyCardCameraRestoration
+instrument verifyCompletedPhotoCards
 launch upgraded
 pan_sample upgraded
 adb uninstall com.terraunlocked.test
