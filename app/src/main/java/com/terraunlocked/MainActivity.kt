@@ -326,9 +326,11 @@ class MainActivity : Activity(), SensorEventListener {
     // Draw only reads this snapshot; networking/cache writes run on a worker.
     private val globalObjectiveStore by lazy{GlobalObjectiveStore(applicationContext)}
     private val objectiveLinkResolver by lazy{ObjectiveLinkResolver(applicationContext)}
-    private val activityWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val activityCache=object:LinkedHashMap<String,Pair<Long,Set<String>>>(32,.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,Set<String>>>?)=size>64
+    private val activityWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
+    private val activityCache=object:LinkedHashMap<String,Pair<Long,PlaceActivities.Scan>>(32,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Pair<Long,PlaceActivities.Scan>>?)=size>64
     }
     private var regionalObjectives:List<ReconObjective> = emptyList()
     private val globalObjectiveWorker=java.util.concurrent.Executors.newSingleThreadExecutor{
@@ -4707,7 +4709,7 @@ class MainActivity : Activity(), SensorEventListener {
         // feature is explicitly distinguished from a verified on-site amenity.
         val activityBlock=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(0,dp(8),0,0)}
         right.addView(activityBlock)
-        fun renderActivities(nearby:Set<String>?,state:String) {
+        fun renderActivities(scan:PlaceActivities.Scan?,state:String) {
             activityBlock.removeAllViews()
             fun addSection(title:String,ids:Set<String>) {
                 if(ids.isEmpty())return
@@ -4721,23 +4723,23 @@ class MainActivity : Activity(), SensorEventListener {
                 }
             }
             addSection("AT THIS PLACE / MAPPED",o.amenities)
-            addSection("NEARBY / WITHIN 150 M",nearby.orEmpty()-o.amenities)
+            addSection(if(scan?.inside==true)"WITHIN MAPPED AREA" else "NEARBY / WITHIN 150 M",scan?.items.orEmpty()-o.amenities)
             if(state.isNotBlank())activityBlock.addView(label(state,10,palette.muted))
         }
         val cachedActivity=activityCache[o.id]?.takeIf{System.currentTimeMillis()-it.first<3600000L}
         if(cachedActivity!=null)renderActivities(cachedActivity.second,
-            if(cachedActivity.second.isEmpty() && o.amenities.isEmpty())"No mapped activities found" else "")
+            if(cachedActivity.second.items.isEmpty() && o.amenities.isEmpty())"No mapped activities found" else "")
         else if(offline)renderActivities(null,"Nearby data unavailable offline")
         else {
             renderActivities(null,"Loading mapped activities…")
             activityWorker.execute {
-                val fetched=runCatching{PlaceActivities.nearby(o)}.getOrNull()
+                val fetched=runCatching{PlaceActivities.scan(o)}.getOrNull()
                 handler.post {
                     if(isDestroyed || isFinishing)return@post
                     if(fetched!=null)activityCache[o.id]=System.currentTimeMillis() to fetched
                     if(hologramCard===body)renderActivities(fetched,when {
                         fetched==null->"Nearby data unavailable"
-                        fetched.isEmpty() && o.amenities.isEmpty()->"No mapped activities found"
+                        fetched.items.isEmpty() && o.amenities.isEmpty()->"No mapped activities found"
                         else->""
                     })
                 }
