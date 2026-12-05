@@ -65,6 +65,8 @@ internal class VectorBasemap(
     private var beachAccessVisible=false
     private val beachStore=BeachAccessStore(context)
     private var beachJson=BeachAccessStore.EMPTY
+    var beachStatus="BEACH ACCESS / ZOOM IN"
+        private set
     private val beachRefresh=Runnable {refreshBeaches()}
     private val beachSourceId="terra-beach-access"
     private val beachPatternId="terra-beach-hatch"
@@ -324,12 +326,13 @@ internal class VectorBasemap(
         if(beachAccessVisible==visible)return
         beachAccessVisible=visible
         style?.let(::applyBeachVisibility)
-        if(visible)scheduleBeaches() else view.removeCallbacks(beachRefresh)
+        if(visible)scheduleBeaches() else {view.removeCallbacks(beachRefresh);beachStatus="BEACH ACCESS / OFF"}
     }
 
     private fun scheduleBeaches() {
         view.removeCallbacks(beachRefresh)
-        if(!enabled || !beachAccessVisible || networkBlocked || (lastCamera?.zoom ?: 0.0)<12.0)return
+        if(!enabled || !beachAccessVisible || networkBlocked)return
+        if((lastCamera?.zoom ?: 0.0)<12.0){beachStatus="BEACH ACCESS / ZOOM IN";return}
         view.postDelayed(beachRefresh,650L)
     }
     private fun refreshBeaches() {
@@ -337,7 +340,8 @@ internal class VectorBasemap(
         val camera=lastCamera ?: return
         if(camera.zoom<12.0)return
         val center=camera.target ?: return
-        beachStore.request(center.latitude,center.longitude) {json->
+        beachStore.request(center.latitude,center.longitude) {json,state->
+            beachStatus="BEACH ACCESS / "+state
             if(beachJson!=json) {
                 beachJson=json
                 style?.getSourceAs<GeoJsonSource>(beachSourceId)?.setGeoJson(json)
@@ -351,15 +355,29 @@ internal class VectorBasemap(
             for(id in listOf(prefix+"-fill",prefix+"-edge"))
                 style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
         }
-        style.getLayer("terra-beach-private-hatch")?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
+        for(id in listOf("terra-beach-private-hatch","terra-beach-fallback-fill","terra-beach-fallback-edge"))
+            style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
     }
 
     private fun addBeachAccess(style:Style) {
         style.addSource(GeoJsonSource(beachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(beachJson)))
-        val upper=style.layers.firstOrNull {it is FillExtrusionLayer || it is SymbolLayer}
+        // Put the access polygons ABOVE the complete basemap surface stack.
+        // The first symbol layer can occur BEFORE landcover in Liberty.
+        // In that case inserting below it hides the polygons under the sand.
+        // Preserve the vector building/label stack when it is above landcover.
+        val stack=style.layers
+        val lastSurface=stack.indexOfLast{it is FillLayer || it is BackgroundLayer || it is HillshadeLayer}
+        val upper=stack.drop(lastSurface+1).firstOrNull{it is FillExtrusionLayer || it is SymbolLayer}
         fun add(layer:org.maplibre.android.style.layers.Layer) {
             if(upper!=null)style.addLayerBelow(layer,upper.id) else style.addLayer(layer)
         }
+        // Native tile fallback is restricted to actual beach-tagged features.
+        // Generic sand (e.g. desert) must not be presented as a beach.
+        val nativeBeach=Expression.raw("""["any",["==",["get","class"],"beach"],["==",["get","subclass"],"beach"]]""")
+        add(FillLayer("terra-beach-fallback-fill","openmaptiles").withSourceLayer("landcover")
+            .withFilter(nativeBeach).withProperties(fillColor(BeachAccess.UNKNOWN.color),fillOpacity(.22f)).apply {minZoom=12f})
+        add(LineLayer("terra-beach-fallback-edge","openmaptiles").withSourceLayer("landcover")
+            .withFilter(nativeBeach).withProperties(lineColor(BeachAccess.UNKNOWN.color),lineWidth(1.6f),lineOpacity(.85f)).apply {minZoom=12f})
         // A tiny repeatable transparent hatch texture, rendered on the
         // polygon by the GPU. No additional geometry or frame callbacks.
         val hatch=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888)
@@ -373,12 +391,12 @@ internal class VectorBasemap(
             val prefix="terra-beach-"+status.name.lowercase(java.util.Locale.ROOT)
             val filter=Expression.eq(Expression.get("access_status"),Expression.literal(status.name))
             add(FillLayer(prefix+"-fill",beachSourceId).withFilter(filter)
-                .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).19f else .42f))
+                .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).40f else .60f))
                 .apply {minZoom=12f})
             if(status==BeachAccess.PRIVATE)add(FillLayer("terra-beach-private-hatch",beachSourceId)
                 .withFilter(filter).withProperties(fillPattern(beachPatternId),fillOpacity(.65f)).apply {minZoom=13f})
             val edge=LineLayer(prefix+"-edge",beachSourceId).withFilter(filter)
-                .withProperties(lineColor(status.color),lineWidth(1.4f),lineOpacity(.82f)).apply {minZoom=12f}
+                .withProperties(lineColor(status.color),lineWidth(2.3f),lineOpacity(.95f)).apply {minZoom=12f}
             if(status==BeachAccess.PRIVATE)edge.setProperties(lineDasharray(arrayOf(2f,2f)))
             add(edge)
         }
