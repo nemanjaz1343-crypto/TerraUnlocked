@@ -60,10 +60,22 @@ internal object PlaceActivities {
         }
     }
 
-    /** One bounded request, on card expansion only. No map-frame work. */
-    fun nearby(o:ReconObjective):Set<String> {
-        val around="(around:150,${o.latitude},${o.longitude})"
-        val query="""[out:json][timeout:15];(
+    data class Scan(val items:Set<String>,val inside:Boolean)
+
+    /** On expansion, prefer the actual mapped park area over a proximity guess.
+     * If OSM has no usable area, label the fallback explicitly as nearby. */
+    fun scan(o:ReconObjective):Scan {
+        val source=Regex("^https://www\\.openstreetmap\\.org/(way|relation)/([0-9]+)$").matchEntire(o.source)
+        if(source!=null && KitObjectiveCategory.of(o)=="park") {
+            val (type,id)=source.destructured
+            val inside=runCatching{query("$type($id);map_to_area->.venue;","(area.venue)")}.getOrNull()
+            if(!inside.isNullOrEmpty())return Scan(inside,true)
+        }
+        return Scan(query("","(around:150,${o.latitude},${o.longitude})"),false)
+    }
+
+    private fun query(prefix:String,around:String):Set<String> {
+        val query="""[out:json][timeout:15];$prefix(
             nwr["leisure"~"^(fitness_station|fitness_centre|pitch|sports_centre|playground|swimming_pool|bathing_place|dog_park|picnic_table)$"]$around;
             nwr["amenity"~"^(toilets|drinking_water|shower|restaurant|cafe|fast_food|parking|bbq|bench)$"]$around;
             nwr["tourism"="picnic_site"]$around;
