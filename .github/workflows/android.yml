@@ -153,7 +153,7 @@ jobs:
           [[ "$latest" == v0.5.32 ]]
           gh release create "$TERRA_TAG" "$TERRA_APK" --draft --target "$GITHUB_SHA" \
             --title 'TERRA v0.5.33' \
-            --notes 'Compact card on first tap, expand on second tap. Indoor approximate location preview from fresh network/fused/GNSS fixes with uncertainty rings in 2D and 3D. Approximate positions never authorize discoveries or check-ins. Existing signed upgrade tests required.'
+            --notes 'Compact card on first tap, expand on second tap. Indoor approximate location preview from fresh network/fused/GNSS fixes with uncertainty rings in 2D and 3D. Approximate positions never authorize discoveries or check-ins. Completed objectives show saved photo thumbnails in compact/full cards and allow verified camera photo updates while keeping prior photos and completion. Existing signed upgrade tests required.'
           mkdir -p "$RUNNER_TEMP/release-check"
           gh release download "$TERRA_TAG" -p "$TERRA_APK" -D "$RUNNER_TEMP/release-check"
           cmp "$TERRA_APK" "$RUNNER_TEMP/release-check/$TERRA_APK"
