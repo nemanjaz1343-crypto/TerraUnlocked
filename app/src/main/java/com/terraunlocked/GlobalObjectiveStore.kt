@@ -203,8 +203,8 @@ internal class GlobalObjectiveStore(context:Context) {
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
                 nwr["leisure"~"^(nature_reserve|park|garden|sports_centre|stadium)$"]["name"]($box);
-                ${if(band==5)"""way["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);relation["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);way["landuse"~"^(village_green|recreation_ground|grass)$"]["access"!~"^(private|no)$"]($box);""" else ""}
-            );out center 240;""".trimIndent()
+            );out center ${if(band==5)180 else 240};
+            ${if(band==5)"""(way["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);relation["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);way["landuse"~"^(village_green|recreation_ground|grass)$"]["access"!~"^(private|no)$"]($box);relation["landuse"~"^(village_green|recreation_ground|grass)$"]["access"!~"^(private|no)$"]($box););out center 180;""" else ""}""".trimIndent()
         }
         val payload="data="+URLEncoder.encode(query,"UTF-8")
         var body:String?=null
