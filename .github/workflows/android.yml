@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main, terra-v0.5.28]
+    branches: [main, terra-v0.5.29]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
   signed-candidate:
     if: |
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.28' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.29' || github.ref == 'refs/heads/main'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -139,8 +139,8 @@ jobs:
           gh release create "$TERRA_TAG" "$TERRA_APK" --title "TerraUnlocked $TERRA_TAG" \
             --notes-file "$RUNNER_TEMP/terra-release-notes.md" --latest --target "$GITHUB_SHA"
 
-      - name: Publish verified v0.5.28 hotfix for in-app updates
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.28'
+      - name: Publish verified v0.5.29 hotfix for in-app updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.29'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -150,18 +150,10 @@ jobs:
             exit 0
           fi
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          # A preceding v0.5.27 pipeline may still be finishing.
-          for attempt in {1..60}; do
-            previous_status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46490645012" --jq .status)
-            [[ "$previous_status" == completed ]] && break
-            sleep 5
-          done
-          [[ "$previous_status" == completed ]]
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$latest" == v0.5.26 || "$latest" == v0.5.27 ]]
+          [[ "$latest" == v0.5.28 ]]
           gh release create "$TERRA_TAG" "$TERRA_APK" --draft --target "$GITHUB_SHA" \
-            --title 'TERRA v0.5.28' \
-            --notes 'Protected public destinations and restored previously hidden entries. Three new Dubai landmarks, corrected coordinates and roof-aligned markers. Raised translucent expedition controls. Includes v0.5.27 mist and zoom improvements. Signed upgrade from v0.5.26 verified.'
+            --title 'TERRA v0.5.29' \
+            --notes 'Optional Beach Access overlay: actual OSM beach polygons, public, paid, restricted and unknown access colors, private hatching, regional cache, zoom-aware deferred requests. Access data may be incomplete; confirm access locally. Signed update from v0.5.28 must pass before publication.'
           mkdir -p "$RUNNER_TEMP/release-check"
           gh release download "$TERRA_TAG" -p "$TERRA_APK" -D "$RUNNER_TEMP/release-check"
           cmp "$TERRA_APK" "$RUNNER_TEMP/release-check/$TERRA_APK"
