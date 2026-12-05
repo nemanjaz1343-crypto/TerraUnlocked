@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main, terra-v0.5.32]
+    branches: [main, terra-v0.5.33]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
   signed-candidate:
     if: |
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.32' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.33' || github.ref == 'refs/heads/main'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -139,8 +139,8 @@ jobs:
           gh release create "$TERRA_TAG" "$TERRA_APK" --title "TerraUnlocked $TERRA_TAG" \
             --notes-file "$RUNNER_TEMP/terra-release-notes.md" --latest --target "$GITHUB_SHA"
 
-      - name: Publish verified v0.5.32 hotfix for in-app updates
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.32'
+      - name: Publish verified v0.5.33 hotfix for in-app updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.33'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -150,10 +150,10 @@ jobs:
             exit 0
           fi
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$latest" == v0.5.31 ]]
+          [[ "$latest" == v0.5.32 ]]
           gh release create "$TERRA_TAG" "$TERRA_APK" --draft --target "$GITHUB_SHA" \
-            --title 'TERRA v0.5.32' \
-            --notes 'Beach markers use standard blue palm destination icons and access info cards, without permanent labels. More mapped neighbourhood parks and green spaces at close zoom. Shared destination activity icons distinguish mapped on-site tags from nearby amenities. Signed upgrade from v0.5.31 required.'
+            --title 'TERRA v0.5.33' \
+            --notes 'Compact card on first tap, expand on second tap. Indoor approximate location preview from fresh network/fused/GNSS fixes with uncertainty rings in 2D and 3D. Approximate positions never authorize discoveries or check-ins. Existing signed upgrade tests required.'
           mkdir -p "$RUNNER_TEMP/release-check"
           gh release download "$TERRA_TAG" -p "$TERRA_APK" -D "$RUNNER_TEMP/release-check"
           cmp "$TERRA_APK" "$RUNNER_TEMP/release-check/$TERRA_APK"
