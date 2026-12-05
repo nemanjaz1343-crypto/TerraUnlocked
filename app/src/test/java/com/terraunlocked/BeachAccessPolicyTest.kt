@@ -16,6 +16,7 @@ class BeachAccessPolicyTest {
         assertNotNull(BeachAccessPolicy.officialPublic("Kite Beach",25.17,55.20))
         assertNull(BeachAccessPolicy.officialPublic("Kite Beach",36.0,25.0))
         assertNull(BeachAccessPolicy.officialPublic("Unnamed beach",25.17,55.20))
+        assertNull(BeachAccessPolicy.officialPublic("JBR Beach",25.08,55.13))
     }
     @Test fun multipolygonRingsAreJoinedWithoutInventingEdges() {
         val a=BeachAccessPolicy.XY(0.0,0.0)
