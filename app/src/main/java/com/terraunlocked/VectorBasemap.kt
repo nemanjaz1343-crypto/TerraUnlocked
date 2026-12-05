@@ -15,7 +15,6 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.BackgroundLayer
-import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.HillshadeLayer
@@ -70,7 +69,6 @@ internal class VectorBasemap(
         private set
     private val beachRefresh=Runnable {refreshBeaches()}
     private val beachSourceId="terra-beach-access"
-    private val hotelBeachSourceId="terra-hotel-beach-catalog"
     private val beachPatternId="terra-beach-hatch"
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
