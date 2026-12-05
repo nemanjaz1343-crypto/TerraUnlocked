@@ -3628,8 +3628,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
             val bitmap=android.graphics.BitmapFactory.decodeFile(file.absolutePath,options)
                 ?: return@runCatching null
-            val exif=android.media.ExifInterface(file.absolutePath)
-            val angle=when(exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)) {
+            val orientation=runCatching{android.media.ExifInterface(file.absolutePath)
+                .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)}.getOrDefault(1)
+            val angle=when(orientation) {
                 6 -> 90f
                 3 -> 180f
                 8 -> 270f
@@ -7238,8 +7239,9 @@ class MainActivity : Activity(), SensorEventListener {
                             else terms.single+" COMPLETE / "+terms.journey+
                                 " "+done+"/"+total+" / NEXT READY"
                         } else status.text=terms.single+" COMPLETED / GPS + PHOTO VERIFIED"
-                        refresh()
-                        if(wasCompleted)showObjectiveDetails(objective)
+                    }.onSuccess {
+                        // UI failure must never delete a successfully stored image.
+                        runCatching {refresh();if(wasCompleted)showObjectiveDetails(objective)}
                     }.onFailure {
                         file.delete()
                         notes.clear();notes.addAll(fieldNotes.load())
