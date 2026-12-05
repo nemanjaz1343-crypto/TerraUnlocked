@@ -6803,6 +6803,18 @@ class MainActivity : Activity(), SensorEventListener {
                     beachLegend.addView(label("■  "+access.label,11,access.color).apply {setPadding(dp(6),dp(2),0,dp(2))})
                 }
                 optionGrid.addView(beachLegend)
+                val beachState=label(vectorBasemap?.beachStatus ?: "BEACH ACCESS / VECTOR MAP REQUIRED",11,sand)
+                optionGrid.addView(beachState)
+                val updateBeachState=object:Runnable {
+                    override fun run() {
+                        if(!beachState.isAttachedToWindow)return
+                        beachState.text=if(layerVisible("BEACH_ACCESS"))
+                            vectorBasemap?.beachStatus ?: "BEACH ACCESS / VECTOR MAP REQUIRED"
+                        else "BEACH ACCESS / OFF"
+                        beachState.postDelayed(this,1000L)
+                    }
+                }
+                beachState.postDelayed(updateBeachState,1000L)
                 optionGrid.addView(label("Zoom in on vector map. OSM access data may be incomplete; confirm entry on site.",11,sage))
                 optionGrid.addView(android.widget.Switch(this).apply {
                     text="Atmospheric 3D mist (experimental)"
