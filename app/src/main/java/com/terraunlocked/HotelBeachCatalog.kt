@@ -45,6 +45,12 @@ internal object HotelBeachCatalog {
             n in site.aliases && GlobalObjectivePolicy.distanceMetres(lat,lon,site.lat,site.lon)<750.0
         }
     }
+    val objectives:List<ReconObjective> by lazy {
+        sites.map {site->ReconObjective("hotel_beach_"+site.id,site.name+" Beach","NATURE",
+            site.lat,site.lon,"Hotel beach · Hotel location, not beach entrance.",site.evidence,
+            site.access.name)}
+    }
+
     fun featureCollection():String {
         val features=JSONArray()
         for(site in sites)features.put(JSONObject().put("type","Feature").put("id",site.id)
