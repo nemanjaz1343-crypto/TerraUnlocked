@@ -746,7 +746,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         refresh()
-        if(category=="FOOTPATHS")updateVectorBasemap()
+        if(category=="FOOTPATHS" || category=="BEACH_ACCESS")updateVectorBasemap()
         if(category=="GRID")tacticalGrid?.visibility=if(show)View.VISIBLE else View.GONE
         if(category=="DINING" && show)scheduleGlobalObjectiveRefresh(0L)
         if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
@@ -798,7 +798,8 @@ class MainActivity : Activity(), SensorEventListener {
                 "EVENT_CONCERT" to "CONCERTS",
                 "EVENT_OTHER" to "OTHER EVENTS"),
             "PLACES" to listOf(
-                "MALLS" to "▤  MALLS (${malls.size})"),
+                "MALLS" to "▤  MALLS (${malls.size})",
+                "BEACH_ACCESS" to "BEACH ACCESS"),
             "TRANSPORT" to listOf(
                 "METRO" to "Ⓜ  METRO",
                 "TAXI" to "▣  TAXI (${taxiStands.size})"),
@@ -1537,7 +1538,7 @@ class MainActivity : Activity(), SensorEventListener {
         malls.addAll(mallStore.load())
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
-            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","FOOTPATHS","GRID"))
+            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","FOOTPATHS","GRID","BEACH_ACCESS"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
             layerFilters["DINING"]=prefs.getBoolean("DINING",prefs.getBoolean("FOOD_PREMIUM",true))
         }
@@ -6246,6 +6247,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
+        vectorBasemap?.setBeachAccessVisible(layerVisible("BEACH_ACCESS"))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
     }
 
@@ -6789,6 +6791,19 @@ class MainActivity : Activity(), SensorEventListener {
             }
             if(tab=="DISPLAY") {
                 val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                optionGrid.addView(android.widget.Switch(this).apply {
+                    text="Beach Access"
+                    setTextColor(sand)
+                    minimumHeight=dp(48)
+                    isChecked=layerVisible("BEACH_ACCESS")
+                    setOnCheckedChangeListener {_,enabled->setLayerVisible("BEACH_ACCESS",enabled)}
+                },LinearLayout.LayoutParams(-1,-2))
+                val beachLegend=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
+                for(access in BeachAccess.entries) {
+                    beachLegend.addView(label("■  "+access.label,11,access.color).apply {setPadding(dp(6),dp(2),0,dp(2))})
+                }
+                optionGrid.addView(beachLegend)
+                optionGrid.addView(label("Zoom in on vector map. OSM access data may be incomplete; confirm entry on site.",11,sage))
                 optionGrid.addView(android.widget.Switch(this).apply {
                     text="Atmospheric 3D mist (experimental)"
                     setTextColor(sand)
