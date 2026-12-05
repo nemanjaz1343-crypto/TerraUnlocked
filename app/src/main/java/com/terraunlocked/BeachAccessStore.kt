@@ -44,7 +44,7 @@ internal object BeachAccessPolicy {
             "kite beach","sunset beach","nessnass beach","jumeirah open beach","jumeirah public beach" ->
                 "https://www.visitdubai.com/en/explore-dubai/dubai-neighbourhoods/jumeirah"
             "the beach at jbr","the beach, jbr","jbr beach" ->
-                "https://www.visitdubai.com/en/places-to-visit/jumeirah-nessnass-beach"
+                "https://www.visitdubai.com/en/places-to-visit/beach-jbr"
             "dubai islands beach" -> "https://www.visitdubai.com/en/places-to-visit/dubai-islands-beach"
             else -> null
         }
