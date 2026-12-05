@@ -9,9 +9,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
 curl --fail --silent --show-error --location --retry 3 --max-time 90 \
-  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.29/TerraUnlocked-v0.5.29.apk' \
+  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.30/TerraUnlocked-v0.5.30.apk' \
   -o "$work/previous.apk"
-printf '%s  %s\n' 'd1896d5fa86fb50f697a419a61daf0ac530d775f283a8f891f5f3e3bc14ebb1f' "$work/previous.apk" | sha256sum -c
+printf '%s  %s\n' '7232b22059fba0138940753ee11222d480ccae8025ed4f152333519239717094' "$work/previous.apk" | sha256sum -c
 
 die() { echo "::error::$*" >&2; exit 1; }
 signer="${TERRA_APKSIGNER:-$ANDROID_HOME/build-tools/35.0.0/apksigner}"
@@ -43,7 +43,7 @@ fi
 [[ "$(cert "$work/test.apk")" == "$previous_cert" ]] || die "QA APK signer differs from app signer"
 
 instrument() {
-  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.29 -e expectedVersion "$version" \
+  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.30 -e expectedVersion "$version" \
     -e class "com.terraunlocked.BetaUpgradeInstrumentedTest#$1" \
     com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/$1.txt"
   grep -Eq 'OK \(1 test\)' "$output/$1.txt" || die "Instrumentation failed: $1"
@@ -83,6 +83,7 @@ instrument verifyOnDiskBeforeUpgrade
 adb install -r "$candidate"
 instrument verifyUpdatedRelease
 instrument verifyPublicDestinationProtection
+instrument verifyBundledHotelBeachCatalog
 instrument verifyCardCameraRestoration
 launch upgraded
 pan_sample upgraded

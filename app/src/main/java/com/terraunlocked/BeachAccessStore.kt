@@ -95,7 +95,7 @@ internal object BeachAccessPolicy {
  */
 internal class BeachAccessStore(context:Context) {
     companion object { const val EMPTY="{\"type\":\"FeatureCollection\",\"features\":[]}" }
-    private val prefs=context.applicationContext.getSharedPreferences("terra_beach_access_v2",Context.MODE_PRIVATE)
+    private val prefs=context.applicationContext.getSharedPreferences("terra_beach_access_v3",Context.MODE_PRIVATE)
     private val worker=Executors.newSingleThreadExecutor()
     private val main=Handler(Looper.getMainLooper())
     private var closed=false
@@ -156,7 +156,7 @@ internal class BeachAccessStore(context:Context) {
 
     private fun fetch(key:String):String {
         val box=BeachAccessPolicy.bounds(key).joinToString(",")
-        val query="[out:json][timeout:22];(way[\"natural\"=\"beach\"]($box);relation[\"natural\"=\"beach\"][\"type\"=\"multipolygon\"]($box););out geom;"
+        val query="[out:json][timeout:22];(way[\"natural\"=\"beach\"]($box);relation[\"natural\"=\"beach\"][\"type\"=\"multipolygon\"]($box);way[\"leisure\"~\"^(resort|beach_resort)$\"][\"name\"]($box);relation[\"leisure\"~\"^(resort|beach_resort)$\"][\"name\"][\"type\"=\"multipolygon\"]($box);way[\"tourism\"=\"hotel\"][!\"building\"][\"name\"]($box);relation[\"tourism\"=\"hotel\"][!\"building\"][\"name\"][\"type\"=\"multipolygon\"]($box););out geom;"
         val data="data="+URLEncoder.encode(query,"UTF-8")
         for((host,post) in listOf(
             "https://overpass.private.coffee/api/interpreter" to false,
@@ -236,26 +236,20 @@ internal class BeachAccessStore(context:Context) {
     private fun ringJson(ring:List<BeachAccessPolicy.XY>)=JSONArray().apply {
         ring.forEach{put(JSONArray().put(it.lon).put(it.lat))}
     }
-    private fun decode(elements:JSONArray):String {
-        val features=JSONArray()
-        for(i in 0 until elements.length().coerceAtMost(1500)) {
-            val e=elements.optJSONObject(i)?:continue
-            val tags=e.optJSONObject("tags")?:continue
-            val type=e.optString("type")
-            val id=e.optLong("id")
-            if(id<=0)continue
+    private fun polygons(e:JSONObject):List<List<List<BeachAccessPolicy.XY>>>? {
+        val type=e.optString("type")
             val polygons=mutableListOf<MutableList<List<BeachAccessPolicy.XY>>>()
             if(type=="way") {
-                val ring=points(e.optJSONArray("geometry"))?:continue
-                if(ring.size<4 || ring.first()!=ring.last())continue
+                val ring=points(e.optJSONArray("geometry"))?:return null
+                if(ring.size<4 || ring.first()!=ring.last())return null
                 polygons.add(mutableListOf(ring))
             } else if(type=="relation") {
-                val members=e.optJSONArray("members")?:continue
+                val members=e.optJSONArray("members")?:return null
                 val outer=mutableListOf<List<BeachAccessPolicy.XY>>()
                 val inner=mutableListOf<List<BeachAccessPolicy.XY>>()
                 var complete=true
                 for(j in 0 until members.length()) {
-                    val m=members.optJSONObject(j)?:continue
+                    val m=members.optJSONObject(j)?:return null
                     if(m.optString("type")!="way")continue
                     val p=points(m.optJSONArray("geometry"))
                     if(p==null) {complete=false;break}
@@ -263,18 +257,47 @@ internal class BeachAccessStore(context:Context) {
                     else if(m.optString("role")=="outer" || m.optString("role").isEmpty())outer.add(p)
                     else {complete=false;break}
                 }
-                if(!complete)continue
-                val outs=BeachAccessPolicy.joinRings(outer)?:continue
-                val ins=BeachAccessPolicy.joinRings(inner)?:continue
-                if(outs.isEmpty())continue
+                if(!complete)return null
+                val outs=BeachAccessPolicy.joinRings(outer)?:return null
+                val ins=BeachAccessPolicy.joinRings(inner)?:return null
+                if(outs.isEmpty())return null
                 outs.forEach{polygons.add(mutableListOf(it))}
                 for(hole in ins) {
                     val owner=polygons.firstOrNull{BeachAccessPolicy.contains(it.first(),hole.first())}
                     if(owner==null) {complete=false;break}
                     owner.add(hole)
                 }
-                if(!complete)continue
-            } else continue
+                if(!complete)return null
+            } else return null
+
+        return polygons
+    }
+    private fun geometryJson(polygons:List<List<List<BeachAccessPolicy.XY>>>)=
+        JSONObject().put("type","MultiPolygon").put("coordinates",JSONArray().apply {
+            polygons.forEach{poly->put(JSONArray().apply{poly.forEach{put(ringJson(it))}})}
+        })
+
+    private fun decode(elements:JSONArray):String {
+        val features=JSONArray()
+        val resorts=mutableListOf<Triple<HotelBeachCatalog.Site,List<List<List<BeachAccessPolicy.XY>>>,String>>()
+        for(i in 0 until elements.length().coerceAtMost(1500)) {
+            val e=elements.optJSONObject(i)?:continue
+            val tags=e.optJSONObject("tags")?:continue
+            if(tags.has("building") || tags.optString("natural")=="beach")continue
+            if(tags.optString("leisure") !in setOf("resort","beach_resort") && tags.optString("tourism")!="hotel")continue
+            val polygons=polygons(e)?:continue
+            val first=polygons.firstOrNull()?.firstOrNull()?.firstOrNull()?:continue
+            val site=HotelBeachCatalog.match(tags.optString("name:en",tags.optString("name")),first.lat,first.lon)?:continue
+            resorts.add(Triple(site,polygons,"https://www.openstreetmap.org/"+e.optString("type")+"/"+e.optLong("id")))
+        }
+        for(i in 0 until elements.length().coerceAtMost(1500)) {
+            val e=elements.optJSONObject(i)?:continue
+            val tags=e.optJSONObject("tags")?:continue
+            if(tags.optString("natural")!="beach")continue
+            val type=e.optString("type")
+            val id=e.optLong("id")
+            if(id<=0)continue
+            val polygons=polygons(e)?:continue
             val conditional=tags.has("access:conditional") || tags.has("foot:conditional") || tags.has("fee:conditional")
             var access=BeachAccessPolicy.classify(tags.optString("access"),tags.optString("fee"),conditional,tags.optString("foot"))
             val name=tags.optString("name:en",tags.optString("name"))
@@ -284,14 +307,26 @@ internal class BeachAccessStore(context:Context) {
                 tags.optString("foot") in setOf("","yes","public","permissive") &&
                 tags.optString("fee") in setOf("","no")) BeachAccessPolicy.officialPublic(name,first.lat,first.lon) else null
             if(evidence!=null)access=BeachAccess.PUBLIC
-            val geometry=JSONObject().put("type","MultiPolygon").put("coordinates",JSONArray().apply {
-                polygons.forEach{poly->put(JSONArray().apply{poly.forEach{put(ringJson(it))}})}
-            })
+            val geometry=geometryJson(polygons)
             features.put(JSONObject().put("type","Feature").put("id","${type}_$id")
                 .put("geometry",geometry).put("properties",JSONObject()
                     .put("access_status",access.name).put("name",name)
                     .put("evidence",evidence ?: "OSM access/fee tags")
                     .put("source","https://www.openstreetmap.org/$type/$id")))
+            // Never override an explicit access or fee tag or official public status.
+            if(access==BeachAccess.UNKNOWN && !conditional &&
+                tags.optString("access").isBlank() && tags.optString("foot").isBlank() && tags.optString("fee").isBlank()) {
+                for((site,grounds,source) in resorts) {
+                    val overlap=polygons.flatMap{b->grounds.flatMap{g->HotelBeachGeometry.intersection(b,g)}}
+                    if(overlap.isEmpty())continue
+                    features.put(JSONObject().put("type","Feature").put("id","overlap_"+site.id+"_"+type+"_"+id)
+                        .put("geometry",geometryJson(overlap)).put("properties",JSONObject()
+                            .put("hotel_overlap",site.access.name).put("name",site.name)
+                            .put("confidence","MAPPED_OVERLAP_NOT_ACCESS_BOUNDARY")
+                            .put("source",source).put("beach_source","https://www.openstreetmap.org/$type/$id")
+                            .put("evidence",site.evidence)))
+                }
+            }
         }
         return JSONObject().put("type","FeatureCollection").put("features",features).toString()
     }

@@ -1,7 +1,7 @@
 name: TerraUnlocked Android APK
 on:
   push:
-    branches: [main, terra-v0.5.30]
+    branches: [main, terra-v0.5.31]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
   signed-candidate:
     if: |
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.30' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/terra-v0.5.31' || github.ref == 'refs/heads/main'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -139,8 +139,8 @@ jobs:
           gh release create "$TERRA_TAG" "$TERRA_APK" --title "TerraUnlocked $TERRA_TAG" \
             --notes-file "$RUNNER_TEMP/terra-release-notes.md" --latest --target "$GITHUB_SHA"
 
-      - name: Publish verified v0.5.30 hotfix for in-app updates
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.30'
+      - name: Publish verified v0.5.31 hotfix for in-app updates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TERRA_TAG == 'v0.5.31'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -150,10 +150,10 @@ jobs:
             exit 0
           fi
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$latest" == v0.5.29 ]]
+          [[ "$latest" == v0.5.30 ]]
           gh release create "$TERRA_TAG" "$TERRA_APK" --draft --target "$GITHUB_SHA" \
-            --title 'TERRA v0.5.30' \
-            --notes 'Beach Access visibility fix, native beach fallback, stronger borders, live data status, alternate Overpass request methods and cautious JBR access classification. Signed upgrade from v0.5.29 must pass.'
+            --title 'TERRA v0.5.31' \
+            --notes 'Bundled verified hotel beach locations in Dubai; orange hotel-beach markers and gold day-pass markers work without Overpass. Optional mapped resort/beach intersections with dashed boundaries are estimates, not verified access limits. Signed upgrade from v0.5.30 required.'
           mkdir -p "$RUNNER_TEMP/release-check"
           gh release download "$TERRA_TAG" -p "$TERRA_APK" -D "$RUNNER_TEMP/release-check"
           cmp "$TERRA_APK" "$RUNNER_TEMP/release-check/$TERRA_APK"

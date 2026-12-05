@@ -89,6 +89,21 @@ class BetaUpgradeInstrumentedTest {
         assertEquals(mapped,GlobalObjectiveStore(context).savedObjectives().single())
     }
 
+    @Test fun verifyBundledHotelBeachCatalog() {
+        requireUpgradeRun()
+        // The source must exist without a single network response or cached polygon.
+        val collection=org.json.JSONObject(HotelBeachCatalog.featureCollection()).getJSONArray("features")
+        assertEquals(8,collection.length())
+        for(i in 0 until collection.length()) {
+            val feature=collection.getJSONObject(i)
+            assertEquals("Point",feature.getJSONObject("geometry").getString("type"))
+            val props=feature.getJSONObject("properties")
+            assertEquals("HOTEL_POINT",props.getString("location_kind"))
+            assertTrue(props.getString("source").startsWith("https://"))
+            assertTrue(props.getString("label").contains("HOTEL BEACH") || props.getString("label").contains("DAY PASS"))
+        }
+    }
+
     @Test fun verifyPublicDestinationProtection() {
         requireUpgradeRun()
         val prefs=context.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
