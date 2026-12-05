@@ -180,9 +180,49 @@ internal class BeachAccessStore(context:Context) {
                     decode(json.getJSONArray("elements"))
                 } finally {conn.disconnect()}
             }.getOrNull()
-            if(result!=null)return result
+            if(result!=null && count(result)>0)return result
         }
+        // The documented beach way IDs are a limited fallback for Dubai,
+        // using OSM's actual node geometry rather than guessed boundaries.
+        val bounds=BeachAccessPolicy.bounds(key)
+        val known=listOf(Triple(320162564L,25.08078,55.13210),
+            Triple(89659245L,25.14821,55.19428),
+            Triple(682854626L,25.17549,55.21681))
+        val elements=JSONArray()
+        for((id,lat,lon) in known) {
+            if(lat !in bounds[0]..bounds[2] || lon !in bounds[1]..bounds[3])continue
+            val item=runCatching {fetchKnownWay(id)}.getOrNull()
+            if(item!=null)elements.put(item)
+        }
+        if(elements.length()>0)return decode(elements)
         throw java.io.IOException("Beach geometry unavailable")
+    }
+
+    private fun fetchKnownWay(id:Long):JSONObject? {
+        val conn=URL("https://api.openstreetmap.org/api/0.6/way/$id/full.json").openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout=5000
+            conn.readTimeout=9000
+            conn.setRequestProperty("User-Agent","TerraUnlocked Beach Access")
+            if(conn.responseCode!=200)return null
+            val all=JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).getJSONArray("elements")
+            val nodes=HashMap<Long,JSONObject>()
+            var way:JSONObject?=null
+            for(i in 0 until all.length()) {
+                val e=all.getJSONObject(i)
+                if(e.optString("type")=="node")nodes[e.getLong("id")]=e
+                if(e.optString("type")=="way" && e.optLong("id")==id)way=e
+            }
+            val w=way?:return null
+            if(w.optJSONObject("tags")?.optString("natural")!="beach")return null
+            val geometry=JSONArray()
+            val ids=w.getJSONArray("nodes")
+            for(i in 0 until ids.length()) {
+                val n=nodes[ids.getLong(i)]?:return null
+                geometry.put(JSONObject().put("lat",n.getDouble("lat")).put("lon",n.getDouble("lon")))
+            }
+            return w.put("geometry",geometry)
+        } finally {conn.disconnect()}
     }
     private fun points(a:JSONArray?):List<BeachAccessPolicy.XY>? {
         if(a==null || a.length()>20000)return null
