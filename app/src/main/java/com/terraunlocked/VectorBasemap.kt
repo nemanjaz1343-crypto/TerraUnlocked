@@ -414,6 +414,7 @@ internal class VectorBasemap(
             setIntensity(if(night).58f else .72f)
         }
         style.layers.forEach { layer ->
+            if(layer.id.startsWith("terra-beach-"))return@forEach
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
                 is HillshadeLayer -> if(layer.id=="terra-relief") layer.setProperties(
