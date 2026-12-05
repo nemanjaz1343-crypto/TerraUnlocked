@@ -43,8 +43,6 @@ internal object BeachAccessPolicy {
         return when(name.trim().lowercase(java.util.Locale.ROOT)) {
             "kite beach","sunset beach","nessnass beach","jumeirah open beach","jumeirah public beach" ->
                 "https://www.visitdubai.com/en/explore-dubai/dubai-neighbourhoods/jumeirah"
-            "the beach at jbr","the beach, jbr","jbr beach" ->
-                "https://www.visitdubai.com/en/places-to-visit/beach-jbr"
             "dubai islands beach" -> "https://www.visitdubai.com/en/places-to-visit/dubai-islands-beach"
             else -> null
         }
@@ -97,7 +95,7 @@ internal object BeachAccessPolicy {
  */
 internal class BeachAccessStore(context:Context) {
     companion object { const val EMPTY="{\"type\":\"FeatureCollection\",\"features\":[]}" }
-    private val prefs=context.applicationContext.getSharedPreferences("terra_beach_access_v1",Context.MODE_PRIVATE)
+    private val prefs=context.applicationContext.getSharedPreferences("terra_beach_access_v2",Context.MODE_PRIVATE)
     private val worker=Executors.newSingleThreadExecutor()
     private val main=Handler(Looper.getMainLooper())
     private var closed=false
@@ -105,8 +103,8 @@ internal class BeachAccessStore(context:Context) {
     private var wanted:String?=null
     private var delivered:String?=null
     private val attempted=HashMap<String,Long>()
-    private var callback:((String)->Unit)?=null
-    fun request(lat:Double,lon:Double,receive:(String)->Unit) {
+    private var callback:((String,String)->Unit)?=null
+    fun request(lat:Double,lon:Double,receive:(String,String)->Unit) {
         if(closed || !lat.isFinite() || !lon.isFinite())return
         val key=BeachAccessPolicy.cell(lat,lon)
         callback=receive
@@ -122,11 +120,12 @@ internal class BeachAccessStore(context:Context) {
         // A return to a recently visited cell must still deliver its disk cache.
         val retryAllowed=!recentlyAttempted
         if(retryAllowed)attempted[key]=now
+        callback?.invoke(EMPTY,"LOADING")
         running=true
         worker.execute {
             val cached=prefs.getString("cell_"+key,null)
             if(cached!=null)main.post {
-                if(!closed && wanted==key) {delivered=key;callback?.invoke(cached)}
+                if(!closed && wanted==key) {delivered=key;callback?.invoke(cached,"CACHED · "+count(cached)+" AREAS")}
             }
             val fresh=now-prefs.getLong("at_"+key,0L)<86400000L
             val result=if(!retryAllowed || (fresh && cached!=null))null else runCatching{fetch(key)}.getOrNull()
@@ -143,8 +142,9 @@ internal class BeachAccessStore(context:Context) {
             main.post {
                 running=false
                 if(closed)return@post
-                if(wanted==key && result!=null) {delivered=key;callback?.invoke(result)}
-                else if(wanted==key && cached==null) {delivered=key;callback?.invoke(EMPTY)}
+                if(wanted==key && result!=null) {delivered=key;callback?.invoke(result,"OSM · "+count(result)+" AREAS")}
+                else if(wanted==key && cached==null) {delivered=key;callback?.invoke(EMPTY,"DATA UNAVAILABLE · RETRY LATER")}
+                else if(wanted==key && cached!=null && !fresh) callback?.invoke(cached,"CACHED · UPDATE UNAVAILABLE")
                 val next=wanted
                 if(next!=null && next!=key)load(next)
             }
@@ -152,21 +152,26 @@ internal class BeachAccessStore(context:Context) {
     }
     fun close() {closed=true;callback=null;worker.shutdownNow()}
 
+    private fun count(json:String)=runCatching{JSONObject(json).getJSONArray("features").length()}.getOrDefault(0)
+
     private fun fetch(key:String):String {
         val box=BeachAccessPolicy.bounds(key).joinToString(",")
         val query="[out:json][timeout:22];(way[\"natural\"=\"beach\"]($box);relation[\"natural\"=\"beach\"][\"type\"=\"multipolygon\"]($box););out geom;"
         val data="data="+URLEncoder.encode(query,"UTF-8")
-        for(host in listOf("https://overpass.private.coffee/api/interpreter","https://overpass-api.de/api/interpreter")) {
+        for((host,post) in listOf(
+            "https://overpass.private.coffee/api/interpreter" to false,
+            "https://overpass-api.de/api/interpreter" to true,
+            "https://overpass.kumi.systems/api/interpreter" to false)) {
             val result=runCatching {
-                val conn=URL(host).openConnection() as HttpURLConnection
+                val conn=URL(if(post)host else "$host?$data").openConnection() as HttpURLConnection
                 try {
-                    conn.requestMethod="POST"
-                    conn.doOutput=true
+                    conn.requestMethod=if(post)"POST" else "GET"
+                    conn.doOutput=post
                     conn.connectTimeout=8000
                     conn.readTimeout=28000
                     conn.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8")
                     conn.setRequestProperty("User-Agent","TerraUnlocked Beach Access")
-                    conn.outputStream.use{it.write(data.toByteArray(Charsets.UTF_8))}
+                    if(post)conn.outputStream.use{it.write(data.toByteArray(Charsets.UTF_8))}
                     if(conn.responseCode!=200)throw java.io.IOException("Overpass HTTP "+conn.responseCode)
                     val raw=conn.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()}
                     if(raw.length>8_000_000)throw java.io.IOException("Beach region too large")
