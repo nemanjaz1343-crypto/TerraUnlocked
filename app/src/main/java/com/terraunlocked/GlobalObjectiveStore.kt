@@ -38,11 +38,11 @@ internal class GlobalObjectiveStore(context:Context) {
                 val items=decode(j.optJSONArray("items"))
                 if(key.matches(Regex("^(food_)?[2-5]_-?[0-9]+_-?[0-9]+$")) &&
                     (prefs.getInt("dining_schema",0)==2 || !key.startsWith("food_")))
-                    cells[key]=GlobalObjectiveCell(key,j.optLong("at"),items)
+                    cells[key]=GlobalObjectiveCell(key,if(prefs.getInt("green_schema",0)==1 || key.startsWith("food_"))j.optLong("at") else 0L,items)
             }
             val pins=JSONArray(prefs.getString("pinned","[]"))
             decode(pins).take(160).forEach{pinned[it.objective.id]=it}
-            prefs.edit().putInt("dining_schema",2).apply()
+            prefs.edit().putInt("dining_schema",2).putInt("green_schema",1).apply()
         }
     }
 
@@ -70,7 +70,8 @@ internal class GlobalObjectiveStore(context:Context) {
             }else ""
             out.add(GlobalObjectiveItem(ReconObjective(id,name,category,
                 lat,lon,j.optString("brief","Mapped landmark").take(180),
-                source),tier))
+                source,j.optString("beach_access").takeIf{it.isNotBlank()},
+                (j.optJSONArray("amenities")?:JSONArray()).let{a->(0 until a.length()).mapNotNull{a.optString(it).takeIf(String::isNotBlank)}.toSet()}),tier))
         }
         return out
     }
@@ -81,7 +82,8 @@ internal class GlobalObjectiveStore(context:Context) {
             arr.put(JSONObject().put("id",o.id).put("name",o.name)
                 .put("lat",o.latitude).put("lon",o.longitude)
                 .put("category",o.category).put("brief",o.brief)
-                .put("tier",item.tier))
+                .put("tier",item.tier).put("beach_access",o.beachAccess.orEmpty())
+                .put("amenities",JSONArray(o.amenities.toList())))
         }
     }
 
@@ -201,6 +203,7 @@ internal class GlobalObjectiveStore(context:Context) {
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
                 nwr["leisure"~"^(nature_reserve|park|garden|sports_centre|stadium)$"]["name"]($box);
+                ${if(band==5)"""way["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);relation["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);way["landuse"~"^(village_green|recreation_ground|grass)$"]["access"!~"^(private|no)$"]($box);""" else ""}
             );out center 240;""".trimIndent()
         }
         val payload="data="+URLEncoder.encode(query,"UTF-8")
@@ -261,8 +264,11 @@ internal class GlobalObjectiveStore(context:Context) {
             val type=item.optString("type")
             val osmId=item.optLong("id",0L)
             if(type !in listOf("node","way","relation") || osmId<=0L)continue
-            val name=tags.optString("name:en")
-                .ifBlank{tags.optString("name")}.trim().take(80)
+            val metadata=PlaceActivities.tags(tags)
+            val green=PlaceActivities.isGreen(metadata)
+            val named=tags.optString("name:en").ifBlank{tags.optString("name")}.trim().take(80)
+            val unnamedGreen=named.isBlank() && green && band==5 && !foodOnly && type!="node"
+            val name=if(unnamedGreen)PlaceActivities.greenName(metadata) else named
             if(name.isBlank())continue
             val center=item.optJSONObject("center")
             val y=if(item.has("lat"))item.optDouble("lat",Double.NaN)
@@ -277,8 +283,8 @@ internal class GlobalObjectiveStore(context:Context) {
                 val value=tags.optString(key)
                 if(value.isNotBlank())labels[key]=value
             }
-            val tier=GlobalObjectivePolicy.tier(labels)
-            val category=GlobalObjectivePolicy.category(labels)
+            val tier=if(unnamedGreen)5 else GlobalObjectivePolicy.tier(labels)
+            val category=if(green)"NATURE" else GlobalObjectivePolicy.category(labels)
             if(foodOnly && !FoodPricePolicy.isFood(category))continue
             val id=GlobalObjectivePolicy.stableId(type,osmId)
             val brief="OpenStreetMap • "+(tags.optString("amenity")
@@ -286,9 +292,17 @@ internal class GlobalObjectiveStore(context:Context) {
                 .ifBlank{tags.optString("tourism")}
                 .ifBlank{tags.optString("natural")}
                 .ifBlank{tags.optString("leisure")}
+                .ifBlank{tags.optString("landuse")}
                 .ifBlank{"Mapped destination"}).take(65)
+            val access=if(tags.optString("natural")=="beach") {
+                val conditional=tags.has("access:conditional")||tags.has("foot:conditional")||tags.has("fee:conditional")
+                val status=BeachAccessPolicy.classify(tags.optString("access"),tags.optString("fee"),conditional,tags.optString("foot"))
+                if(status==BeachAccess.UNKNOWN && !conditional && tags.optString("access") in setOf("","yes","public","permissive") &&
+                    tags.optString("foot") in setOf("","yes","public","permissive") && tags.optString("fee") in setOf("","no") &&
+                    BeachAccessPolicy.officialPublic(name,y,x)!=null)BeachAccess.PUBLIC.name else status.name
+            }else null
             found.add(GlobalObjectiveItem(ReconObjective(id,name,category,y,x,brief,
-                "https://www.openstreetmap.org/${type}/${osmId}"),tier))
+                "https://www.openstreetmap.org/${type}/${osmId}",access,PlaceActivities.fromTags(metadata)),tier))
         }
         return found.distinctBy{it.objective.id}
     }
