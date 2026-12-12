@@ -6717,28 +6717,39 @@ class MainActivity : Activity(), SensorEventListener {
         android.os.Build.VERSION.SDK_INT<29 ||
         checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)==PackageManager.PERMISSION_GRANTED
 
+    private fun batteryExemptForTracking():Boolean =
+        (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    private fun openTrackingBatterySettings() {
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }.onFailure {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:"+packageName)))
+        }
+    }
+
     private fun explainBackgroundGps() {
-        if(android.os.Build.VERSION.SDK_INT<29) {
-            status.text="BACKGROUND GPS / FOREGROUND SERVICE ACTIVE"
-            return
-        }
-        if(backgroundGpsGranted()) {
-            android.app.AlertDialog.Builder(this).setTitle("TERRA / BACKGROUND GPS")
-                .setMessage("Always-allow location permission is already granted. TRACK uses a visible Android notification; STOP ends tracking.")
-                .setPositiveButton("OK",null).show()
-            return
-        }
+        val permission=backgroundGpsGranted()
+        val battery=batteryExemptForTracking()
+        val message="TRACK stays active with the display off or after dismissing Terra. Use STOP to end it.\n\n"+
+            "Background location: "+(if(permission)"GRANTED" else "NEEDS ALLOW ALL THE TIME")+"\n"+
+            "Battery optimization: "+(if(battery)"EXEMPT" else "MAY INTERRUPT TRACKING")+"\n\n"+
+            "For reliable recording, allow location all the time and set Terra battery use to Unrestricted. "+
+            "On Samsung, also remove Terra from Sleeping/Deep sleeping apps. Force stop, revoked permissions or unavailable GPS can still interrupt recording."
         android.app.AlertDialog.Builder(this).setTitle("TERRA / BACKGROUND GPS")
-            .setMessage("For tracking after closing Terra and for service recovery, enable 'Allow all the time' in Android location permissions. Tracking always shows an Android notification and can be stopped there. Android battery restrictions and Force stop may still interrupt it.")
-            .setPositiveButton("OPEN SETTINGS") {_,_->
-                if(android.os.Build.VERSION.SDK_INT==29) {
+            .setMessage(message)
+            .setPositiveButton(if(permission)"BATTERY SETTINGS" else "LOCATION SETTINGS") {_,_->
+                if(permission)openTrackingBatterySettings()
+                else if(android.os.Build.VERSION.SDK_INT==29)
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),13)
-                } else {
-                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:"+packageName)))
-                }
+                else startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+packageName)))
             }
-            .setNegativeButton("LATER",null).show()
+            .setNeutralButton(if(permission)"APP SETTINGS" else "BATTERY SETTINGS") {_,_->
+                if(permission)startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+packageName)))
+                else openTrackingBatterySettings()
+            }
+            .setNegativeButton("CLOSE",null).show()
     }
 
     private fun showDataMenu() {
@@ -7657,12 +7668,12 @@ class MainActivity : Activity(), SensorEventListener {
         expeditionBottom?.trackingActive=true
         expeditionBottom?.gpsSearching=true
         trackButton.text="STOP GPS"
-        status.text="TRACKING ACTIVE / BACKGROUND ENABLED"
-        if(android.os.Build.VERSION.SDK_INT>=29 && !backgroundGpsGranted()) {
+        status.text="TRACKING ACTIVE / CONTINUOUS GPS"
+        if(!backgroundGpsGranted() || !batteryExemptForTracking()) {
             val prefs=getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE)
-            if(!prefs.getBoolean("background_explained",false)) {
-                prefs.edit().putBoolean("background_explained",true).apply()
-                handler.postDelayed({if(!isFinishing)explainBackgroundGps()},650L)
+            if(!prefs.getBoolean("continuous_tracking_explained",false)) {
+                prefs.edit().putBoolean("continuous_tracking_explained",true).apply()
+                handler.postDelayed({if(!isFinishing && !isDestroyed && mapResumed && tracking)explainBackgroundGps()},650L)
             }
         }
     }
