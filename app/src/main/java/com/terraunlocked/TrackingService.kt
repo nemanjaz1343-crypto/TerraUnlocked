@@ -76,7 +76,7 @@ class TrackingService:Service(),SensorEventListener {
         const val ACTION_MODE="com.terraunlocked.TRACK_MODE"
         const val ACTION_RESET_EXPLORATION="com.terraunlocked.RESET_EXPLORATION"
         const val ACTION_RESET_COMPLETE="com.terraunlocked.RESET_EXPLORATION_COMPLETE"
-        var running=false
+        @Volatile var running=false
         @Volatile var resting=false
     }
     private val trackingPrefs by lazy {getSharedPreferences("terra_tracking_state",MODE_PRIVATE)}
@@ -87,6 +87,7 @@ class TrackingService:Service(),SensorEventListener {
     // Keep CPU available for the service watchdog and durable fix writes.
     // The screen stays off; release on STOP, RESET and service destruction.
     private var recordingWakeLock:android.os.PowerManager.WakeLock?=null
+    private var lastInteractiveState:Boolean?=null
     private fun holdRecordingCpu() {
         if(recordingWakeLock?.isHeld==true)return
         runCatching {
@@ -186,6 +187,12 @@ class TrackingService:Service(),SensorEventListener {
         override fun run() {
             if(!running)return
             holdRecordingCpu()
+            val interactive=(getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+            if(lastInteractiveState!=interactive) {
+                lastInteractiveState=interactive
+                diagnostics.record(null,-1L,0.0,0.0,fixConfidence,motionProfile,"EVENT",
+                    if(interactive)"TRACK_SCREEN_ON" else "TRACK_SCREEN_OFF")
+            }
             val elapsed=SystemClock.elapsedRealtime()
             val age=elapsed-lastFixElapsed
             val callbackAge=elapsed-lastCallbackElapsed
@@ -727,6 +734,7 @@ class TrackingService:Service(),SensorEventListener {
         }
         running=true
         resting=false
+        lastInteractiveState=null
         holdRecordingCpu()
         adaptiveMotion.reset(SystemClock.elapsedRealtime())
         accelerationEnergy=0.0
