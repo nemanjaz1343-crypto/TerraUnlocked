@@ -9,9 +9,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
 curl --fail --silent --show-error --location --retry 3 --max-time 90 \
-  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.32/TerraUnlocked-v0.5.32.apk' \
+  'https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.33/TerraUnlocked-v0.5.33.apk' \
   -o "$work/previous.apk"
-printf '%s  %s\n' 'd8b7ecaa075caab1edd4441cdbf0178452a5d3087c5a24a3bda64072d90d0001' "$work/previous.apk" | sha256sum -c
+printf '%s  %s\n' '9ada8aa2228af2b61e7e0ac1a937be58845bc7b3145e006c5aefe77032ed7276' "$work/previous.apk" | sha256sum -c
 
 die() { echo "::error::$*" >&2; exit 1; }
 signer="${TERRA_APKSIGNER:-$ANDROID_HOME/build-tools/35.0.0/apksigner}"
@@ -43,7 +43,7 @@ fi
 [[ "$(cert "$work/test.apk")" == "$previous_cert" ]] || die "QA APK signer differs from app signer"
 
 instrument() {
-  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.32 -e expectedVersion "$version" \
+  adb shell am instrument -w -r -e signedUpgrade true -e previousVersion 0.5.33 -e expectedVersion "$version" \
     -e class "com.terraunlocked.BetaUpgradeInstrumentedTest#$1" \
     com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/$1.txt"
   grep -Eq 'OK \(1 test\)' "$output/$1.txt" || die "Instrumentation failed: $1"
@@ -88,6 +88,25 @@ instrument verifyCardCameraRestoration
 instrument verifyCompletedPhotoCards
 launch upgraded
 pan_sample upgraded
+# Test actual screen sleep and activity/task removal with the user-authorized
+# location permissions. Inject emulator fixes while the service is running.
+adb shell pm grant "$package" android.permission.ACCESS_COARSE_LOCATION
+adb shell pm grant "$package" android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant "$package" android.permission.ACCESS_BACKGROUND_LOCATION
+adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+adb shell svc power stayon false
+(
+  for i in $(seq 1 26); do
+    adb emu geo fix 55.1460069 25.07486672 >/dev/null 2>&1 || true
+    sleep 2
+  done
+) &
+inject_pid=$!
+adb shell am instrument -w -r -e class 'com.terraunlocked.BackgroundTrackingInstrumentedTest#trackingSurvivesTaskRemovalAndScreenOff' \
+  com.terraunlocked.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/background-tracking.txt"
+kill "$inject_pid" 2>/dev/null || true
+wait "$inject_pid" 2>/dev/null || true
+grep -Eq 'OK \(1 test\)' "$output/background-tracking.txt" || die "Background tracking lifecycle failed"
 adb uninstall com.terraunlocked.test
 adb uninstall "$package"
 adb install "$candidate"
