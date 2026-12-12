@@ -86,6 +86,7 @@ instrument verifyPublicDestinationProtection
 instrument verifyBundledHotelBeachCatalog
 instrument verifyCardCameraRestoration
 instrument verifyCompletedPhotoCards
+instrument verifyMetroAndPersonalObjective
 launch upgraded
 pan_sample upgraded
 # Test actual screen sleep and activity/task removal with the user-authorized
