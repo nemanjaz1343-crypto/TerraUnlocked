@@ -76,13 +76,36 @@ class TrackingService:Service(),SensorEventListener {
         const val ACTION_MODE="com.terraunlocked.TRACK_MODE"
         const val ACTION_RESET_EXPLORATION="com.terraunlocked.RESET_EXPLORATION"
         const val ACTION_RESET_COMPLETE="com.terraunlocked.RESET_EXPLORATION_COMPLETE"
-        var running=false
+        @Volatile var running=false
         @Volatile var resting=false
     }
     private val trackingPrefs by lazy {getSharedPreferences("terra_tracking_state",MODE_PRIVATE)}
     private val diagnostics by lazy {GpsDiagnostics(this)}
     private val classifier=MotionClassifier()
     private val heartbeatHandler=Handler(Looper.getMainLooper())
+    // Explicit TRACK is a continuous recording session, not a UI lifecycle.
+    // Keep CPU available for the service watchdog and durable fix writes.
+    // The screen stays off; release on STOP, RESET and service destruction.
+    private var recordingWakeLock:android.os.PowerManager.WakeLock?=null
+    private var lastInteractiveState:Boolean?=null
+    private fun holdRecordingCpu() {
+        if(recordingWakeLock?.isHeld==true)return
+        runCatching {
+            val power=getSystemService(POWER_SERVICE) as android.os.PowerManager
+            val lock=power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"TerraUnlocked:ActiveTrack")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            recordingWakeLock=lock
+            diagnostics.record(null,-1L,0.0,0.0,fixConfidence,motionProfile,"EVENT","TRACK_CPU_AWAKE")
+        }.onFailure {
+            diagnostics.record(null,-1L,0.0,0.0,fixConfidence,motionProfile,"EVENT","TRACK_WAKE_LOCK_FAILED")
+        }
+    }
+    private fun releaseRecordingCpu() {
+        val lock=recordingWakeLock
+        recordingWakeLock=null
+        if(lock?.isHeld==true)runCatching{lock.release()}
+    }
     private var lastFixElapsed=0L
     private var lastCallbackElapsed=0L
     private var lastFusedCallbackElapsed=0L
@@ -163,6 +186,13 @@ class TrackingService:Service(),SensorEventListener {
     private val heartbeat=object:Runnable {
         override fun run() {
             if(!running)return
+            holdRecordingCpu()
+            val interactive=(getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+            if(lastInteractiveState!=interactive) {
+                lastInteractiveState=interactive
+                diagnostics.record(null,-1L,0.0,0.0,fixConfidence,motionProfile,"EVENT",
+                    if(interactive)"TRACK_SCREEN_ON" else "TRACK_SCREEN_OFF")
+            }
             val elapsed=SystemClock.elapsedRealtime()
             val age=elapsed-lastFixElapsed
             val callbackAge=elapsed-lastCallbackElapsed
@@ -319,7 +349,9 @@ class TrackingService:Service(),SensorEventListener {
 
     // REST changes only provider subscriptions, not TRACK state or saved map.
     private fun switchMode(eco:Boolean,reason:String="MOTION") {
-        if(!running || ecoMode==eco)return
+        // Do not suspend the GNSS subscriptions while the user explicitly tracks.
+        // Rest detection still exists, but cannot downgrade an active session.
+        if(eco || !running || ecoMode==eco)return
         ecoMode=eco
         resting=eco
         platformSources.setEco(eco)
@@ -643,6 +675,7 @@ class TrackingService:Service(),SensorEventListener {
             resting=false
             fusedRequestRevision++
             heartbeatHandler.removeCallbacks(heartbeat)
+            releaseRecordingCpu()
             stopMotionSensors()
             client.removeLocationUpdates(callback)
             platformSources.stop()
@@ -689,7 +722,7 @@ class TrackingService:Service(),SensorEventListener {
         manager.createNotificationChannel(NotificationChannel("terra_recon","TERRA tracking",NotificationManager.IMPORTANCE_LOW))
         try {
             if(Build.VERSION.SDK_INT>=29)
-                startForeground(1801,makeNotification("Moving / high accuracy"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                startForeground(1801,makeNotification("Continuous GPS / screen may sleep"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(1801,makeNotification("Moving / high accuracy"))
         } catch(error:Exception) {
             diagnostics.record(null,-1L,0.0,0.0,0,motionProfile,
@@ -701,6 +734,8 @@ class TrackingService:Service(),SensorEventListener {
         }
         running=true
         resting=false
+        lastInteractiveState=null
+        holdRecordingCpu()
         adaptiveMotion.reset(SystemClock.elapsedRealtime())
         accelerationEnergy=0.0
         lastMotionElapsed=0L
@@ -767,6 +802,7 @@ class TrackingService:Service(),SensorEventListener {
         resting=false
         fusedRequestRevision++
         heartbeatHandler.removeCallbacks(heartbeat)
+        releaseRecordingCpu()
         stopMotionSensors()
         client.removeLocationUpdates(callback)
         platformSources.stop()
@@ -778,6 +814,7 @@ class TrackingService:Service(),SensorEventListener {
         // Task dismissal is not STOP; the visible foreground notification remains.
         diagnostics.record(null,-1L,0.0,0.0,fixConfidence,motionProfile,
             "EVENT","TASK_REMOVED")
+        if(running && trackingPrefs.getBoolean("requested",false))holdRecordingCpu()
         super.onTaskRemoved(rootIntent)
     }
     override fun onDestroy() {
@@ -787,6 +824,7 @@ class TrackingService:Service(),SensorEventListener {
         resting=false
         fusedRequestRevision++
         heartbeatHandler.removeCallbacks(heartbeat)
+        releaseRecordingCpu()
         stopMotionSensors()
         client.removeLocationUpdates(callback)
         platformSources.stop()
