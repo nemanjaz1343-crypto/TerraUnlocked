@@ -645,6 +645,37 @@ internal class VectorBasemap(
         if(candidates.size==40)scheduleFloatingRoofs()
     }
 
+    fun groundAt(screen:PointF):org.osmdroid.util.GeoPoint? {
+        if(!showing)return null
+        val location=renderer?.projection?.fromScreenLocation(screen) ?: return null
+        if(!GpsDisplayPolicy.validCoordinate(location.latitude,location.longitude))return null
+        return org.osmdroid.util.GeoPoint(location.latitude,location.longitude)
+    }
+
+    // Use a point inside the actual picked roof footprint, not an unprojected
+    // screen coordinate that may fall on a different building at high pitch.
+    fun pickedBuilding(screen:PointF):Pair<org.osmdroid.util.GeoPoint,String?>? {
+        if(!showing || (lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM)return null
+        val hits=renderer?.queryRenderedFeatures(screen,"building-3d","terra-night-buildings") ?: return null
+        for(feature in hits) {
+            val polygons=when(val g=feature.geometry()) {
+                is org.maplibre.geojson.Polygon->listOf(g.coordinates())
+                is org.maplibre.geojson.MultiPolygon->g.coordinates()
+                else->continue
+            }
+            for(rings in polygons) {
+                val outer=rings.firstOrNull()?:continue
+                if(outer.size<4)continue
+                val lon=outer.map{it.longitude()}.average()
+                val lat=outer.map{it.latitude()}.average()
+                if(!DestinationBuildingPolicy.contains(rings,lon,lat))continue
+                val name=runCatching {feature.getStringProperty("name:en") ?: feature.getStringProperty("name")}.getOrNull()
+                return org.osmdroid.util.GeoPoint(lat,lon) to name
+            }
+        }
+        return null
+    }
+
     fun objectiveAtBuilding(screen: PointF, objectives: List<ReconObjective>): ReconObjective? {
         if (!showing || (lastCamera?.zoom ?: 0.0) < DestinationBuildingPolicy.MIN_ZOOM) return null
         val hits = renderer?.queryRenderedFeatures(screen, "building-3d", "terra-night-buildings") ?: return null
