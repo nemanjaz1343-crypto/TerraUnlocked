@@ -123,7 +123,7 @@ class MainActivity : Activity(), SensorEventListener {
         scheduleGlobalObjectiveRefresh(0L)
     }
     private fun profileVisible(o:ReconObjective):Boolean =
-        discoveryProfile.matches(o) || o.id==objectiveStore.active ||
+        o.id.startsWith("saved_") || discoveryProfile.matches(o) || o.id==objectiveStore.active ||
             o.id==pendingObjective?.id || o.id in journeyStore.ids() ||
             (mode=="JOURNEY_PLAN" && o.id in journeyDraft)
 
@@ -176,10 +176,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showMapCredits() {
-        val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain")
+        val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain", "Metro station data / ODbL", "RTA station names and codes")
         val urls=arrayOf("https://www.openstreetmap.org/copyright",
             "https://openmaptiles.org/docs/terminology/attribution/",
-            "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/")
+            "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/",
+            "https://metroly.zzxxccvv.com/en/about/data", "https://www.rta.ae/wps/portal/rta/ae/public-transport/metro-stations-map")
         android.app.AlertDialog.Builder(this).setTitle("Map sources")
             .setItems(names) {_,index->
                 startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(urls[index])))
@@ -2332,7 +2333,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val hit=buildingHologram?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
                     ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
                     ?: return false
-                return selectTappedObjective(hit)
+                if(measure)return selectTappedObjective(hit)
+                showRadialMenu(event.x.toInt(),event.y.toInt(),GeoPoint(hit.latitude,hit.longitude),hit)
+                return true
             }
         })
         map.overlays.add(object:Overlay() {
@@ -3462,11 +3465,16 @@ class MainActivity : Activity(), SensorEventListener {
             }.setNegativeButton("CANCEL",null).show()
     }
 
-    private fun showRadialMenu(x:Int,y:Int,where:GeoPoint) {
+    private fun showRadialMenu(x:Int,y:Int,where:GeoPoint,existing:ReconObjective?=null) {
         if(!MapTouchPolicy.canOpenRadialMenu(mode))return
         radialMenu?.dismiss()
         dismissMapSelection()
         val anchor=map.toMapScreen(Point(x,y))
+        // A tilted roof may be far from its ground coordinate. Prefer the
+        // picked rendered footprint when it can supply an interior point.
+        val building=if(existing==null)vectorBasemap?.pickedBuilding(anchor) else null
+        val destinationPoint=existing?.let{GeoPoint(it.latitude,it.longitude)}
+            ?: building?.first ?: vectorBasemap?.groundAt(anchor) ?: where
         val ring=RadialMenuView(this,anchor,{radialMenu?.dismiss()}) { choice ->
             radialMenu?.dismiss()
             when(choice) {
@@ -3479,6 +3487,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 4 -> toggleRuler(!measure)
                 5 -> showNoteEditor(where,"MEMORY")
+                6 -> showCreateMapObjective(destinationPoint,existing,building?.second)
             }
         }
         val location=IntArray(2)
@@ -3488,6 +3497,52 @@ class MainActivity : Activity(), SensorEventListener {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             showAtLocation(map,Gravity.TOP or Gravity.START,location[0],location[1])
         }
+    }
+    private fun showCreateMapObjective(point:GeoPoint,existing:ReconObjective?=null,suggestedName:String?=null) {
+        if(existing!=null) {
+            objectiveStore.enabled=true
+            objectiveStore.active=existing.id
+            globalObjectiveStore.remember(existing)
+            refresh();showObjective(existing)
+            status.text="ACTIVE DESTINATION / "+existing.name
+            return
+        }
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(16),dp(8),dp(16),dp(8))
+        }
+        val name=EditText(this).apply {
+            hint="Destination name"
+            setSingleLine(true)
+            setText(suggestedName?.takeIf{it.isNotBlank()} ?: "New destination")
+            selectAll()
+        }
+        panel.addView(name)
+        panel.addView(label("%.5f, %.5f".format(java.util.Locale.US,point.latitude,point.longitude),11,sage))
+        val follow=android.widget.CheckBox(this).apply {
+            text="Follow this destination";isChecked=true
+        }
+        panel.addView(follow)
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("ADD OBJECTIVE")
+            .setView(panel).setNegativeButton("CANCEL",null).setPositiveButton("SAVE",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val title=name.text.toString().trim().take(100)
+                if(title.isBlank()){name.error="Enter a name";return@setOnClickListener}
+                val same=objectiveStore.customPlaces().firstOrNull {
+                    it.name.equals(title,true) && GlobalObjectivePolicy.distanceMetres(
+                        point.latitude,point.longitude,it.latitude,it.longitude)<15.0
+                }
+                val target=same ?: objectiveStore.addPlace(title,point.latitude,point.longitude,"Saved from map")
+                objectiveStore.enabled=true
+                objectiveStore.hide(target.id,false)
+                if(follow.isChecked)objectiveStore.active=target.id
+                dialog.dismiss()
+                clearMapPreview();refresh();showObjective(target)
+                status.text="DESTINATION SAVED / "+target.name
+            }
+        }
+        dialog.show()
     }
     private var poiPopup:PopupWindow?=null
     private fun showCheckpointPanel() {
@@ -6204,12 +6259,18 @@ class MainActivity : Activity(), SensorEventListener {
         val panel=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(12),dp(15),dp(12));background=tacticalPanel()}
         panel.addView(label("Ⓜ TRANSIT / METRO",13,sand))
         panel.addView(label(station.name,16,sand))
+        panel.addView(label(DubaiMetroCatalog.lines(station)+" / "+DubaiMetroCatalog.code(station),12,sage))
         fogOverlay.currentPosition?.let {origin->
             val d=FloatArray(1)
             android.location.Location.distanceBetween(origin.latitude,origin.longitude,station.lat,station.lon,d)
             panel.addView(label(if(d[0]>=1000)"%.1f km".format(d[0]/1000f) else "%.0f m".format(d[0]),12,sage))
         }
         panel.addView(label("NEXT 3 ARRIVALS / NOT AVAILABLE WITHOUT RTA LIVE FEED",11,sage))
+        panel.addView(action("ADD AS DESTINATION").apply {
+            setOnClickListener {
+                showCreateMapObjective(GeoPoint(station.lat,station.lon),suggestedName=station.name+" Metro")
+            }
+        })
         panel.addView(action("View source map").apply{
             setOnClickListener {
                 val url="https://www.openstreetmap.org/?mlat="+
