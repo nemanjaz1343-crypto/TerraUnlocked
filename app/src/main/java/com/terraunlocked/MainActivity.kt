@@ -2362,7 +2362,10 @@ class MainActivity : Activity(), SensorEventListener {
             override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW" || !layerVisible("METRO"))return false
                 val screen=map.screenTouch(e)
-                val hit=metroStations.firstOrNull {hitUprightMarker(screen,it.lat,it.lon)} ?: return false
+                val hit=metroStations.filter {hitUprightMarker(screen,it.lat,it.lon)}.minByOrNull {
+                    val p=uprightMarkerPosition(it.lat,it.lon)
+                    kotlin.math.hypot((screen.x-p.x).toDouble(),(screen.y-p.y+dp(19)*MapMarkerPolicy.iconScale/100f).toDouble())
+                } ?: return false
                 if(measure)recordRulerPoint(GeoPoint(hit.lat,hit.lon))
                 else showTransitStation(hit)
                 return true
@@ -2586,8 +2589,18 @@ class MainActivity : Activity(), SensorEventListener {
                 val hit=hud?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
                 return hit!=null && objectiveStore.enabled && selectTappedObjective(hit)
             }
-            override fun onLongPress(e:MotionEvent,mapView:MapView):Boolean =
-                MapTouchPolicy.usesTapToSelect(mode)
+            override fun onLongPress(e:MotionEvent,mapView:MapView):Boolean {
+                if(MapTouchPolicy.usesTapToSelect(mode))return true
+                if(mode!="VIEW")return false
+                val screen=map.screenTouch(e)
+                val raw=mapView.projection.fromPixels(e.x.toInt(),e.y.toInt())
+                val point=vectorBasemap?.groundAt(screen) ?: GeoPoint(raw.latitude,raw.longitude)
+                if(measure){recordRulerPoint(point);return true}
+                val hit=buildingHologram?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
+                    ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                showRadialMenu(e.x.toInt(),e.y.toInt(),point,hit)
+                return true
+            }
         })
         val mapArea=FrameLayout(this)
         val mapCredits=action("ⓘ").apply {
@@ -3534,6 +3547,7 @@ class MainActivity : Activity(), SensorEventListener {
                         point.latitude,point.longitude,it.latitude,it.longitude)<15.0
                 }
                 val target=same ?: objectiveStore.addPlace(title,point.latitude,point.longitude,"Saved from map")
+                setLayerVisible("SAVED",true)
                 objectiveStore.enabled=true
                 objectiveStore.hide(target.id,false)
                 if(follow.isChecked)objectiveStore.active=target.id
@@ -6266,8 +6280,10 @@ class MainActivity : Activity(), SensorEventListener {
             panel.addView(label(if(d[0]>=1000)"%.1f km".format(d[0]/1000f) else "%.0f m".format(d[0]),12,sage))
         }
         panel.addView(label("NEXT 3 ARRIVALS / NOT AVAILABLE WITHOUT RTA LIVE FEED",11,sage))
+        lateinit var stationDialog:android.app.AlertDialog
         panel.addView(action("ADD AS DESTINATION").apply {
             setOnClickListener {
+                stationDialog.dismiss()
                 showCreateMapObjective(GeoPoint(station.lat,station.lon),suggestedName=station.name+" Metro")
             }
         })
@@ -6281,7 +6297,7 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(action("CHECK RTA S’HAIL").apply {setOnClickListener {
             startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rta.ae/wps/portal/rta/ae/home/smart-apps/app-details/shail/shail-app?lang=en")))
         }})
-        android.app.AlertDialog.Builder(this).setView(panel).setNegativeButton("CLOSE",null).show()
+        stationDialog=android.app.AlertDialog.Builder(this).setView(panel).setNegativeButton("CLOSE",null).show()
     }
     private fun setMyLocation() {
         val current=fogOverlay.currentPosition
