@@ -275,6 +275,42 @@ class BetaUpgradeInstrumentedTest {
         }
     }
 
+    @Test fun verifyMetroAndPersonalObjective() {
+        requireUpgradeRun()
+        assertEquals(53,TransitStations(context).load().size)
+        val store=ObjectiveStore(context)
+        val before=store.customPlaces().map{it.id}.toSet()
+        val wasActive=store.active
+        val wasEnabled=store.enabled
+        val activity=instrument.startActivitySync(android.content.Intent(context,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try {
+            val type=MainActivity::class.java
+            instrument.runOnMainSync {
+                type.getDeclaredMethod("showCreateMapObjective",org.osmdroid.util.GeoPoint::class.java,
+                    ReconObjective::class.java,String::class.java).apply{isAccessible=true}
+                    .invoke(activity,org.osmdroid.util.GeoPoint(25.075,55.146),null,"QA building")
+            }
+            instrument.waitForIdleSync()
+            val device=instrument.uiAutomation
+            // The new dialog has a prefilled editable name and explicit SAVE.
+            val root=device.rootInActiveWindow
+            val save=root?.findAccessibilityNodeInfosByText("SAVE")?.firstOrNull{it.text?.toString()=="SAVE"}
+            assertNotNull("Save destination button",save)
+            assertTrue(save!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            instrument.waitForIdleSync()
+            val added=store.customPlaces().single{it.id !in before}
+            assertEquals("QA building",added.name)
+            assertEquals(25.075,added.latitude,0.000001)
+            assertEquals(55.146,added.longitude,0.000001)
+            assertEquals(added.id,store.active)
+        } finally {
+            instrument.runOnMainSync{activity.finish()}
+            store.customPlaces().filter{it.id !in before}.forEach{store.deleteCustom(it.id)}
+            store.active=wasActive;store.enabled=wasEnabled
+        }
+    }
+
     private fun assertProfile() {
         assertEquals(listOf(fix),DiscoveryStore(context).load())
         assertEquals(listOf(note),FieldNotes(context).load())
