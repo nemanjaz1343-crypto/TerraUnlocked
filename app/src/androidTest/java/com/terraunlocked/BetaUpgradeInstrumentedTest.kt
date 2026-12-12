@@ -294,11 +294,18 @@ class BetaUpgradeInstrumentedTest {
             instrument.waitForIdleSync()
             val device=instrument.uiAutomation
             // The new dialog has a prefilled editable name and explicit SAVE.
-            val root=device.rootInActiveWindow
-            val save=root?.findAccessibilityNodeInfosByText("SAVE")?.firstOrNull{it.text?.toString()=="SAVE"}
+            var save:android.view.accessibility.AccessibilityNodeInfo?=null
+            val deadline=android.os.SystemClock.elapsedRealtime()+5000L
+            while(save==null && android.os.SystemClock.elapsedRealtime()<deadline) {
+                save=device.rootInActiveWindow?.findAccessibilityNodeInfosByText("SAVE")?.firstOrNull{it.text?.toString()=="SAVE"}
+                if(save==null)android.os.SystemClock.sleep(100)
+            }
             assertNotNull("Save destination button",save)
             assertTrue(save!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
             instrument.waitForIdleSync()
+            val savedDeadline=android.os.SystemClock.elapsedRealtime()+5000L
+            while(store.customPlaces().none{it.id !in before} && android.os.SystemClock.elapsedRealtime()<savedDeadline)
+                android.os.SystemClock.sleep(100)
             val added=store.customPlaces().single{it.id !in before}
             assertEquals("QA building",added.name)
             assertEquals(25.075,added.latitude,0.000001)
