@@ -2598,7 +2598,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(measure){recordRulerPoint(point);return true}
                 val hit=buildingHologram?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
                     ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
-                showRadialMenu(e.x.toInt(),e.y.toInt(),point,hit)
+                showRadialMenu(e.x.toInt(),e.y.toInt(),point,hit,screen)
                 return true
             }
         })
@@ -3478,16 +3478,18 @@ class MainActivity : Activity(), SensorEventListener {
             }.setNegativeButton("CANCEL",null).show()
     }
 
-    private fun showRadialMenu(x:Int,y:Int,where:GeoPoint,existing:ReconObjective?=null) {
+    private fun showRadialMenu(x:Int,y:Int,where:GeoPoint,existing:ReconObjective?=null,
+        touchScreen:android.graphics.PointF?=null) {
         if(!MapTouchPolicy.canOpenRadialMenu(mode))return
         radialMenu?.dismiss()
-        dismissMapSelection()
-        val anchor=map.toMapScreen(Point(x,y))
+        val anchor=touchScreen ?: map.toMapScreen(Point(x,y))
         // A tilted roof may be far from its ground coordinate. Prefer the
         // picked rendered footprint when it can supply an interior point.
         val building=if(existing==null)vectorBasemap?.pickedBuilding(anchor) else null
         val destinationPoint=existing?.let{GeoPoint(it.latitude,it.longitude)}
             ?: building?.first ?: vectorBasemap?.groundAt(anchor) ?: where
+        if(hologramCard!=null || hologramSelection!=null)closeHologramCard(false,restoreCamera=false)
+        if(previewLocation!=null)clearMapPreview()
         val ring=RadialMenuView(this,anchor,{radialMenu?.dismiss()}) { choice ->
             radialMenu?.dismiss()
             when(choice) {
