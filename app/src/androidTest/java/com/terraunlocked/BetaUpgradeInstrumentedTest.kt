@@ -164,8 +164,25 @@ class BetaUpgradeInstrumentedTest {
                 val toggleParams=(field("mapControlsToggle").get(activity) as android.view.View)
                     .layoutParams as android.widget.FrameLayout.LayoutParams
                 assertTrue(plannerParams.bottomMargin>=toggleParams.bottomMargin+toggleParams.height)
-                val followRow=card.getChildAt(card.childCount-2) as android.view.ViewGroup
-                assertTrue(followRow.bottom<=footer.top)
+                val mediaHeading=card.getChildAt(card.childCount-2) as android.widget.TextView
+                assertEquals("ATTACH MEDIA",mediaHeading.text.toString())
+                val directRow=card.getChildAt(card.childCount-3) as android.view.ViewGroup
+                val destinationRow=card.getChildAt(card.childCount-4) as android.view.ViewGroup
+                assertTrue(destinationRow.bottom<=directRow.top)
+                assertTrue(directRow.bottom<=mediaHeading.top)
+                assertTrue(mediaHeading.bottom<=footer.top)
+                assertEquals(3,destinationRow.childCount)
+                assertTrue(directRow.childCount>=2)
+                val mediaDescriptions=(0 until footer.childCount).map{footer.getChildAt(it).contentDescription?.toString()}
+                assertTrue(mediaDescriptions.containsAll(listOf("Photo","Video","Audio")))
+                for(row in listOf(destinationRow,directRow,footer)) {
+                    assertTrue(row.bottom<=card.height-card.paddingBottom+1)
+                    for(i in 0 until row.childCount) {
+                        val control=row.getChildAt(i)
+                        assertTrue("Action must fit inside its row",control.bottom<=row.height)
+                        assertFalse(control.contentDescription.toString().contains("Hide place"))
+                    }
+                }
                 for(i in 0 until footer.childCount)
                     assertTrue(footer.getChildAt(i).contentDescription?.isNotBlank()==true)
                 val toggle=field("mapControlsToggle").get(activity) as android.view.View
