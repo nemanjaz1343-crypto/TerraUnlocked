@@ -4888,7 +4888,7 @@ class MainActivity : Activity(), SensorEventListener {
         // child can consume the space reserved for the fixed action footer.
         val roll=object:ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(minOf((map.height*.87f).toInt(),dp(580))-dp(146)).coerceAtLeast(1)
+                val cap=(minOf((map.height*.87f).toInt(),dp(580))-dp(192)).coerceAtLeast(1)
                 val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)cap
                     else minOf(cap,View.MeasureSpec.getSize(h))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
@@ -4976,7 +4976,7 @@ class MainActivity : Activity(), SensorEventListener {
             if(completed || accurate)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,0)})
         right.addView(label(if(completed)"✓  Photo verified" else "○  Photo required",12,
             if(completed)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,dp(5))})
-        right.addView(label(if(completed)"COMPLETED" else if(objectiveStore.active==o.id)"FOLLOWING" else "NOT FOLLOWING",10,palette.accent))
+        right.addView(label(if(completed)"COMPLETED" else if(objectiveStore.active==o.id)"DESTINATION SET" else "DESTINATION NOT SET",10,palette.accent))
         left.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
             setPadding(0,dp(5),0,dp(5))
         })
@@ -5116,7 +5116,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(saved)icon("⌖","Move pin",3)
         if(saved)icon("×","Delete personal saved place",4)
         body.addView(icons,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(5)})
-        val media=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+        val media=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;contentDescription="Attach media"}
         fun mediaButton(glyph:String,caption:String,click:()->Unit) {
             val button=cardButton(glyph+"\n"+caption,false,click).apply {
                 textSize=11f;contentDescription=caption
@@ -5127,8 +5127,8 @@ class MainActivity : Activity(), SensorEventListener {
         mediaButton("🎥","Video"){chooseObjectiveMedia(o,"VIDEO")}
         mediaButton("♫","Audio"){chooseObjectiveMedia(o,"VOICE")}
         mediaNote(o)?.let{note->mediaButton("≡","Media ("+note.attachments.size+")"){showObjectiveMedia(o)}}
-        info.addView(label("ATTACH MEDIA",10,palette.accent))
-        info.addView(media,LinearLayout.LayoutParams(-1,dp(44)))
+        // Media actions remain visible without scrolling the information pane.
+        body.addView(media,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(5)})
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
