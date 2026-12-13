@@ -337,17 +337,9 @@ internal class VectorBasemap(
         view.postDelayed(beachRefresh,650L)
     }
     private fun refreshBeaches() {
-        if(!enabled || !beachAccessVisible || networkBlocked)return
-        val camera=lastCamera ?: return
-        if(camera.zoom<12.0)return
-        val center=camera.target ?: return
-        beachStore.request(center.latitude,center.longitude) {json,state->
-            beachStatus="BEACH ACCESS / "+state
-            if(beachJson!=json) {
-                beachJson=json
-                style?.getSourceAs<GeoJsonSource>(beachSourceId)?.setGeoJson(json)
-            }
-        }
+        // The visitor catalogue is available through the regular blue palms.
+        // Unreviewed access polygons are not published in this restricted mode.
+        beachStatus=if(beachAccessVisible)"BEACH ACCESS / CURATED PLACES" else "BEACH ACCESS / OFF"
     }
 
     private fun applyBeachVisibility(style:Style) {
