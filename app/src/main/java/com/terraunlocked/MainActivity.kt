@@ -3667,7 +3667,7 @@ class MainActivity : Activity(), SensorEventListener {
                 ?.takeIf{GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,point.latitude,point.longitude)<=20.0}
             val original=name.text.toString()
             Thread {
-                val suggestion=known?.name ?: runCatching {
+                val suggestion=if(offline)known?.name else runCatching{BuildingNameResolver.resolve(point.latitude,point.longitude)}.getOrNull() ?: known?.name ?: runCatching {
                     @Suppress("DEPRECATION")
                     android.location.Geocoder(this,java.util.Locale.ENGLISH)
                         .getFromLocation(point.latitude,point.longitude,1)?.firstOrNull()?.let{
