@@ -34,6 +34,7 @@ internal object PublicExplorationPolicy {
         (ReconObjectives.all+GlobalWorldLandmarks.all).filter{it.id in visitorIds}+
             HotelBeachCatalog.objectives+DubaiDiningSeed.all.filter{it.id!="dining_sky"}
     }
+    private val byId by lazy {curated.associateBy{it.id}}
     // Very small tolerance for map-coordinate rounding, not a boundary buffer.
     // New objectives are snapped to this catalogue point before storing.
     fun approvedPoint(lat:Double,lon:Double):ReconObjective? {
@@ -44,7 +45,7 @@ internal object PublicExplorationPolicy {
     fun allowed(o:ReconObjective):Boolean {
         if(!safeText(o.name)||!safeText(o.brief))return false
         if(o.id.startsWith("saved_"))return approvedPoint(o.latitude,o.longitude)!=null
-        return curated.any{it.id==o.id && it.latitude==o.latitude && it.longitude==o.longitude}
+        return byId[o.id]?.let{it.latitude==o.latitude && it.longitude==o.longitude && it.name==o.name}==true
     }
     fun approvedPlaces():List<ReconObjective> =curated.filter(::allowed)
 }
