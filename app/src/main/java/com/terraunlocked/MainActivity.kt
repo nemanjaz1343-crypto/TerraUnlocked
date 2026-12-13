@@ -3182,7 +3182,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun mediaNote(o:ReconObjective):FieldNote? =
-        notes.lastOrNull{it.kind=="POI" && it.body=="DESTINATION_MEDIA:"+o.id}
+        notes.lastOrNull{it.kind=="POI" && (it.body=="DESTINATION_MEDIA:"+o.id ||
+            it.attachments.any{file->file.startsWith("place_media_"+o.id+"_")})}
 
     private fun attachObjectiveMedia(o:ReconObjective,kind:String) {
         if(snapDraft!=null || snapCameraUri!=null || objectiveMediaTarget!=null) {
@@ -3202,24 +3203,55 @@ class MainActivity : Activity(), SensorEventListener {
         val o=knownObjectives().firstOrNull{it.id==id} ?: return false
         val file=File(filesDir,draft.filename)
         if(!file.isFile || file.length()==0L)return false
+        val linked=File(filesDir,"place_media_"+o.id+"_"+draft.filename)
+        if(!file.renameTo(linked))return false
         notes.clear();notes.addAll(fieldNotes.load())
         val current=mediaNote(o)
         if(current==null)notes.add(FieldNote(o.latitude,o.longitude,o.name,"POI",
-            "DESTINATION_MEDIA:"+o.id,System.currentTimeMillis(),"◆",listOf(file.name)))
+            "Destination media",System.currentTimeMillis(),"◆",listOf(linked.name)))
         else {
             val index=notes.indexOf(current)
-            notes[index]=current.copy(attachments=(current.attachments+file.name).distinct())
+            notes[index]=current.copy(attachments=(current.attachments+linked.name).distinct())
         }
         fieldNotes.save(notes)
         objectiveMediaTarget=null
         snapDraft=null;persistSnapDraft();snapPhotoFix=null
         status.text="MEDIA ATTACHED / "+o.name
-        refresh();showObjectiveDetails(o)
+        runCatching {refresh();showObjectiveDetails(o)}
         return true
     }
     private fun showObjectiveMedia(o:ReconObjective) {
         val note=mediaNote(o)?:return
-        showExisting(note)
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(12),dp(8),dp(12),dp(8))
+        }
+        note.attachments.filter{File(it).name==it && File(filesDir,it).isFile}.forEachIndexed{index,filename->
+            val caption=when {
+                SnapCapture.isPhoto(filename)->"Photo"
+                SnapCapture.isVideo(filename)->"Video"
+                SnapCapture.isVoice(filename)->"Audio"
+                else->"Attachment"
+            }
+            panel.addView(action(caption+" "+(index+1)).apply{
+                setOnClickListener{
+                    when {
+                        SnapCapture.isPhoto(filename)->{
+                            val bitmap=loadOrientedPhoto(File(filesDir,filename),1200)
+                            if(bitmap!=null)android.app.AlertDialog.Builder(this@MainActivity)
+                                .setTitle(o.name).setView(android.widget.ImageView(this@MainActivity).apply{
+                                    setImageBitmap(bitmap);adjustViewBounds=true
+                                }).setPositiveButton("CLOSE",null).show()
+                        }
+                        SnapCapture.isVideo(filename)->playSnapVideo(filename)
+                        SnapCapture.isVoice(filename)->playVoiceMemo(filename)
+                    }
+                }
+            })
+        }
+        android.app.AlertDialog.Builder(this).setTitle(o.name+" / MEDIA")
+            .setView(ScrollView(this).apply{addView(panel)})
+            .setPositiveButton("CLOSE",null).show()
     }
 
     private fun showSnapOptions() {
@@ -4785,7 +4817,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(photo!=null)body.addView(photo,LinearLayout.LayoutParams(dp(48),dp(48)).apply{rightMargin=dp(8)})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         body.addView(action("›").apply {
-            contentDescription="Open place details"
+            contentDescription="Open place details and attach media"
             textSize=21f
             background=null
             setOnClickListener {openDetails()}
@@ -4985,7 +5017,6 @@ class MainActivity : Activity(), SensorEventListener {
             clipChildren=false
         }
         val active=objectiveStore.active==o.id
-        val primaryIsPhoto=false
         val toggleActive:()->Unit={
             val remove=objectiveStore.active==o.id
             objectiveStore.active=if(remove)null else o.id
