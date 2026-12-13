@@ -35,11 +35,14 @@ internal object PublicExplorationPolicy {
             HotelBeachCatalog.objectives+DubaiDiningSeed.all.filter{it.id!="dining_sky"}
     }
     private val byId by lazy {curated.associateBy{it.id}}
+    private val transportPoints by lazy {DubaiMetroCatalog.rows.map{(code,station)->
+        ReconObjective("metro_"+code,station.name+" Metro","POI",station.lat,station.lon,"Public transit station","")
+    }.filter{safeText(it.name)}}
     // Very small tolerance for map-coordinate rounding, not a boundary buffer.
     // New objectives are snapped to this catalogue point before storing.
     fun approvedPoint(lat:Double,lon:Double):ReconObjective? {
         if(!lat.isFinite()||!lon.isFinite()||lat !in -90.0..90.0||lon !in -180.0..180.0)return null
-        return curated.firstOrNull {safeText(it.name) &&
+        return (curated+transportPoints).firstOrNull {safeText(it.name) && safeText(it.brief) &&
             GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)<=2.0}
     }
     fun allowed(o:ReconObjective):Boolean {
