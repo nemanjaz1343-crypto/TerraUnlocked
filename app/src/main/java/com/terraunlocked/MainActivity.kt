@@ -567,8 +567,10 @@ class MainActivity : Activity(), SensorEventListener {
     /** Only displayed goals should be used in draw; saved Journey metadata
      * must remain resolvable across regions, zoom bands and offline relaunch. */
     private fun allObjectives():List<ReconObjective> =
-        (PublicExplorationPolicy.approvedPlaces()+objectiveStore.customPlaces())
-            .filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
+        (ReconObjectives.all + HotelBeachCatalog.objectives + objectiveStore.customPlaces() +
+            regionalObjectives + DubaiDiningSeed.nearby(map.mapCenter.latitude,map.mapCenter.longitude,map.zoomLevelDouble) +
+            globalObjectiveStore.savedObjectives()
+                .filter{it.id in journeyStore.ids()}).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
 
     private fun visibleJournalNotes():List<FieldNote> {
         val source=(if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!})
@@ -583,7 +585,9 @@ class MainActivity : Activity(), SensorEventListener {
         }}
     }
 
-    private fun knownObjectives():List<ReconObjective> = allObjectives()
+    private fun knownObjectives():List<ReconObjective> =
+        (allObjectives()+globalObjectiveStore.savedObjectives()+
+            GlobalWorldLandmarks.all).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
 
     private fun scheduleGlobalObjectiveRefresh(delayMs:Long=440L) {
         handler.removeCallbacks(globalRefreshTask)
@@ -591,11 +595,121 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun refreshGlobalObjectiveRegion() {
-        // No unreviewed regional discovery calls while the curated-only
-        // safety policy is active. Legacy cache remains intact for backups.
-        if(regionalObjectives.isNotEmpty()) {regionalObjectives=emptyList();map.invalidate()}
-        refreshOpenObjectives?.invoke()
+        if(!mapResumed || !::map.isInitialized || !::objectiveStore.isInitialized)return
+        val lat=map.mapCenter.latitude
+        val lon=map.mapCenter.longitude
+        val zoom=map.zoomLevelDouble
+        val previous=regionalObjectives
+        val legacy=ReconObjectives.all+HotelBeachCatalog.objectives+objectiveStore.customPlaces()
+        regionalObjectives=GlobalObjectivePolicy.distinct(
+            legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
+                globalObjectiveStore.savedForZoom(zoom))
+        if(regionalObjectives!=previous) {
+            map.invalidate()
+            refreshOpenObjectives?.invoke()
+        }
         scheduleEventRefresh()
+        if(offline)return
+        // Visible geographic cells, not just the centre cell. Keep results
+        // already on screen while the worker fills missing cells one by one.
+        val w=map.width.coerceAtLeast(1)
+        val h=map.height.coerceAtLeast(1)
+        val corners=listOf(
+            map.projection.fromPixels(0,0),
+            map.projection.fromPixels(w,0),
+            map.projection.fromPixels(0,h),
+            map.projection.fromPixels(w,h))
+        fun lonNearCamera(value:Double):Double {
+            var x=value
+            while(x-lon>180.0)x-=360.0
+            while(x-lon< -180.0)x+=360.0
+            return x
+        }
+        val candidates=GlobalObjectivePolicy.viewportCells(
+            corners.minOf{it.latitude},corners.minOf{lonNearCamera(it.longitude)},
+            corners.maxOf{it.latitude},corners.maxOf{lonNearCamera(it.longitude)},
+            lat,lon,zoom)
+        val now=System.currentTimeMillis()
+        val landmarkTarget=candidates.firstOrNull{
+            now>=globalRetryAfter && globalObjectiveStore.needsFetch(it.first,it.second,zoom,now)
+        }
+        val foodZoom=16.0
+        val foodTarget=if(MapMarkerPolicy.foodVisible(zoom) &&
+            now>=foodRetryAfter && FoodPricePolicy.categories.any{layerVisible(it)} &&
+            (!discoveryProfile.enabled || discoveryProfile.interests.isEmpty() ||
+                "FOOD" in discoveryProfile.interests)) {
+            GlobalObjectivePolicy.viewportCells(
+                corners.minOf{it.latitude},corners.minOf{lonNearCamera(it.longitude)},
+                corners.maxOf{it.latitude},corners.maxOf{lonNearCamera(it.longitude)},
+                lat,lon,foodZoom).firstOrNull{
+                    forceFoodScan || globalObjectiveStore.needsFetch(it.first,it.second,foodZoom,now,true)
+                }
+        } else null
+        if(foodTarget!=null && !foodLoading) {
+            if(now-foodRequestAt>=9000L) {
+                foodRequestAt=now
+                foodLoading=true
+                val requested=forceFoodScan
+                forceFoodScan=false
+                foodWorker.execute{
+                    val result=runCatching{
+                        val found=globalObjectiveStore.fetchCell(foodTarget.first,foodTarget.second,foodZoom,true)
+                        globalObjectiveStore.put(foodTarget.first,foodTarget.second,foodZoom,found,true)
+                        found.size
+                    }
+                    handler.post{
+                        foodLoading=false
+                        if(isFinishing || isDestroyed)return@post
+                        if(result.isSuccess) {
+                            foodRetryAfter=0L
+                            if(requested && mapResumed && !tracking && status.text.startsWith("FOOD / SCANNING"))
+                                status.text="FOOD / "+result.getOrThrow()+" PLACES LOADED"
+                            scheduleGlobalObjectiveRefresh(350L)
+                        } else {
+                            foodRetryAfter=System.currentTimeMillis()+120000L
+                            if(requested && mapResumed && !tracking && status.text.startsWith("FOOD / SCANNING"))
+                                status.text="FOOD / SOURCE UNAVAILABLE / RETRY"
+                            scheduleGlobalObjectiveRefresh(120000L)
+                        }
+                    }
+                }
+            } else scheduleGlobalObjectiveRefresh(9000L-(now-foodRequestAt))
+        }
+        if(globalObjectiveLoading)return
+        val target=landmarkTarget?:run {
+            if(reportWorldRefresh) {
+                reportWorldRefresh=false
+                if(!tracking)status.text="PLACES TO EXPLORE / CACHED MAP"
+            }
+            return
+        }
+        val requestZoom=zoom
+        if(now-globalRequestAt<9000L) {
+            scheduleGlobalObjectiveRefresh(9000L-(now-globalRequestAt))
+            return
+        }
+        globalRequestAt=now
+        val requested=reportWorldRefresh
+        reportWorldRefresh=false
+        globalObjectiveLoading=true
+        val executor=globalObjectiveWorker
+        executor.execute {
+            val fetched=runCatching {
+                val found=globalObjectiveStore.fetchCell(target.first,target.second,requestZoom,false)
+                globalObjectiveStore.put(target.first,target.second,requestZoom,found,false)
+            }
+            handler.post {
+                globalObjectiveLoading=false
+                globalRetryAfter=if(fetched.isFailure)System.currentTimeMillis()+120000L else 0L
+                if(requested && mapResumed && !tracking && !isFinishing && !isDestroyed &&
+                    status.text.startsWith("WORLD")) {
+                    status.text=if(fetched.isFailure)"OFFLINE / SHOWING SAVED MAP RESULTS"
+                        else "PLACES TO EXPLORE / UPDATED"
+                }
+                if(!isFinishing && !isDestroyed)
+                    scheduleGlobalObjectiveRefresh(320L)
+            }
+        }
     }
 
     private fun layerVisible(category:String):Boolean=when {
@@ -1392,6 +1506,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PublicExplorationPolicy.initialize(this)
         ExpeditionThemes.load(this)
         MapMarkerPolicy.iconOpacity=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
@@ -3397,7 +3512,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun saveSnapAt(point:GeoPoint) {
-        if(PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)==null){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        if(PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)==null){resolvePublicPoint(point){place->saveSnapAt(GeoPoint(place.latitude,place.longitude))};return}
         val draft=snapDraft?:return
         val file=File(filesDir,draft.filename)
         if(!file.isFile || file.length()==0L) {
@@ -3440,7 +3555,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showMapPhotoOptions(where:GeoPoint) {
-        if(PublicExplorationPolicy.approvedPoint(where.latitude,where.longitude)==null){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        if(PublicExplorationPolicy.approvedPoint(where.latitude,where.longitude)==null){resolvePublicPoint(where){place->showMapPhotoOptions(GeoPoint(place.latitude,place.longitude))};return}
         android.app.AlertDialog.Builder(this)
             .setTitle("PHOTO / FIELD LOCATION")
             .setItems(arrayOf("TAKE PHOTO", "ATTACH FROM GALLERY")) {_,choice->
@@ -3486,10 +3601,8 @@ class MainActivity : Activity(), SensorEventListener {
         // A tilted roof may be far from its ground coordinate. Prefer the
         // picked rendered footprint when it can supply an interior point.
         val target=existing?.takeIf(PublicExplorationPolicy::allowed)
-        val ground=vectorBasemap?.groundAt(anchor) ?: where
-        val approved=target ?: PublicExplorationPolicy.approvedPoint(ground.latitude,ground.longitude)
-        if(approved==null){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        val destinationPoint=GeoPoint(approved.latitude,approved.longitude)
+        val building=if(target==null)vectorBasemap?.pickedBuilding(anchor) else null
+        val destinationPoint=target?.let{GeoPoint(it.latitude,it.longitude)} ?: building?.first ?: vectorBasemap?.groundAt(anchor) ?: where
         if(hologramCard!=null || hologramSelection!=null)closeHologramCard(false,restoreCamera=false)
         if(previewLocation!=null)clearMapPreview()
         val ring=RadialMenuView(this,anchor,{radialMenu?.dismiss()}) { choice ->
@@ -3498,13 +3611,13 @@ class MainActivity : Activity(), SensorEventListener {
                 0 -> showNoteEditor(destinationPoint,"CHECKPOINT")
                 1 -> showMapPhotoOptions(destinationPoint)
                 2 -> showMapLookup()
-                3 -> {
-                    notes.add(FieldNote(destinationPoint.latitude,destinationPoint.longitude,"Quick pin","POI","",System.currentTimeMillis(),"◆"))
+                3 -> resolvePublicPoint(destinationPoint){place->
+                    notes.add(FieldNote(place.latitude,place.longitude,place.name,"POI","",System.currentTimeMillis(),"◆"))
                     fieldNotes.save(notes);status.text="QUICK PIN SAVED";refresh()
                 }
                 4 -> toggleRuler(!measure)
                 5 -> showNoteEditor(destinationPoint,"MEMORY")
-                6 -> showCreateMapObjective(destinationPoint,target,approved.name)
+                6 -> showCreateMapObjective(destinationPoint,target,building?.second)
             }
         }
         val location=IntArray(2)
@@ -3516,10 +3629,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showCreateMapObjective(point:GeoPoint,existing:ReconObjective?=null,suggestedName:String?=null) {
+        if(existing!=null && !PublicExplorationPolicy.allowed(existing)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         val approved=PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)
-        if(approved==null || (existing!=null && !PublicExplorationPolicy.allowed(existing))) {
-            status.text=PublicExplorationPolicy.UNAVAILABLE;return
-        }
+        if(approved==null){resolvePublicPoint(point){place->showCreateMapObjective(GeoPoint(place.latitude,place.longitude),null,place.name)};return}
         if(existing!=null) {
             objectiveStore.enabled=true
             objectiveStore.active=existing.id
@@ -3599,7 +3711,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showNoteEditor(where:GeoPoint,kind:String="POI") {
-        if(PublicExplorationPolicy.approvedPoint(where.latitude,where.longitude)==null){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        if(PublicExplorationPolicy.approvedPoint(where.latitude,where.longitude)==null){resolvePublicPoint(where){place->showNoteEditor(GeoPoint(place.latitude,place.longitude),kind)};return}
         val ink=sand
         val sepia=sage
         val layout=LinearLayout(this).apply {
@@ -3780,11 +3892,69 @@ class MainActivity : Activity(), SensorEventListener {
         followButton.text="LOCATE ○"
         if(map.zoomLevelDouble<17.9)map.controller.setZoom(17.9)
         map.controller.setCenter(point)
+        globalObjectiveStore.remember(objective)
         showObjective(objective)
         status.text=terms.single+" / "+objective.name.take(45)
     }
 
-    private fun fetchMapSuggestions(query:String):List<MapPlaceSuggestion> = localMapSuggestions(query)
+    private fun fetchMapSuggestions(query:String):List<MapPlaceSuggestion> {
+        if(!PublicExplorationPolicy.safeText(query))return emptyList()
+        val pos=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
+        val lat=pos?.latitude ?: map.mapCenter.latitude
+        val lon=pos?.longitude ?: map.mapCenter.longitude
+        val url="https://photon.komoot.io/api/?q="+
+            java.net.URLEncoder.encode(query,"UTF-8")+
+            "&limit=5&lang=en&lat="+lat+"&lon="+lon
+        val conn=(java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout=8000
+            readTimeout=8000
+            setRequestProperty("User-Agent","TerraUnlocked/0.4 (Android; OSM Photon search)")
+        }
+        try {
+            require(conn.responseCode==200){"Search unavailable"}
+            val featureList=org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                .optJSONArray("features") ?: return emptyList()
+            return (0 until featureList.length()).mapNotNull {i->
+                val entry=featureList.optJSONObject(i) ?: return@mapNotNull null
+                val coords=entry.optJSONObject("geometry")?.optJSONArray("coordinates")
+                    ?: return@mapNotNull null
+                if(coords.length()<2)return@mapNotNull null
+                val x=coords.optDouble(0,Double.NaN)
+                val y=coords.optDouble(1,Double.NaN)
+                if(!x.isFinite() || !y.isFinite() || x !in -180.0..180.0 ||
+                    y !in -90.0..90.0)return@mapNotNull null
+                val p=entry.optJSONObject("properties") ?: return@mapNotNull null
+                val name=p.optString("name").ifBlank {p.optString("street")}
+                    .ifBlank {p.optString("city")}.ifBlank{"Unnamed location"}
+                val address=listOf(p.optString("housenumber"),p.optString("street"),
+                    p.optString("district"),p.optString("city"),p.optString("country"))
+                    .filter{it.isNotBlank()}.distinct().joinToString(", ")
+                val tag=p.optString("osm_value")
+                val key=p.optString("osm_key")
+                val type=when(p.optString("osm_type")) {
+                    "N" -> "node"
+                    "W" -> "way"
+                    "R" -> "relation"
+                    else -> null
+                }
+                val osmId=p.optLong("osm_id")
+                val category=FoodPricePolicy.category(mapOf(key to tag)) ?: when {
+                    tag in setOf("park","garden","nature_reserve","beach","water","reservoir") -> "NATURE"
+                    key=="building" || tag=="tower" -> "ARCH"
+                    else -> "POI"
+                }
+                val objective=if(type!=null && osmId>0 && p.optString("name").isNotBlank())
+                    ReconObjective(GlobalObjectivePolicy.stableId(type,osmId),name,category,y,x,
+                        if(tag.isBlank())address else "OpenStreetMap • "+tag,
+                        "https://www.openstreetmap.org/"+type+"/"+osmId)
+                else null
+                if(objective==null || !PublicExplorationPolicy.safeText(address))return@mapNotNull null
+                val metadata=PlaceActivities.tags(p).toMutableMap().apply{put(key,tag)}
+                if(!PublicExplorationPolicy.register(objective,metadata))return@mapNotNull null
+                MapPlaceSuggestion(name,address,y,x,objective)
+            }.distinctBy{it.title to it.lat}.also{PublicExplorationPolicy.persistEvidence()}
+        } finally {conn.disconnect()}
+    }
 
     private fun showMapLookup() {
         clearMapPreview()
@@ -3796,7 +3966,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         box.addView(label("⌕ MAP / LOCATION SEARCH",13,sand))
         val query=EditText(this).apply {
-            hint="Search public visitor destinations..."
+            hint="Search public places or Maps link..."
             setSingleLine(true)
             setTextColor(sand)
             setHintTextColor(sage)
@@ -3810,7 +3980,7 @@ class MainActivity : Activity(), SensorEventListener {
             isFillViewport=false
             addView(results)
         },LinearLayout.LayoutParams(-1,0,1f))
-        box.addView(label("Curated visitor catalogue · Unreviewed destinations unavailable",9,sage))
+        box.addView(label("Public civilian map data · Restricted locations excluded",9,sage))
         val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         box.addView(actions)
         val popup=PopupWindow(box,minOf(dp(350),map.width-dp(16)).coerceAtLeast(1),
@@ -3884,7 +4054,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 display(emptyList())
-                if(local.isEmpty())feedback.text="No approved destination found"
+                if(local.isEmpty())feedback.text="Searching public places..."
                 // Debounce requests to the public Photon demo.
                 val delay=maxOf(800L,1000L-(System.currentTimeMillis()-mapSearchLastRequest))
                 val work=Runnable {
@@ -3913,18 +4083,112 @@ class MainActivity : Activity(), SensorEventListener {
         box.animate().alpha(1f).setDuration(170L).start()
     }
     private fun resolveMapLocation(raw:String) {
+        if(raw.isBlank())return
         if(!PublicExplorationPolicy.safeText(raw)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        val matches=localMapSuggestions(raw)
-        if(matches.isEmpty()){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        if(matches.size==1){selectMapResult(matches.single());return}
-        android.app.AlertDialog.Builder(this).setTitle("PUBLIC DESTINATIONS")
-            .setItems(matches.map{it.title}.toTypedArray()){_,i->selectMapResult(matches[i])}
-            .setNegativeButton("CANCEL",null).show()
+        val shortLink=Regex("""https?://(?:maps\.app\.goo\.gl|goo\.gl/maps)/[^\s]+""").find(raw)?.value
+        if(shortLink!=null) {
+            status.text="MAP / RESOLVING GOOGLE MAPS LINK..."
+            Thread {
+                runCatching {
+                    val conn=(java.net.URL(shortLink).openConnection() as java.net.HttpURLConnection).apply {
+                        instanceFollowRedirects=true;connectTimeout=7000;readTimeout=7000
+                    }
+                    val resolved=try {conn.inputStream.use { };conn.url.toString()} finally {conn.disconnect()}
+                    runOnUiThread {
+                        if(resolved!=shortLink)resolveMapLocation(resolved)
+                        else status.text="MAP / SHORT LINK NOT RESOLVED"
+                    }
+                }.onFailure {runOnUiThread {status.text="MAP / LINK UNAVAILABLE"}}
+            }.start()
+            return
+        }
+        val url=Regex("""https?://[^\s]+""").find(raw)?.value
+        val decoded=runCatching {java.net.URLDecoder.decode(raw,"UTF-8")}.getOrDefault(raw)
+        val placeName=runCatching{java.net.URI(url.orEmpty()).path.orEmpty().substringAfter("/place/","").substringBefore("/").replace("+"," ")}.getOrDefault("")
+        if(placeName.isNotBlank()){resolveAddress(placeName);return}
+        val mapCoords=listOf(
+            Regex("""@(-?\d+\.\d+),(-?\d+\.\d+)"""),
+            Regex("""[?&](?:q|query|ll|center)=(-?\d+\.\d+),(-?\d+\.\d+)"""),
+            Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)""")
+        ).firstNotNullOfOrNull {it.find(decoded)}
+        if(mapCoords!=null) {
+            val latitude=mapCoords.groupValues[1].toDoubleOrNull()
+            val longitude=mapCoords.groupValues[2].toDoubleOrNull()
+            if(latitude!=null&&longitude!=null&&latitude in -90.0..90.0&&longitude in -180.0..180.0) {
+                showFoundLocation("Google Maps destination",latitude,longitude);return
+            }
+        }
+        if(url!=null && ("google.com/maps" in url || "maps.google." in url)) {
+            val text=runCatching {java.net.URI(url)}.getOrNull()
+            val path=text?.path.orEmpty()
+            val name=path.substringAfter("/place/","").substringBefore("/").replace("+"," ")
+            if(name.isNotEmpty()) {resolveAddress(java.net.URLDecoder.decode(name,"UTF-8"));return}
+        }
+        val embedded=Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)""").find(raw)
+        if(embedded!=null) {
+            val lat=embedded.groupValues[1].toDoubleOrNull()
+            val lon=embedded.groupValues[2].toDoubleOrNull()
+            if(lat!=null && lon!=null && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                showFoundLocation("Google Maps location",lat,lon);return
+            }
+        }
+        val direct=Regex("""(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)""").find(raw)
+        val pair=direct?.let {
+            val lat=it.groupValues[1].toDoubleOrNull();val lon=it.groupValues[2].toDoubleOrNull()
+            if(lat!=null&&lon!=null&&lat in -90.0..90.0&&lon in -180.0..180.0) Pair(lat,lon) else null
+        }
+        if(pair!=null){showFoundLocation(raw.take(60),pair.first,pair.second);return}
+        val query=raw.substringAfter("query=",raw).substringBefore("&").replace("+"," ")
+        resolveAddress(query)
+    }
+    private fun resolveAddress(query:String) {
+        val local=localMapSuggestions(query)
+        local.firstOrNull {
+            it.title.equals(query.trim(),true) || it.objective?.id=="jltpark" &&
+                query.trim().lowercase(java.util.Locale.ROOT) in setOf("jlt park","jlt")
+        }?.let {
+            selectMapResult(it)
+            return
+        }
+        status.text="MAP / LOCATING..."
+        val generation=++mapSearchGeneration
+        Thread {
+            try {
+                val match=runCatching {fetchMapSuggestions(query).firstOrNull()}.getOrNull()
+                    ?: local.singleOrNull()
+                if(match!=null) {
+                    runOnUiThread {if(generation==mapSearchGeneration && !isDestroyed)selectMapResult(match)}
+                    return@Thread
+                }
+                runOnUiThread {if(generation==mapSearchGeneration && !isDestroyed)status.text=PublicExplorationPolicy.UNAVAILABLE}
+            }catch(e:Exception){runOnUiThread {
+                if(generation==mapSearchGeneration && !isDestroyed)
+                    status.text="MAP SEARCH UNAVAILABLE / TRY COORDINATES"
+            }}
+        }.start()
+    }
+    private fun resolvePublicPoint(point:GeoPoint,onFound:(ReconObjective)->Unit) {
+        PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)?.let {onFound(it);return}
+        if(offline){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        status.text="CHECKING PUBLIC PLACE..."
+        val generation=++mapSearchGeneration
+        globalObjectiveWorker.execute {
+            val result=runCatching{BuildingNameResolver.resolvePlace(point.latitude,point.longitude)}.getOrNull()
+            handler.post {
+                if(isFinishing || isDestroyed || generation!=mapSearchGeneration)return@post
+                if(result==null || !PublicExplorationPolicy.allowed(result))status.text=PublicExplorationPolicy.UNAVAILABLE
+                else {globalObjectiveStore.remember(result);onFound(result)}
+            }
+        }
     }
     private fun showFoundLocation(name:String,lat:Double,lon:Double) {
-        val place=PublicExplorationPolicy.approvedPoint(lat,lon)
-        if(place==null || !PublicExplorationPolicy.safeText(name)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        showObjective(place)
+        if(!PublicExplorationPolicy.safeText(name)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        resolvePublicPoint(GeoPoint(lat,lon)){place->
+            followUser=false;followButton.text="LOCATE ○"
+            map.controller.setZoom(18.0)
+            map.controller.setCenter(GeoPoint(place.latitude,place.longitude))
+            showObjective(place)
+        }
     }
     private fun validObjectiveIds():Set<String> = knownObjectives().map{it.id}.toSet()
 
