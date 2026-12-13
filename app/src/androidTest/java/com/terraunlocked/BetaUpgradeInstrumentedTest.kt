@@ -303,10 +303,11 @@ class BetaUpgradeInstrumentedTest {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try {
             val type=MainActivity::class.java
+            val approved=ReconObjectives.all.single{it.id=="jltpark"}
             instrument.runOnMainSync {
                 type.getDeclaredMethod("showCreateMapObjective",org.osmdroid.util.GeoPoint::class.java,
                     ReconObjective::class.java,String::class.java).apply{isAccessible=true}
-                    .invoke(activity,org.osmdroid.util.GeoPoint(25.075,55.146),null,"QA building")
+                    .invoke(activity,org.osmdroid.util.GeoPoint(approved.latitude,approved.longitude),null,"QA building")
             }
             instrument.waitForIdleSync()
             val device=instrument.uiAutomation
@@ -324,9 +325,9 @@ class BetaUpgradeInstrumentedTest {
             while(store.customPlaces().none{it.id !in before} && android.os.SystemClock.elapsedRealtime()<savedDeadline)
                 android.os.SystemClock.sleep(100)
             val added=store.customPlaces().single{it.id !in before}
-            assertEquals("QA building",added.name)
-            assertEquals(25.075,added.latitude,0.000001)
-            assertEquals(55.146,added.longitude,0.000001)
+            assertEquals(approved.name,added.name)
+            assertEquals(approved.latitude,added.latitude,0.000001)
+            assertEquals(approved.longitude,added.longitude,0.000001)
             assertEquals(added.id,store.active)
         } finally {
             instrument.runOnMainSync{activity.finish()}
@@ -375,6 +376,22 @@ class BetaUpgradeInstrumentedTest {
             journal.save(originalNotes)
             photo.delete();File(context.filesDir,linked).delete()
         }
+    }
+
+    @Test fun verifyUnreviewedObjectivesAreUnavailable() {
+        requireUpgradeRun()
+        val store=ObjectiveStore(context)
+        val before=store.customPlaces()
+        val fakeLat=0.0;val fakeLon=0.0
+        assertNull(PublicExplorationPolicy.approvedPoint(fakeLat,fakeLon))
+        assertTrue(runCatching {store.addPlace("QA unknown",fakeLat,fakeLon,"QA")}.isFailure)
+        assertEquals(before,store.customPlaces())
+        val approved=ReconObjectives.all.single{it.id=="jltpark"}
+        assertTrue(PublicExplorationPolicy.allowed(approved))
+        assertFalse(PublicExplorationPolicy.allowed(approved.copy(latitude=fakeLat,longitude=fakeLon)))
+        assertFalse(PublicExplorationPolicy.allowed(approved.copy(name="QA restricted facility")))
+        before.firstOrNull()?.let{assertFalse(store.moveCustom(it.id,fakeLat,fakeLon))}
+        assertEquals(before,store.customPlaces())
     }
 
     private fun assertProfile() {

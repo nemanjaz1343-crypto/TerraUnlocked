@@ -113,7 +113,7 @@ internal class GlobalObjectiveStore(context:Context) {
     }
 
     @Synchronized fun remember(objective:ReconObjective) {
-        if(!objective.id.startsWith("osm_"))return
+        if(!objective.id.startsWith("osm_") || !PublicExplorationPolicy.safeText(objective.name) || !PublicExplorationPolicy.safeText(objective.brief))return
         val matched=cells.values.asSequence().flatMap{it.items.asSequence()}
             .firstOrNull{it.objective.id==objective.id}
         pinned[objective.id]=matched?:GlobalObjectiveItem(objective,3)
@@ -265,6 +265,7 @@ internal class GlobalObjectiveStore(context:Context) {
             val osmId=item.optLong("id",0L)
             if(type !in listOf("node","way","relation") || osmId<=0L)continue
             val metadata=PlaceActivities.tags(tags)
+            if(!PublicExplorationPolicy.safeTags(metadata))continue
             val green=PlaceActivities.isGreen(metadata)
             val named=tags.optString("name:en").ifBlank{tags.optString("name")}.trim().take(80)
             val unnamedGreen=named.isBlank() && green && band==5 && !foodOnly && type!="node"

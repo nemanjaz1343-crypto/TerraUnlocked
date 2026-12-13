@@ -88,6 +88,7 @@ instrument verifyCardCameraRestoration
 instrument verifyCompletedPhotoCards
 instrument verifyMetroAndPersonalObjective
 instrument verifyObjectiveActionsAndMedia
+instrument verifyUnreviewedObjectivesAreUnavailable
 launch upgraded
 pan_sample upgraded
 # Test actual screen sleep and activity/task removal with the user-authorized
