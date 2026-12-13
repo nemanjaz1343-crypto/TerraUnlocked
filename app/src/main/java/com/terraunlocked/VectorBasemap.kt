@@ -257,6 +257,7 @@ internal class VectorBasemap(
             addCoastalShading(loaded)
             addBeachAccess(loaded)
             addPoiLabels(loaded)
+            applyPublicMapFilters(loaded)
             nativePoiFilters.clear()
             loaded.layers.filterIsInstance<SymbolLayer>().filter {it.sourceLayer=="poi"}
                 .forEach {nativePoiFilters[it.id]=it.filter}
@@ -418,10 +419,28 @@ internal class VectorBasemap(
         applyBeachVisibility(style)
     }
 
+    // Suppress security/government categories already classified by the
+    // vector provider. No separate restricted-site geometry is downloaded.
+    // Unclassified base tiles are not an authoritative access map.
+    private val safeMapFeature=Expression.raw("""["!",["any",
+      ["has","military"],["has","government"],["has","security"],["has","diplomatic"],
+      ["in",["get","class"],["literal",["military","government","police","prison","embassy","diplomatic","security","aerodrome","airport","aeroway","power"]]],
+      ["in",["get","subclass"],["literal",["military","government","police","prison","embassy","consulate","diplomatic","security","townhall","public_building","airport","power_plant"]]],
+      ["in",["get","landuse"],["literal",["military","government"]]],
+      ["in",["get","building"],["literal",["military","government","police","prison"]]]
+    ]]""".trimIndent())
+    private fun applyPublicMapFilters(style:Style) {
+        for(layer in style.layers)when(layer) {
+            is FillLayer -> layer.setFilter(Expression.all(layer.filter?:Expression.literal(true),safeMapFeature))
+            is LineLayer -> layer.setFilter(Expression.all(layer.filter?:Expression.literal(true),safeMapFeature))
+            is FillExtrusionLayer -> layer.setFilter(Expression.all(layer.filter?:Expression.literal(true),safeMapFeature))
+        }
+    }
+
     private fun addPoiLabels(style: Style) {
         val publicPlaces = Expression.raw("""["any",
-            ["in",["get","class"],["literal",["parking","hospital","school","library","town_hall","police","fire_station","post","toilet","toilets","drinking_water"]]],
-            ["in",["get","subclass"],["literal",["parking","bus_station","bus_stop","community_centre","townhall","post_office","toilets","police","fire_station","library","public_building","drinking_water"]]]
+            ["in",["get","class"],["literal",["parking","hospital","school","library","toilet","toilets","drinking_water"]]],
+            ["in",["get","subclass"],["literal",["parking","bus_station","bus_stop","community_centre","toilets","library","drinking_water"]]]
         ]""".trimIndent())
         val parking = Expression.raw("""["any",["==",["get","class"],"parking"],["==",["get","subclass"],"parking"]]""")
         val name = Expression.coalesce(Expression.get("name:en"), Expression.get("name"))
@@ -757,15 +776,16 @@ internal class VectorBasemap(
                 labels == BasemapLabels.NONE -> false
                 layer.id == "terra-public-poi" || layer.id == "terra-parking" ->
                     labels == BasemapLabels.PUBLIC || night || layer.id == "terra-parking"
-                layer.id == "poi_transit" -> true
-                layer.sourceLayer == "poi" -> labels == BasemapLabels.ALL
-                else -> true
+                layer.id == "poi_transit" -> false // Bundled public transit markers are separate
+                layer.sourceLayer == "poi" -> false // Only curated or explicit public-amenity labels
+                else -> layer.sourceLayer in setOf("transportation_name","place","water_name","waterway")
             }
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
             if(layer.sourceLayer=="poi") {
                 val original=nativePoiFilters[layer.id] ?: Expression.literal(true)
-                layer.setFilter(if(diningVisible)original else Expression.all(original,withoutDining))
+                val restricted=Expression.all(original,safeMapFeature)
+                layer.setFilter(if(diningVisible)restricted else Expression.all(restricted,withoutDining))
             }
         }
     }
