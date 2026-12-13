@@ -4782,6 +4782,7 @@ class MainActivity : Activity(), SensorEventListener {
         fun cardButton(caption:String,primary:Boolean=false,click:()->Unit)=action(caption).apply {
             maxLines=2
             textSize=12f
+            contentDescription=caption
             setPadding(dp(5),0,dp(5),0)
             stateListAnimator=null
             background=GradientDrawable().apply {
