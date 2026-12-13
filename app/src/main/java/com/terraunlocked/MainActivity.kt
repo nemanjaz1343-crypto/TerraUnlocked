@@ -367,6 +367,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun updateEventPlaces() {
         eventPlaces=(publicEvents.current()+liveEventPlaces)
+            .filter{PublicExplorationPolicy.safeText(it.title) && PublicExplorationPolicy.safeText(it.venue) && PublicExplorationPolicy.approvedPoint(it.lat,it.lon)!=null}
             .distinctBy{it.title.lowercase().filter{c->c.isLetterOrDigit()}+"_"+it.start/3600000L+"_"+EventPolicy.geoHash(it.lat,it.lon)}
         refresh()
     }
@@ -1466,7 +1467,7 @@ class MainActivity : Activity(), SensorEventListener {
         taxiStandsEnabled=getSharedPreferences("terra_taxi_settings",Context.MODE_PRIVATE)
             .getBoolean("enabled",true)
         taxiStands.addAll(taxiStandStore.load())
-        malls.addAll(mallStore.load())
+        malls.addAll(mallStore.load().filter{PublicExplorationPolicy.safeText(it.name) && PublicExplorationPolicy.approvedPoint(it.latitude,it.longitude)!=null})
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
             (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","FOOTPATHS","GRID","BEACH_ACCESS"))
@@ -3574,7 +3575,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(10),dp(10),dp(10),dp(10))
             setBackgroundColor(ExpeditionThemes.current.surface)
         }
-        panel.addView(label(terms.journal+" / "+notes.size,12,sand))
+        panel.addView(label(terms.journal+" / "+visibleJournalNotes().size,12,sand))
         for(kind in listOf("CHECKPOINT","POI")) {
             panel.addView(action("+ ${terms.noteKind(kind)}").apply {setOnClickListener {
                 poiPopup?.dismiss()
@@ -3582,7 +3583,7 @@ class MainActivity : Activity(), SensorEventListener {
                 showNoteEditor(GeoPoint(c.latitude,c.longitude),kind)
             }})
         }
-        notes.takeLast(5).reversed().forEach { note ->
+        visibleJournalNotes().takeLast(5).reversed().forEach { note ->
             panel.addView(action("${terms.noteKind(note.kind)}: ${note.title.take(15)}").apply {
                 setOnClickListener {
                     poiPopup?.dismiss()
@@ -3946,7 +3947,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if(mode=="MOVE")cancelPinMove()
         journeyDraft.clear()
-        journeyDraft.addAll(journeyStore.ids())
+        journeyDraft.addAll(journeyStore.ids().filter{it in validObjectiveIds()})
         mode="JOURNEY_PLAN"
         followUser=false
         expeditionPalette?.visibility=View.GONE
@@ -4023,7 +4024,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         journeyStore.save(journeyDraft.toList(),validObjectiveIds(),true)
         objectiveStore.enabled=true
-        val next=journeyStore.next{objectiveStore.completed(it)}
+        val next=journeyStore.ids().firstOrNull{it in validObjectiveIds() && !objectiveStore.completed(it)}
         objectiveStore.active=next
         val count=journeyDraft.size
         finishJourneyPlan(true)
@@ -4153,7 +4154,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val all=knownObjectives().associateBy{it.id}
         val next=journeyStore.ids().firstOrNull{
-            !objectiveStore.completed(it)
+            it in all && !objectiveStore.completed(it)
         }
         if(next==null) {
             status.text=terms.journey+" / ALL STOPS COMPLETE"
@@ -5916,7 +5917,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(isFinishing||isDestroyed)return@runOnUiThread
                 result.onSuccess{found->
                     malls.clear()
-                    malls.addAll(found)
+                    malls.addAll(found.filter{PublicExplorationPolicy.safeText(it.name) && PublicExplorationPolicy.approvedPoint(it.latitude,it.longitude)!=null})
                     refresh()
                     if(force)status.text="MALLS / "+found.size+
                         " MAPPED CENTRES CACHED"
@@ -6323,10 +6324,10 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
     }
     private fun chooseMapSource() {
-        val names=arrayOf("OpenStreetMap · VECTOR","OpenTopoMap","CyclOSM · BIKE / SCOOTER")
+        val names=arrayOf("Filtered vector map")
         val prefs=getSharedPreferences("terra_map_source",Context.MODE_PRIVATE)
         android.app.AlertDialog.Builder(this).setTitle("MAP SOURCE")
-            .setSingleChoiceItems(names,prefs.getInt("selected",0)) {dialog,i->
+            .setSingleChoiceItems(names,0) {dialog,i->
                 applyMapSource(i)
                 prefs.edit().putInt("selected",i).apply()
                 status.text="MAP SOURCE / "+names[i]
@@ -6410,9 +6411,9 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
-        val choices=BasemapLabels.entries
+        val choices=listOf(BasemapLabels.PUBLIC,BasemapLabels.NONE)
         android.app.AlertDialog.Builder(this).setTitle("BASE MAP LABELS")
-            .setSingleChoiceItems(choices.map {it.title}.toTypedArray(),basemapLabels.ordinal) {dialog,index->
+            .setSingleChoiceItems(choices.map {it.title}.toTypedArray(),choices.indexOf(basemapLabels).coerceAtLeast(0)) {dialog,index->
                 basemapLabels=choices[index]
                 getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
                     .edit().putString("basemap_labels",basemapLabels.name).apply()
@@ -7262,7 +7263,7 @@ class MainActivity : Activity(), SensorEventListener {
                         if(wasCompleted) {
                             status.text=terms.single+" / PHOTO UPDATED / COMPLETION KEPT"
                         } else if(journeyStore.enabled && id in journeyStore.ids()) {
-                            val next=journeyStore.next{objectiveStore.completed(it)}
+                            val next=journeyStore.ids().firstOrNull{it in validObjectiveIds() && !objectiveStore.completed(it)}
                             objectiveStore.active=next
                             val (done,total)=journeyStore.progress{objectiveStore.completed(it)}
                             status.text=if(next==null)
