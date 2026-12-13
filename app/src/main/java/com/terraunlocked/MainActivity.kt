@@ -1991,7 +1991,7 @@ class MainActivity : Activity(), SensorEventListener {
                             if(lasso.size>=3) {
                                 lasso.add(geo)
                                 lassoFinished=true
-                                confirmButton.text="CONFIRM LASSO"
+                                confirmButton.contentDescription="Confirm lasso"
                                 confirmButton.visibility=View.VISIBLE
                                 status.text="LASSO / REVIEW OUTLINE THEN CONFIRM"
                             } else {lasso.clear();lassoFinished=false;status.text="LASSO / DRAW A LARGER AREA"}
@@ -2692,12 +2692,15 @@ class MainActivity : Activity(), SensorEventListener {
         mapArea.addView(measureBar,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{
             setMargins(dp(8),dp(58),dp(8),0)
         })
-        confirmButton=action("CONFIRM PATH").apply {
+        confirmButton=action("✓").apply {
             visibility=View.GONE
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(120,39,35))
+            textSize=22f
+            contentDescription="Confirm marked area"
+            background=KitChrome.capsule(ExpeditionThemes.current,true,dp(9).toFloat())
         }
-        mapArea.addView(confirmButton,FrameLayout.LayoutParams(dp(140),dp(43),Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        mapArea.addView(confirmButton,FrameLayout.LayoutParams(dp(48),dp(44),Gravity.BOTTOM or Gravity.END).apply{
+            rightMargin=dp(8);bottomMargin=dp(42)
+        })
         val previewControls=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
             background=GradientDrawable().apply {
@@ -3003,7 +3006,7 @@ class MainActivity : Activity(), SensorEventListener {
             pending.clear();lasso.clear();lassoFinished=false
             confirmButton.visibility=View.GONE
             palette.selected=when(next){"PATH"->2;"PAINT"->3;"LASSO"->4;else->-1}
-            confirmButton.text=if(next=="LASSO")"CONFIRM LASSO" else "CONFIRM PATH"
+            confirmButton.contentDescription=if(next=="LASSO")"Confirm lasso" else "Confirm path"
             status.text=when(next){
                 "PATH"->"MARK / TAP VERTICES THEN CONFIRM"
                 "PAINT"->"MARK / PAINT TO REVEAL"
@@ -3025,9 +3028,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         expeditionPalette=palette
         palette.visibility=View.GONE
-        val paletteParams=FrameLayout.LayoutParams(dp(242),dp(64),Gravity.BOTTOM or Gravity.START)
-        paletteParams.leftMargin=dp(8)
-        paletteParams.bottomMargin=dp(12)
+        val paletteParams=FrameLayout.LayoutParams(dp(49),dp(225),Gravity.BOTTOM or Gravity.END)
+        paletteParams.rightMargin=dp(8)
+        paletteParams.bottomMargin=dp(92)
         mapArea.addView(palette,paletteParams)
         // Field actions occupy the left group; lookup and settings the right.
         // Native accessibility targets use exactly the same visual order.
@@ -3535,7 +3538,7 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(name)
         panel.addView(label("%.5f, %.5f".format(java.util.Locale.US,point.latitude,point.longitude),11,sage))
         val follow=android.widget.CheckBox(this).apply {
-            text="Follow this destination";isChecked=true
+            text="Set as destination";isChecked=true
         }
         panel.addView(follow)
         val dialog=android.app.AlertDialog.Builder(this).setTitle("ADD OBJECTIVE")
@@ -3559,6 +3562,28 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         dialog.show()
+        if(suggestedName.isNullOrBlank()) {
+            // Only use a nearby known place when its centre is very close;
+            // otherwise prefer Android's reverse geocoder. Do not overwrite edits.
+            val known=knownObjectives().filter{!it.id.startsWith("saved_")}
+                .minByOrNull{GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,point.latitude,point.longitude)}
+                ?.takeIf{GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,point.latitude,point.longitude)<=20.0}
+            val original=name.text.toString()
+            Thread {
+                val suggestion=known?.name ?: runCatching {
+                    @Suppress("DEPRECATION")
+                    android.location.Geocoder(this,java.util.Locale.ENGLISH)
+                        .getFromLocation(point.latitude,point.longitude,1)?.firstOrNull()?.let{
+                            it.featureName?.takeIf{v->v.isNotBlank() && v!=it.subThoroughfare && v!=it.thoroughfare && v.any(Char::isLetter)}
+                        }
+                }.getOrNull()
+                handler.post {
+                    if(dialog.isShowing && !isDestroyed && name.text.toString()==original && !suggestion.isNullOrBlank()) {
+                        name.setText(suggestion);name.selectAll()
+                    }
+                }
+            }.start()
+        }
     }
     private var poiPopup:PopupWindow?=null
     private fun showCheckpointPanel() {
