@@ -63,6 +63,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val mapChrome = mutableListOf<View>()
     private var mapControlsHidden = false
     private var mapControlsToggle:Button? = null
+    private var markJournalDrawer:View?=null
 
     private fun updateMapChrome() {
         val opacity=1f-interfaceTransparency/100f
@@ -70,6 +71,7 @@ class MainActivity : Activity(), SensorEventListener {
             it.alpha=opacity
             it.visibility=if(mapControlsHidden)View.GONE else View.VISIBLE
         }
+        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE)View.GONE else View.VISIBLE
         mapControlsToggle?.apply {
             text=if(mapControlsHidden)"⌃" else "⌄"
             contentDescription=if(mapControlsHidden)"Show map controls" else "Hide map controls"
@@ -2834,6 +2836,7 @@ class MainActivity : Activity(), SensorEventListener {
         val journalWidth=dp(230)
         val journalTabWidth=dp(31)
         val journalDrawer=FrameLayout(this)
+        markJournalDrawer=journalDrawer
         var journalTabRef:ExpeditionJournalTab?=null
         val drawerPanel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
@@ -3185,17 +3188,31 @@ class MainActivity : Activity(), SensorEventListener {
         notes.lastOrNull{it.kind=="POI" && (it.body=="DESTINATION_MEDIA:"+o.id ||
             it.attachments.any{file->file.startsWith("place_media_"+o.id+"_")})}
 
-    private fun attachObjectiveMedia(o:ReconObjective,kind:String) {
+    private fun attachObjectiveMedia(o:ReconObjective,kind:String,fromFiles:Boolean=false) {
         if(snapDraft!=null || snapCameraUri!=null || objectiveMediaTarget!=null) {
             status.text="FINISH OR DISCARD CURRENT CAPTURE FIRST"
             return
         }
         globalObjectiveStore.remember(o)
         objectiveMediaTarget=o.id
+        if(fromFiles) {
+            val mime=when(kind){"PHOTO"->"image/*";"VIDEO"->"video/mp4";else->"audio/mp4"}
+            runCatching {startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
+                addCategory(Intent.CATEGORY_OPENABLE);type=mime
+            },94)}.onFailure{objectiveMediaTarget=null;status.text="MEDIA PICKER UNAVAILABLE"}
+            return
+        }
         if(kind=="VOICE") {
             voiceNoteTime=null
             startVoice(null,forSnap=true)
         } else launchSnapCamera(kind)
+    }
+    private fun chooseObjectiveMedia(o:ReconObjective,kind:String) {
+        val caption=when(kind){"PHOTO"->"Photo";"VIDEO"->"Video";else->"Audio"}
+        android.app.AlertDialog.Builder(this).setTitle("ATTACH "+caption.uppercase(java.util.Locale.US))
+            .setItems(arrayOf(if(kind=="PHOTO")"Take photo" else "Record "+caption.lowercase(java.util.Locale.US), "Choose existing file")){_,which->
+                attachObjectiveMedia(o,kind,which==1)
+            }.setNegativeButton("CANCEL",null).show()
     }
     private fun saveObjectiveMediaDraft():Boolean {
         val id=objectiveMediaTarget?:return false
@@ -3203,6 +3220,7 @@ class MainActivity : Activity(), SensorEventListener {
         val o=knownObjectives().firstOrNull{it.id==id} ?: return false
         val file=File(filesDir,draft.filename)
         if(!file.isFile || file.length()==0L)return false
+        if(!o.id.matches(Regex("[A-Za-z0-9_-]{1,120}")))return false
         val linked=File(filesDir,"place_media_"+o.id+"_"+draft.filename)
         if(!file.renameTo(linked))return false
         notes.clear();notes.addAll(fieldNotes.load())
@@ -4816,6 +4834,17 @@ class MainActivity : Activity(), SensorEventListener {
         } else null
         if(photo!=null)body.addView(photo,LinearLayout.LayoutParams(dp(48),dp(48)).apply{rightMargin=dp(8)})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
+        if(!o.category.startsWith("EVENT_") && knownObjectives().any{it.id==o.id}) {
+            body.addView(action("▣").apply {
+                contentDescription="Attach photo, video or audio";textSize=17f;background=null
+                setOnClickListener {
+                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("ATTACH MEDIA")
+                        .setItems(arrayOf("📷 Photo","▸ Video","♫ Audio")){_,which->
+                            chooseObjectiveMedia(o,listOf("PHOTO","VIDEO","VOICE")[which])
+                        }.setNegativeButton("CANCEL",null).show()
+                }
+            },LinearLayout.LayoutParams(dp(36),dp(44)))
+        }
         body.addView(action("›").apply {
             contentDescription="Open place details and attach media"
             textSize=21f
@@ -5094,9 +5123,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
             media.addView(button,LinearLayout.LayoutParams(0,dp(44),1f).apply{leftMargin=dp(2);rightMargin=dp(2)})
         }
-        mediaButton("▣","Photo"){attachObjectiveMedia(o,"PHOTO")}
-        mediaButton("▸","Video"){attachObjectiveMedia(o,"VIDEO")}
-        mediaButton("♫","Audio"){attachObjectiveMedia(o,"VOICE")}
+        mediaButton("📷","Photo"){chooseObjectiveMedia(o,"PHOTO")}
+        mediaButton("🎥","Video"){chooseObjectiveMedia(o,"VIDEO")}
+        mediaButton("♫","Audio"){chooseObjectiveMedia(o,"VOICE")}
         mediaNote(o)?.let{note->mediaButton("≡","Media ("+note.attachments.size+")"){showObjectiveMedia(o)}}
         info.addView(label("ATTACH MEDIA",10,palette.accent))
         info.addView(media,LinearLayout.LayoutParams(-1,dp(44)))
@@ -7403,6 +7432,45 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
 
+        if(requestCode==94) {
+            val uri=data?.data
+            if(resultCode==RESULT_OK && uri!=null && objectiveMediaTarget!=null) {
+                val mime=contentResolver.getType(uri).orEmpty().lowercase(java.util.Locale.US)
+                val spec=when(mime) {
+                    "image/jpeg"->"PHOTO" to ".jpg"
+                    "image/png"->"PHOTO" to ".png"
+                    "image/webp"->"PHOTO" to ".webp"
+                    "video/mp4"->"VIDEO" to ".mp4"
+                    "audio/mp4","audio/m4a","audio/x-m4a"->"VOICE" to ".m4a"
+                    else->null
+                }
+                if(spec==null)status.text="MEDIA FORMAT NOT SUPPORTED"
+                else {
+                    val file=File(filesDir,"snap_"+System.currentTimeMillis()+spec.second)
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.use{input->
+                            file.outputStream().use{output->
+                                val buffer=ByteArray(8192);var total=0L
+                                while(true) {
+                                    val n=input.read(buffer);if(n<0)break
+                                    total+=n;require(total<=24_000_000L){"File too large"}
+                                    output.write(buffer,0,n)
+                                }
+                            }
+                        } ?: error("Cannot open attachment")
+                        require(file.length()>0L)
+                        snapDraft=SnapDraft(file.name,spec.first,"Attached media")
+                        persistSnapDraft()
+                        if(!saveObjectiveMediaDraft())status.text="MEDIA KEPT AS DRAFT / TAP SNAP TO PLACE"
+                    }.onFailure {
+                        file.delete();snapDraft=null;persistSnapDraft()
+                        status.text="MEDIA SAVE FAILED / MAX 24 MB"
+                    }
+                }
+            }
+            objectiveMediaTarget=null
+            return
+        }
         if(requestCode==92 || requestCode==93) {
             finishSnapCamera(requestCode,resultCode,data)
             return
@@ -7891,7 +7959,10 @@ class MainActivity : Activity(), SensorEventListener {
         status.text = "SIMULATION ENDED  |  NO TEST DATA SAVED"
         refresh()
     }
-    private fun refresh() { map.invalidate() }
+    private fun refresh() {
+        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+        map.invalidate()
+    }
     private fun metres(a: DiscoveryPoint, b: DiscoveryPoint): Float {
         val out = FloatArray(1)
         android.location.Location.distanceBetween(a.latitude, a.longitude, b.latitude, b.longitude, out)
