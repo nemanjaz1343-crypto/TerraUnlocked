@@ -359,28 +359,29 @@ internal class ExpeditionMarkPanelView(context:Context,val onSelect:(Int)->Unit)
     private val d=resources.displayMetrics.density
     override fun onDraw(c:Canvas) {
         val w=width.toFloat();val h=height.toFloat()
-        val bottom=h-15*d
-        ExpeditionArt.panel(c,RectF(1.5f*d,1.5f*d,w-1.5f*d,bottom),false,9*d)
-        val step=(w-4*d)/5
+        ExpeditionArt.panel(c,RectF(1.5f*d,1.5f*d,w-1.5f*d,h-1.5f*d),false,9*d)
+        val step=(h-4*d)/5
         val names=arrayOf("undo","redo","path","paint","lasso")
-        for(i in 0..4){
-            val x=2*d+(i+.5f)*step
+        for(i in 0..4) {
+            val top=2*d+i*step
+            val y=top+step*.40f
             if(i==selected && i>=2)
-                ExpeditionArt.panel(c,RectF(x-step*.36f,5*d,x+step*.36f,bottom-5*d),true,6*d)
-            if(i==2)ExpeditionArt.rule(c,x-step/2,10*d,x-step/2,bottom-8*d,ExpeditionArt.muted,.45f*d)
-            ExpeditionArt.icon(c,names[i],x,21*d,21*d,if((i==0&&!canUndo)||(i==1&&!canRedo))ExpeditionArt.muted else ExpeditionArt.light)
-            if(i>=2)ExpeditionArt.label(c,names[i].uppercase(),x,bottom-7*d,9.5f*d)
+                ExpeditionArt.panel(c,RectF(4*d,top+2*d,w-4*d,top+step-2*d),true,6*d)
+            if(i==2)ExpeditionArt.rule(c,7*d,top,w-7*d,top,ExpeditionArt.muted,.45f*d)
+            ExpeditionArt.icon(c,names[i],w/2,y,20*d,
+                if((i==0&&!canUndo)||(i==1&&!canRedo))ExpeditionArt.muted else ExpeditionArt.light)
+            ExpeditionArt.label(c,names[i].uppercase(),w/2,top+step*.88f,9*d)
         }
-        val tri=Path().apply {moveTo(w/2-12*d,bottom);lineTo(w/2,bottom+13*d);lineTo(w/2+12*d,bottom)}
-        ExpeditionArt.p.style=Paint.Style.STROKE;ExpeditionArt.p.color=ExpeditionArt.gold
-        ExpeditionArt.p.strokeWidth=.55f*d;c.drawPath(tri,ExpeditionArt.p)
     }
     override fun onTouchEvent(e:MotionEvent):Boolean {
         if(e.actionMasked==MotionEvent.ACTION_UP) {
-            onSelect((e.x/width*5).toInt().coerceIn(0,4));return true
+            val i=(e.y/height*5).toInt().coerceIn(0,4)
+            if((i!=0||canUndo)&&(i!=1||canRedo))onSelect(i)
+            performClick()
         }
         return true
     }
+    override fun performClick():Boolean {super.performClick();return true}
 }
 internal class ExpeditionJournalTab(
     context:Context,val onToggle:()->Unit,val onLongPress:()->Unit={}

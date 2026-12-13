@@ -318,6 +318,48 @@ class BetaUpgradeInstrumentedTest {
         }
     }
 
+    @Test fun verifyObjectiveActionsAndMedia() {
+        requireUpgradeRun()
+        val place=ReconObjectives.all.single{it.id=="almas"}
+        val journal=FieldNotes(context)
+        val originalNotes=journal.load()
+        val before=ObjectiveStore(context).completed(place.id)
+        val filename="snap_qa_media.jpg"
+        val linked="place_media_"+place.id+"_"+filename
+        val photo=File(context.filesDir,filename)
+        val image=android.graphics.Bitmap.createBitmap(32,24,android.graphics.Bitmap.Config.ARGB_8888)
+        photo.outputStream().use{assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it))}
+        image.recycle()
+        val activity=instrument.startActivitySync(android.content.Intent(context,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val type=MainActivity::class.java
+        fun field(name:String)=type.getDeclaredField(name).apply{isAccessible=true}
+        fun views(v:android.view.View):List<android.view.View> =
+            listOf(v)+if(v is android.view.ViewGroup)(0 until v.childCount).flatMap{views(v.getChildAt(it))} else emptyList()
+        try {
+            instrument.runOnMainSync {
+                val palette=field("expeditionPalette").get(activity) as android.view.View
+                val params=palette.layoutParams as android.widget.FrameLayout.LayoutParams
+                assertTrue(params.height>params.width)
+                field("objectiveMediaTarget").set(activity,place.id)
+                field("snapDraft").set(activity,SnapDraft(filename,"PHOTO","QA"))
+                assertEquals(true,type.getDeclaredMethod("saveObjectiveMediaDraft").apply{isAccessible=true}.invoke(activity))
+                assertEquals(before,ObjectiveStore(context).completed(place.id))
+                assertTrue(File(context.filesDir,linked).isFile)
+                assertTrue(journal.load().any{linked in it.attachments})
+                val card=field("hologramCard").get(activity) as android.view.View
+                val labels=views(card).filterIsInstance<android.widget.TextView>().map{it.text.toString()}
+                assertTrue(labels.any{it=="SET DESTINATION" || it=="CLEAR DESTINATION"})
+                assertTrue(labels.any{it=="ADD TO ADVENTURE" || it=="REMOVE FROM ADVENTURE"})
+                assertTrue(labels.contains("ATTACH MEDIA"))
+            }
+        } finally {
+            instrument.runOnMainSync{activity.finish()}
+            journal.save(originalNotes)
+            photo.delete();File(context.filesDir,linked).delete()
+        }
+    }
+
     private fun assertProfile() {
         assertEquals(listOf(fix),DiscoveryStore(context).load())
         assertEquals(listOf(note),FieldNotes(context).load())
