@@ -4888,7 +4888,7 @@ class MainActivity : Activity(), SensorEventListener {
         // child can consume the space reserved for the fixed action footer.
         val roll=object:ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(minOf((map.height*.87f).toInt(),dp(580))-dp(192)).coerceAtLeast(1)
+                val cap=(minOf((map.height*.87f).toInt(),dp(580))-dp(208)).coerceAtLeast(1)
                 val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)cap
                     else minOf(cap,View.MeasureSpec.getSize(h))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
@@ -5128,7 +5128,8 @@ class MainActivity : Activity(), SensorEventListener {
         mediaButton("♫","Audio"){chooseObjectiveMedia(o,"VOICE")}
         mediaNote(o)?.let{note->mediaButton("≡","Media ("+note.attachments.size+")"){showObjectiveMedia(o)}}
         // Media actions remain visible without scrolling the information pane.
-        body.addView(media,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(5)})
+        body.addView(label("ATTACH MEDIA",10,palette.accent),LinearLayout.LayoutParams(-1,dp(16)).apply {topMargin=dp(5)})
+        body.addView(media,LinearLayout.LayoutParams(-1,dp(44)))
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
