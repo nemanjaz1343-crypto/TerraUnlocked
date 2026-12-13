@@ -1506,6 +1506,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PublicExplorationPolicy.initialize(this)
         ExpeditionThemes.load(this)
         MapMarkerPolicy.iconOpacity=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
