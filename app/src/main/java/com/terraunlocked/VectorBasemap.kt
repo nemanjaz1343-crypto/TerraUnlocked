@@ -766,8 +766,7 @@ internal class VectorBasemap(
             val visible = when {
                 layer.sourceLayer == "transportation" -> true // One-way arrows.
                 labels == BasemapLabels.NONE -> false
-                layer.id == "terra-public-poi" || layer.id == "terra-parking" ->
-                    labels == BasemapLabels.PUBLIC || night || layer.id == "terra-parking"
+                layer.id == "terra-public-poi" || layer.id == "terra-parking" -> false
                 layer.id == "poi_transit" -> false // Bundled public transit markers are separate
                 layer.sourceLayer == "poi" -> false // Only curated or explicit public-amenity labels
                 else -> layer.sourceLayer in setOf("transportation_name","place","water_name","waterway")
