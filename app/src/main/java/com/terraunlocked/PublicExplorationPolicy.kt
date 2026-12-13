@@ -49,11 +49,12 @@ internal object PublicExplorationPolicy {
             tags["natural"] in setOf("beach","peak","waterfall","cave_entrance") ||
             tags["historic"] in setOf("monument","memorial","archaeological_site","castle","fort") ||
             tags["landuse"] in setOf("village_green","recreation_ground","grass") ||
-            tags["building"] in setOf("apartments","residential","commercial","retail","office","hotel","house","tower","church","mosque","museum") ||
+            tags["building"] in setOf("apartments","residential","commercial","retail","office","hotel","mall","tower","church","mosque","museum") ||
             tags["shop"]?.let{it.isNotBlank() && it!="no"}==true ||
             tags["railway"] in setOf("station","halt","tram_stop")
     }
 
+    private val mallPoints by lazy {MallCatalog.bundledDubaiLandmarks.map{m->ReconObjective("mall_"+m.id,m.name,"POI",m.latitude,m.longitude,"Public shopping centre","")}}
     private var prefs:android.content.SharedPreferences?=null
     private val verified=LinkedHashMap<String,ReconObjective>()
     @Synchronized fun initialize(context:android.content.Context) {
@@ -88,7 +89,7 @@ internal object PublicExplorationPolicy {
     }
     @Synchronized fun approvedPoint(lat:Double,lon:Double):ReconObjective? {
         if(!valid(lat,lon))return null
-        return (curated.asSequence()+transportPoints.asSequence()+verified.values.asSequence()).firstOrNull {
+        return (curated.asSequence()+transportPoints.asSequence()+mallPoints.asSequence()+verified.values.asSequence()).firstOrNull {
             safeText(it.name) && safeText(it.brief) &&
             kotlin.math.abs(lat-it.latitude)<.00004 && kotlin.math.abs(lon-it.longitude)<.00005 &&
             GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)<=2.0
@@ -97,7 +98,7 @@ internal object PublicExplorationPolicy {
     @Synchronized fun allowed(o:ReconObjective):Boolean {
         if(!valid(o.latitude,o.longitude)||!safeText(o.name)||!safeText(o.brief))return false
         if(o.id.startsWith("saved_"))return approvedPoint(o.latitude,o.longitude)!=null
-        val known=byId[o.id] ?: verified[o.id] ?: transportPoints.firstOrNull{it.id==o.id}
+        val known=byId[o.id] ?: verified[o.id] ?: transportPoints.firstOrNull{it.id==o.id} ?: mallPoints.firstOrNull{it.id==o.id}
         return known?.let{it.latitude==o.latitude && it.longitude==o.longitude && it.name==o.name}==true
     }
     fun approvedPlaces():List<ReconObjective> =curated.filter(::allowed)
