@@ -3,10 +3,10 @@ package com.terraunlocked
 import java.util.Locale
 
 /**
- * Conservative release policy. A curated visitor destination is not a legal
+ * Conservative release policy. A public map listing is not a legal
  * boundary or a government authorization. No restricted-site catalogue, no
  * sensitive polygons, no boundary probing, no client override.
- * Unknown places are ineligible for game objectives until separately reviewed.
+ * Public civilian map records may be admitted from positive source metadata.
  */
 internal object PublicExplorationPolicy {
     const val UNAVAILABLE="LOCATION NOT AVAILABLE FOR EXPLORATION"
@@ -38,17 +38,67 @@ internal object PublicExplorationPolicy {
     private val transportPoints by lazy {DubaiMetroCatalog.rows.map{(code,station)->
         ReconObjective("metro_"+code,station.name+" Metro","POI",station.lat,station.lon,"Public transit station","")
     }.filter{safeText(it.name)}}
-    // Very small tolerance for map-coordinate rounding, not a boundary buffer.
-    // New objectives are snapped to this catalogue point before storing.
-    fun approvedPoint(lat:Double,lon:Double):ReconObjective? {
-        if(!lat.isFinite()||!lon.isFinite()||lat !in -90.0..90.0||lon !in -180.0..180.0)return null
-        return (curated+transportPoints).firstOrNull {safeText(it.name) && safeText(it.brief) &&
-            GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)<=2.0}
+    // Positive civilian categories, not just absence of a sensitive word.
+    // Publicly listed does not mean the premises are open to visitors.
+    fun publicTags(tags:Map<String,String>):Boolean {
+        if(!safeTags(tags) || tags.keys.any{it.startsWith("access:conditional") || it.startsWith("foot:conditional")})return false
+        if(tags["foot"] in setOf("private","no","permit"))return false
+        return tags["tourism"] in setOf("hotel","attraction","museum","gallery","viewpoint","zoo","theme_park","artwork","camp_site","caravan_site","guest_house") ||
+            tags["amenity"] in setOf("restaurant","cafe","fast_food","food_court","cinema","theatre","library","place_of_worship","marketplace","community_centre","arts_centre") ||
+            tags["leisure"] in setOf("park","garden","nature_reserve","recreation_ground","sports_centre","stadium","playground","fitness_station") ||
+            tags["natural"] in setOf("beach","peak","waterfall","cave_entrance") ||
+            tags["historic"] in setOf("monument","memorial","archaeological_site","castle","fort") ||
+            tags["landuse"] in setOf("village_green","recreation_ground","grass") ||
+            tags["building"] in setOf("apartments","residential","commercial","retail","office","hotel","house","tower","church","mosque","museum") ||
+            tags["shop"]?.let{it.isNotBlank() && it!="no"}==true ||
+            tags["railway"] in setOf("station","halt","tram_stop")
     }
-    fun allowed(o:ReconObjective):Boolean {
-        if(!safeText(o.name)||!safeText(o.brief))return false
+
+    private var prefs:android.content.SharedPreferences?=null
+    private val verified=LinkedHashMap<String,ReconObjective>()
+    @Synchronized fun initialize(context:android.content.Context) {
+        if(prefs!=null)return
+        prefs=context.applicationContext.getSharedPreferences("terra_public_evidence_v1",android.content.Context.MODE_PRIVATE)
+        runCatching {
+            val a=org.json.JSONArray(prefs?.getString("points","[]")?:"[]")
+            for(i in 0 until a.length().coerceAtMost(12000)) {
+                val j=a.getJSONObject(i)
+                val o=ReconObjective(j.getString("id"),j.getString("name"),j.getString("category"),
+                    j.getDouble("lat"),j.getDouble("lon"),j.getString("brief"),j.getString("source"))
+                if(valid(o.latitude,o.longitude) && safeText(o.name) && safeText(o.brief))verified[o.id]=o
+            }
+        }
+    }
+    private fun valid(lat:Double,lon:Double)=lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+    @Synchronized fun register(o:ReconObjective,tags:Map<String,String>):Boolean {
+        if(!publicTags(tags) || !valid(o.latitude,o.longitude) || o.name.isBlank() ||
+            !safeText(o.name) || !safeText(o.brief) ||
+            !o.id.matches(Regex("osm_(node|way|relation)_[0-9]+")))return false
+        if(verified[o.id]==o)return true
+        verified[o.id]=o
+        while(verified.size>12000)verified.remove(verified.keys.first())
+        return true
+    }
+    @Synchronized fun persistEvidence() {
+        val a=org.json.JSONArray()
+        for(o in verified.values)a.put(org.json.JSONObject().put("id",o.id).put("name",o.name)
+            .put("category",o.category).put("lat",o.latitude).put("lon",o.longitude)
+            .put("brief",o.brief).put("source",o.source))
+        prefs?.edit()?.putString("points",a.toString())?.apply()
+    }
+    @Synchronized fun approvedPoint(lat:Double,lon:Double):ReconObjective? {
+        if(!valid(lat,lon))return null
+        return (curated.asSequence()+transportPoints.asSequence()+verified.values.asSequence()).firstOrNull {
+            safeText(it.name) && safeText(it.brief) &&
+            kotlin.math.abs(lat-it.latitude)<.00004 && kotlin.math.abs(lon-it.longitude)<.00005 &&
+            GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)<=2.0
+        }
+    }
+    @Synchronized fun allowed(o:ReconObjective):Boolean {
+        if(!valid(o.latitude,o.longitude)||!safeText(o.name)||!safeText(o.brief))return false
         if(o.id.startsWith("saved_"))return approvedPoint(o.latitude,o.longitude)!=null
-        return byId[o.id]?.let{it.latitude==o.latitude && it.longitude==o.longitude && it.name==o.name}==true
+        val known=byId[o.id] ?: verified[o.id] ?: transportPoints.firstOrNull{it.id==o.id}
+        return known?.let{it.latitude==o.latitude && it.longitude==o.longitude && it.name==o.name}==true
     }
     fun approvedPlaces():List<ReconObjective> =curated.filter(::allowed)
 }
