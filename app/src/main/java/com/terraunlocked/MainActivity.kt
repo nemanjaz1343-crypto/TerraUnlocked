@@ -57,7 +57,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var map: FreeRotationMapView
     private var vectorBasemap: VectorBasemap? = null
     private var mapSourceIndex = 0
-    private var basemapLabels = BasemapLabels.PUBLIC
+    private var basemapLabels = BasemapLabels.ALL
     private var buildingTransparency = 0
     private var interfaceTransparency = 0
     private val mapChrome = mutableListOf<View>()
@@ -367,7 +367,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun updateEventPlaces() {
         eventPlaces=(publicEvents.current()+liveEventPlaces)
-            .filter{PublicExplorationPolicy.safeText(it.title) && PublicExplorationPolicy.safeText(it.venue) && PublicExplorationPolicy.approvedPoint(it.lat,it.lon)!=null}
+            .filter{GpsDisplayPolicy.validCoordinate(it.lat,it.lon)}
             .distinctBy{it.title.lowercase().filter{c->c.isLetterOrDigit()}+"_"+it.start/3600000L+"_"+EventPolicy.geoHash(it.lat,it.lon)}
         refresh()
     }
@@ -574,7 +574,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun visibleJournalNotes():List<FieldNote> {
         val source=(if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!})
-            .filter{PublicExplorationPolicy.approvedPoint(it.latitude,it.longitude)!=null && PublicExplorationPolicy.safeText(it.title) && PublicExplorationPolicy.safeText(it.body)}
+            .filter{GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)}
         if(!::map.isInitialized || !::objectiveStore.isInitialized || !objectiveStore.enabled)
             return source
         if(source.none {it.kind=="CHECKPOINT"})return source
@@ -1287,9 +1287,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun chooseMoveDestination(point:GeoPoint) {
         if(movingPinTime==null && movingObjectiveId==null)return
-        val approved=PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)
-        if(approved==null){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        val target=GeoPoint(approved.latitude,approved.longitude)
+        if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude))return
+        val target=GeoPoint(point.latitude,point.longitude)
         movingPreview=target
         movingPinTime?.let {id->
             val index=notes.indexOfFirst {it.time==id}
@@ -1318,7 +1317,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun savePinMove() {
         val target=movingPreview
         if(target==null){status.text="MOVE PIN / CHOOSE A LOCATION FIRST";return}
-        if(PublicExplorationPolicy.approvedPoint(target.latitude,target.longitude)==null){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        if(!GpsDisplayPolicy.validCoordinate(target.latitude,target.longitude))return
         val noteId=movingPinTime
         if(noteId!=null) {
             val index=notes.indexOfFirst{it.time==noteId}
@@ -1506,7 +1505,6 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PublicExplorationPolicy.initialize(this)
         ExpeditionThemes.load(this)
         MapMarkerPolicy.iconOpacity=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
@@ -1582,7 +1580,7 @@ class MainActivity : Activity(), SensorEventListener {
         taxiStandsEnabled=getSharedPreferences("terra_taxi_settings",Context.MODE_PRIVATE)
             .getBoolean("enabled",true)
         taxiStands.addAll(taxiStandStore.load())
-        malls.addAll(mallStore.load().filter{PublicExplorationPolicy.safeText(it.name) && PublicExplorationPolicy.approvedPoint(it.latitude,it.longitude)!=null})
+        malls.addAll(mallStore.load().filter{GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)})
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
             (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","FOOTPATHS","GRID","BEACH_ACCESS"))
@@ -2725,7 +2723,7 @@ class MainActivity : Activity(), SensorEventListener {
         previewControls.addView(action("⌖ USE AS DESTINATION").apply {setOnClickListener {
             val point=previewLocation ?: return@setOnClickListener
             val chosen=pendingObjective?.takeIf(PublicExplorationPolicy::allowed)
-            if(PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)==null || !PublicExplorationPolicy.safeText(previewLabel)) {
+            if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude)) {
                 status.text=PublicExplorationPolicy.UNAVAILABLE;return@setOnClickListener
             }
             val target=chosen ?: objectiveStore.addPlace(
@@ -2738,7 +2736,7 @@ class MainActivity : Activity(), SensorEventListener {
         }},LinearLayout.LayoutParams(0,dp(48),1.2f))
         previewControls.addView(action("＋ SAVE PIN").apply {setOnClickListener {
             val point=previewLocation ?: return@setOnClickListener
-            if(PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)==null || !PublicExplorationPolicy.safeText(previewLabel)){status.text=PublicExplorationPolicy.UNAVAILABLE;return@setOnClickListener}
+            if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude))return@setOnClickListener
             notes.add(FieldNote(point.latitude,point.longitude,
                 previewLabel.ifBlank{"Saved location"},"POI","Saved from map search",
                 System.currentTimeMillis(),"◆"))
@@ -3512,7 +3510,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun saveSnapAt(point:GeoPoint) {
-        if(PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)==null){resolvePublicPoint(point){place->saveSnapAt(GeoPoint(place.latitude,place.longitude))};return}
+        if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude))return
         val draft=snapDraft?:return
         val file=File(filesDir,draft.filename)
         if(!file.isFile || file.length()==0L) {
@@ -3555,7 +3553,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showMapPhotoOptions(where:GeoPoint) {
-        if(PublicExplorationPolicy.approvedPoint(where.latitude,where.longitude)==null){resolvePublicPoint(where){place->showMapPhotoOptions(GeoPoint(place.latitude,place.longitude))};return}
+        if(!GpsDisplayPolicy.validCoordinate(where.latitude,where.longitude))return
         android.app.AlertDialog.Builder(this)
             .setTitle("PHOTO / FIELD LOCATION")
             .setItems(arrayOf("TAKE PHOTO", "ATTACH FROM GALLERY")) {_,choice->
@@ -3611,8 +3609,8 @@ class MainActivity : Activity(), SensorEventListener {
                 0 -> showNoteEditor(destinationPoint,"CHECKPOINT")
                 1 -> showMapPhotoOptions(destinationPoint)
                 2 -> showMapLookup()
-                3 -> resolvePublicPoint(destinationPoint){place->
-                    notes.add(FieldNote(place.latitude,place.longitude,place.name,"POI","",System.currentTimeMillis(),"◆"))
+                3 -> if(GpsDisplayPolicy.validCoordinate(destinationPoint.latitude,destinationPoint.longitude)){
+                    notes.add(FieldNote(destinationPoint.latitude,destinationPoint.longitude,target?.name ?: building?.second ?: "Quick pin","POI","",System.currentTimeMillis(),"◆"))
                     fieldNotes.save(notes);status.text="QUICK PIN SAVED";refresh()
                 }
                 4 -> toggleRuler(!measure)
@@ -3630,8 +3628,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun showCreateMapObjective(point:GeoPoint,existing:ReconObjective?=null,suggestedName:String?=null) {
         if(existing!=null && !PublicExplorationPolicy.allowed(existing)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        val approved=PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)
-        if(approved==null){resolvePublicPoint(point){place->showCreateMapObjective(GeoPoint(place.latitude,place.longitude),null,place.name)};return}
+        if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         if(existing!=null) {
             objectiveStore.enabled=true
             objectiveStore.active=existing.id
@@ -3647,7 +3644,7 @@ class MainActivity : Activity(), SensorEventListener {
         val name=EditText(this).apply {
             hint="Destination name"
             setSingleLine(true)
-            setText(approved.name)
+            setText(suggestedName?.takeIf{it.isNotBlank()} ?: "Map destination")
             selectAll()
         }
         panel.addView(name)
@@ -3662,7 +3659,6 @@ class MainActivity : Activity(), SensorEventListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val title=name.text.toString().trim().take(100)
                 if(title.isBlank()){name.error="Enter a name";return@setOnClickListener}
-                if(!PublicExplorationPolicy.safeText(title)){name.error="Name not available";return@setOnClickListener}
                 val same=objectiveStore.customPlaces().firstOrNull {
                     it.name.equals(title,true) && GlobalObjectivePolicy.distanceMetres(
                         point.latitude,point.longitude,it.latitude,it.longitude)<15.0
@@ -3678,6 +3674,17 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         dialog.show()
+        if(suggestedName.isNullOrBlank() && !offline) {
+            globalObjectiveWorker.execute {
+                val resolved=runCatching { BuildingNameResolver.resolve(point.latitude,point.longitude) }.getOrNull()
+                if(!resolved.isNullOrBlank())handler.post {
+                    if(dialog.isShowing && name.text.toString()=="Map destination") {
+                        name.setText(resolved)
+                        name.selectAll()
+                    }
+                }
+            }
+        }
     }
 
     private var poiPopup:PopupWindow?=null
@@ -3711,7 +3718,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showNoteEditor(where:GeoPoint,kind:String="POI") {
-        if(PublicExplorationPolicy.approvedPoint(where.latitude,where.longitude)==null){resolvePublicPoint(where){place->showNoteEditor(GeoPoint(place.latitude,place.longitude),kind)};return}
+        if(!GpsDisplayPolicy.validCoordinate(where.latitude,where.longitude))return
         val ink=sand
         val sepia=sage
         val layout=LinearLayout(this).apply {
@@ -3748,7 +3755,6 @@ class MainActivity : Activity(), SensorEventListener {
         val dialog=android.app.AlertDialog.Builder(this)
             .setView(layout).setNegativeButton("CANCEL",null)
             .setPositiveButton("SAVE") { _,_ ->
-                if(!PublicExplorationPolicy.safeText(title.text.toString()) || !PublicExplorationPolicy.safeText(detail.text.toString())){status.text=PublicExplorationPolicy.UNAVAILABLE;return@setPositiveButton}
                 notes.add(FieldNote(where.latitude,where.longitude,
                     title.text.toString().ifBlank{"Untitled"},kind,
                     detail.text.toString(),System.currentTimeMillis(),selected))
@@ -3898,7 +3904,6 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun fetchMapSuggestions(query:String):List<MapPlaceSuggestion> {
-        if(!PublicExplorationPolicy.safeText(query))return emptyList()
         val pos=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
         val lat=pos?.latitude ?: map.mapCenter.latitude
         val lon=pos?.longitude ?: map.mapCenter.longitude
@@ -3948,11 +3953,8 @@ class MainActivity : Activity(), SensorEventListener {
                         if(tag.isBlank())address else "OpenStreetMap • "+tag,
                         "https://www.openstreetmap.org/"+type+"/"+osmId)
                 else null
-                if(objective==null || !PublicExplorationPolicy.safeText(address))return@mapNotNull null
-                val metadata=PlaceActivities.tags(p).toMutableMap().apply{put(key,tag)}
-                if(!PublicExplorationPolicy.register(objective,metadata))return@mapNotNull null
                 MapPlaceSuggestion(name,address,y,x,objective)
-            }.distinctBy{it.title to it.lat}.also{PublicExplorationPolicy.persistEvidence()}
+            }.distinctBy{Triple(it.title,it.lat,it.lon)}
         } finally {conn.disconnect()}
     }
 
@@ -3966,7 +3968,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         box.addView(label("⌕ MAP / LOCATION SEARCH",13,sand))
         val query=EditText(this).apply {
-            hint="Search public places or Maps link..."
+            hint="Search places, coordinates or Maps link..."
             setSingleLine(true)
             setTextColor(sand)
             setHintTextColor(sage)
@@ -3980,7 +3982,7 @@ class MainActivity : Activity(), SensorEventListener {
             isFillViewport=false
             addView(results)
         },LinearLayout.LayoutParams(-1,0,1f))
-        box.addView(label("Public civilian map data · Restricted locations excluded",9,sage))
+        box.addView(label("Map data © OpenStreetMap contributors · Check local access",9,sage))
         val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         box.addView(actions)
         val popup=PopupWindow(box,minOf(dp(350),map.width-dp(16)).coerceAtLeast(1),
@@ -4032,7 +4034,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 val local=localMapSuggestions(text)
                 fun display(remote:List<MapPlaceSuggestion>) {
-                    val places=(local+remote).distinctBy {it.title.lowercase()}.take(7)
+                    val places=(local+remote).distinctBy {Triple(it.title.lowercase(),it.lat,it.lon)}.take(7)
                     results.removeAllViews()
                     feedback.text=if(places.isEmpty())"No suggestions — try SEARCH"
                         else "SUGGESTIONS / "+places.size
@@ -4054,7 +4056,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 display(emptyList())
-                if(local.isEmpty())feedback.text="Searching public places..."
+                if(local.isEmpty())feedback.text="Searching places..."
                 // Debounce requests to the public Photon demo.
                 val delay=maxOf(800L,1000L-(System.currentTimeMillis()-mapSearchLastRequest))
                 val work=Runnable {
@@ -4084,7 +4086,6 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun resolveMapLocation(raw:String) {
         if(raw.isBlank())return
-        if(!PublicExplorationPolicy.safeText(raw)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         val shortLink=Regex("""https?://(?:maps\.app\.goo\.gl|goo\.gl/maps)/[^\s]+""").find(raw)?.value
         if(shortLink!=null) {
             status.text="MAP / RESOLVING GOOGLE MAPS LINK..."
@@ -4104,40 +4105,23 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val url=Regex("""https?://[^\s]+""").find(raw)?.value
         val decoded=runCatching {java.net.URLDecoder.decode(raw,"UTF-8")}.getOrDefault(raw)
+        val direct=Regex("""^(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$""").matchEntire(decoded.trim())
+        val coords=direct ?: listOf(
+            Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)"""),
+            Regex("""[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)""")
+        ).firstNotNullOfOrNull {it.find(decoded)}
+        if(coords!=null) {
+            showFoundLocation(if(direct!=null)raw.take(60) else "Google Maps destination",
+                coords.groupValues[1].toDouble(),coords.groupValues[2].toDouble())
+            return
+        }
         val placeName=runCatching{java.net.URI(url.orEmpty()).path.orEmpty().substringAfter("/place/","").substringBefore("/").replace("+"," ")}.getOrDefault("")
         if(placeName.isNotBlank()){resolveAddress(placeName);return}
-        val mapCoords=listOf(
-            Regex("""@(-?\d+\.\d+),(-?\d+\.\d+)"""),
-            Regex("""[?&](?:q|query|ll|center)=(-?\d+\.\d+),(-?\d+\.\d+)"""),
-            Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)""")
-        ).firstNotNullOfOrNull {it.find(decoded)}
-        if(mapCoords!=null) {
-            val latitude=mapCoords.groupValues[1].toDoubleOrNull()
-            val longitude=mapCoords.groupValues[2].toDoubleOrNull()
-            if(latitude!=null&&longitude!=null&&latitude in -90.0..90.0&&longitude in -180.0..180.0) {
-                showFoundLocation("Google Maps destination",latitude,longitude);return
-            }
+        val center=Regex("""@(-?\d+\.\d+),(-?\d+\.\d+)""").find(decoded)
+        if(center!=null) {
+            showFoundLocation("Google Maps location",center.groupValues[1].toDouble(),center.groupValues[2].toDouble())
+            return
         }
-        if(url!=null && ("google.com/maps" in url || "maps.google." in url)) {
-            val text=runCatching {java.net.URI(url)}.getOrNull()
-            val path=text?.path.orEmpty()
-            val name=path.substringAfter("/place/","").substringBefore("/").replace("+"," ")
-            if(name.isNotEmpty()) {resolveAddress(java.net.URLDecoder.decode(name,"UTF-8"));return}
-        }
-        val embedded=Regex("""!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)""").find(raw)
-        if(embedded!=null) {
-            val lat=embedded.groupValues[1].toDoubleOrNull()
-            val lon=embedded.groupValues[2].toDoubleOrNull()
-            if(lat!=null && lon!=null && lat in -90.0..90.0 && lon in -180.0..180.0) {
-                showFoundLocation("Google Maps location",lat,lon);return
-            }
-        }
-        val direct=Regex("""(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)""").find(raw)
-        val pair=direct?.let {
-            val lat=it.groupValues[1].toDoubleOrNull();val lon=it.groupValues[2].toDoubleOrNull()
-            if(lat!=null&&lon!=null&&lat in -90.0..90.0&&lon in -180.0..180.0) Pair(lat,lon) else null
-        }
-        if(pair!=null){showFoundLocation(raw.take(60),pair.first,pair.second);return}
         val query=raw.substringAfter("query=",raw).substringBefore("&").replace("+"," ")
         resolveAddress(query)
     }
@@ -4167,28 +4151,14 @@ class MainActivity : Activity(), SensorEventListener {
             }}
         }.start()
     }
-    private fun resolvePublicPoint(point:GeoPoint,onFound:(ReconObjective)->Unit) {
-        PublicExplorationPolicy.approvedPoint(point.latitude,point.longitude)?.let {onFound(it);return}
-        if(offline){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        status.text="CHECKING PUBLIC PLACE..."
-        val generation=++mapSearchGeneration
-        globalObjectiveWorker.execute {
-            val result=runCatching{BuildingNameResolver.resolvePlace(point.latitude,point.longitude)}.getOrNull()
-            handler.post {
-                if(isFinishing || isDestroyed || generation!=mapSearchGeneration)return@post
-                if(result==null || !PublicExplorationPolicy.allowed(result))status.text=PublicExplorationPolicy.UNAVAILABLE
-                else {globalObjectiveStore.remember(result);onFound(result)}
-            }
-        }
-    }
     private fun showFoundLocation(name:String,lat:Double,lon:Double) {
-        if(!PublicExplorationPolicy.safeText(name)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        resolvePublicPoint(GeoPoint(lat,lon)){place->
-            followUser=false;followButton.text="LOCATE ○"
-            map.controller.setZoom(18.0)
-            map.controller.setCenter(GeoPoint(place.latitude,place.longitude))
-            showObjective(place)
-        }
+        if(!GpsDisplayPolicy.validCoordinate(lat,lon)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        clearMapPreview()
+        followUser=false;followButton.text="LOCATE ○"
+        map.controller.setZoom(18.0)
+        val point=GeoPoint(lat,lon)
+        map.controller.setCenter(point)
+        showCreateMapObjective(point,null,name)
     }
     private fun validObjectiveIds():Set<String> = knownObjectives().map{it.id}.toSet()
 
@@ -5359,7 +5329,7 @@ class MainActivity : Activity(), SensorEventListener {
         dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
     }
     private fun showExisting(note:FieldNote) {
-        if(PublicExplorationPolicy.approvedPoint(note.latitude,note.longitude)==null || !PublicExplorationPolicy.safeText(note.title) || !PublicExplorationPolicy.safeText(note.body)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        if(!GpsDisplayPolicy.validCoordinate(note.latitude,note.longitude))return
         val current=notes.find { it.time==note.time } ?: return
         val ink=sand
         val sepia=sage
@@ -6182,7 +6152,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(isFinishing||isDestroyed)return@runOnUiThread
                 result.onSuccess{found->
                     malls.clear()
-                    malls.addAll(found.filter{PublicExplorationPolicy.safeText(it.name) && PublicExplorationPolicy.approvedPoint(it.latitude,it.longitude)!=null})
+                    malls.addAll(found.filter{GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)})
                     refresh()
                     if(force)status.text="MALLS / "+found.size+
                         " MAPPED CENTRES CACHED"
@@ -6274,7 +6244,7 @@ class MainActivity : Activity(), SensorEventListener {
                         kotlin.math.abs(existing.latitude-mall.latitude)<.002 &&
                         kotlin.math.abs(existing.longitude-mall.longitude)<.002
                 }
-            if(already==null && (PublicExplorationPolicy.approvedPoint(mall.latitude,mall.longitude)==null || !PublicExplorationPolicy.safeText(mall.name) || !PublicExplorationPolicy.safeText(signature.orEmpty()))) {status.text=PublicExplorationPolicy.UNAVAILABLE;return@option}
+            if(already==null && !GpsDisplayPolicy.validCoordinate(mall.latitude,mall.longitude))return@option
             val destination=already?:objectiveStore.addPlace(
                 mall.name,mall.latitude,mall.longitude,
                 "MALL / "+(signature?:"Shopping destination"))
@@ -6676,7 +6646,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
-        val choices=listOf(BasemapLabels.PUBLIC,BasemapLabels.NONE)
+        val choices=listOf(BasemapLabels.ALL,BasemapLabels.PUBLIC,BasemapLabels.NONE)
         android.app.AlertDialog.Builder(this).setTitle("BASE MAP LABELS")
             .setSingleChoiceItems(choices.map {it.title}.toTypedArray(),choices.indexOf(basemapLabels).coerceAtLeast(0)) {dialog,index->
                 basemapLabels=choices[index]

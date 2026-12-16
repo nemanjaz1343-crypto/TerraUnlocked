@@ -28,7 +28,6 @@ internal class GlobalObjectiveStore(context:Context) {
     private val pinned=LinkedHashMap<String,GlobalObjectiveItem>()
 
     init {
-        PublicExplorationPolicy.initialize(context)
         if(!prefs.contains("food_schema_at"))prefs.edit()
             .putLong("food_schema_at",System.currentTimeMillis()).apply()
         runCatching {
@@ -39,11 +38,11 @@ internal class GlobalObjectiveStore(context:Context) {
                 val items=decode(j.optJSONArray("items"))
                 if(key.matches(Regex("^(food_)?[2-5]_-?[0-9]+_-?[0-9]+$")) &&
                     (prefs.getInt("dining_schema",0)==2 || !key.startsWith("food_")))
-                    cells[key]=GlobalObjectiveCell(key,if(prefs.getInt("public_evidence_schema",0)==1 && (prefs.getInt("green_schema",0)==1 || key.startsWith("food_")))j.optLong("at") else 0L,items)
+                    cells[key]=GlobalObjectiveCell(key,if(prefs.getInt("public_evidence_schema",0)==2 && (prefs.getInt("green_schema",0)==1 || key.startsWith("food_")))j.optLong("at") else 0L,items)
             }
             val pins=JSONArray(prefs.getString("pinned","[]"))
             decode(pins).take(160).forEach{pinned[it.objective.id]=it}
-            prefs.edit().putInt("dining_schema",2).putInt("green_schema",1).putInt("public_evidence_schema",1).apply()
+            prefs.edit().putInt("dining_schema",2).putInt("green_schema",1).putInt("public_evidence_schema",2).apply()
         }
     }
 
@@ -117,7 +116,7 @@ internal class GlobalObjectiveStore(context:Context) {
     }
 
     @Synchronized fun remember(objective:ReconObjective) {
-        if(!objective.id.startsWith("osm_") || !PublicExplorationPolicy.safeText(objective.name) || !PublicExplorationPolicy.safeText(objective.brief))return
+        if(!objective.id.startsWith("osm_") || !PublicExplorationPolicy.allowed(objective))return
         if(pinned[objective.id]?.objective==objective)return
         val matched=cells.values.asSequence().flatMap{it.items.asSequence()}
             .firstOrNull{it.objective.id==objective.id}
@@ -209,7 +208,7 @@ internal class GlobalObjectiveStore(context:Context) {
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
                 nwr["leisure"~"^(nature_reserve|park|garden|sports_centre|stadium)$"]["name"]($box);
             );out center ${if(band==5)180 else 240};
-            ${if(band==5)"""(way["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);relation["leisure"~"^(park|garden|recreation_ground)$"]["access"!~"^(private|no)$"]($box);way["landuse"~"^(village_green|recreation_ground|grass)$"]["access"!~"^(private|no)$"]($box);relation["landuse"~"^(village_green|recreation_ground|grass)$"]["access"!~"^(private|no)$"]($box););out center 180;""" else ""}""".trimIndent()
+            ${if(band==5)"""(way["leisure"~"^(park|garden|recreation_ground)$"]($box);relation["leisure"~"^(park|garden|recreation_ground)$"]($box);way["landuse"~"^(village_green|recreation_ground|grass)$"]($box);relation["landuse"~"^(village_green|recreation_ground|grass)$"]($box););out center 180;""" else ""}""".trimIndent()
         }
         val payload="data="+URLEncoder.encode(query,"UTF-8")
         var body:String?=null
@@ -270,7 +269,6 @@ internal class GlobalObjectiveStore(context:Context) {
             val osmId=item.optLong("id",0L)
             if(type !in listOf("node","way","relation") || osmId<=0L)continue
             val metadata=PlaceActivities.tags(tags)
-            if(!PublicExplorationPolicy.publicTags(metadata))continue
             val green=PlaceActivities.isGreen(metadata)
             val named=tags.optString("name:en").ifBlank{tags.optString("name")}.trim().take(80)
             val unnamedGreen=named.isBlank() && green && band==5 && !foodOnly && type!="node"
@@ -309,9 +307,8 @@ internal class GlobalObjectiveStore(context:Context) {
             }else null
             val objective=ReconObjective(id,name,category,y,x,brief,
                 "https://www.openstreetmap.org/${type}/${osmId}",access,PlaceActivities.fromTags(metadata))
-            if(PublicExplorationPolicy.register(objective,metadata))found.add(GlobalObjectiveItem(objective,tier))
+            found.add(GlobalObjectiveItem(objective,tier))
         }
-        PublicExplorationPolicy.persistEvidence()
         return found.distinctBy{it.objective.id}
     }
 

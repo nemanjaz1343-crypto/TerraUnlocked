@@ -22,12 +22,10 @@ internal object BuildingNameResolver {
             val result=JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
             val elements=result.optJSONArray("elements") ?: return null
             var best:ReconObjective?=null
-            var bestTags:Map<String,String> = emptyMap()
             var smallest=Double.POSITIVE_INFINITY
             for(i in 0 until elements.length()) {
                 val e=elements.optJSONObject(i)?:continue
                 val tags=e.optJSONObject("tags")?:continue
-                val metadata=PlaceActivities.tags(tags)
                 val name=tags.optString("name:en").ifBlank{tags.optString("name")}.trim().take(100)
                 val geometry=e.optJSONArray("geometry")?:continue
                 if(name.isBlank() || geometry.length()<4)continue
@@ -39,20 +37,13 @@ internal object BuildingNameResolver {
                 if(ring.size!=geometry.length() || ring.first()!=ring.last())continue
                 if(!DestinationBuildingPolicy.contains(listOf(ring),lon,lat))continue
                 val area=DestinationBuildingPolicy.area(ring)
-                // A containing restricted feature is not a candidate for any objective.
-                if(!PublicExplorationPolicy.safeTags(metadata))return null
-                if(!PublicExplorationPolicy.publicTags(metadata))continue
                 val id=e.optLong("id");if(id<=0)continue
                 if(area>0 && area<smallest){
                     smallest=area
                     best=ReconObjective("osm_way_"+id,name,"ARCH",lat,lon,"OpenStreetMap • "+tags.optString("building"),"https://www.openstreetmap.org/way/"+id)
-                    bestTags=metadata
                 }
             }
-            val place=best ?: return null
-            if(!PublicExplorationPolicy.register(place,bestTags))return null
-            PublicExplorationPolicy.persistEvidence()
-            place
+            best
         } catch(_:Exception){null} finally{conn.disconnect()}
     }
 }

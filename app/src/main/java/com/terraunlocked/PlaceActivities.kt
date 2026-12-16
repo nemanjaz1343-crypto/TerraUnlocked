@@ -94,8 +94,6 @@ internal object PlaceActivities {
             val result=linkedSetOf<String>()
             for(i in 0 until elements.length()) {
                 val t=elements.optJSONObject(i)?.optJSONObject("tags")?:continue
-                // Do not advertise explicitly private/restricted nearby equipment.
-                if(t.optString("access") in setOf("no","private","customers","permit","members"))continue
                 result.addAll(fromTags(tags(t)))
             }
             return result
