@@ -410,4 +410,58 @@ class BetaUpgradeInstrumentedTest {
         ExpeditionThemes.load(context)
         assertEquals("VICE_CITY",ExpeditionThemes.current.id)
     }
+    @Test fun verifyFogRenderProjection() {
+        requireUpgradeRun()
+        val activity=instrument.startActivitySync(android.content.Intent(context,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val map=MainActivity::class.java.getDeclaredField("map").apply{isAccessible=true}
+            .get(activity) as FreeRotationMapView
+        try {
+            instrument.waitForIdleSync()
+            instrument.runOnMainSync {
+                map.controller.stopAnimation(false)
+                map.controller.setZoom(17.2)
+                map.controller.setCenter(org.osmdroid.util.GeoPoint(fix.latitude,fix.longitude))
+                map.setMapOrientation(37f,false)
+                val p=map.projection
+                val center=map.mapCenter
+                val anchor=p.toPixels(center,android.graphics.Point())
+                val grid=FogGroundProjection(center.latitude,center.longitude,
+                    anchor.x.toFloat(),anchor.y.toFloat(),p.worldMapSize)
+                for(delta in listOf(-.001,-.0002,0.0,.0002,.001)) {
+                    val lat=center.latitude+delta
+                    val lon=center.longitude-delta
+                    val actual=p.toPixels(org.osmdroid.util.GeoPoint(lat,lon),android.graphics.Point())
+                    val worker=grid.project(lat,lon)
+                    assertEquals("Worker projection x",actual.x.toFloat(),worker.x,3f)
+                    assertEquals("Worker projection y",actual.y.toFloat(),worker.y,3f)
+                }
+                // Actual rendering helper: rotate and tilt the canvas while
+                // a clamped opaque mask must still cover every screen corner.
+                val bitmap=android.graphics.Bitmap.createBitmap(map.width,map.height,
+                    android.graphics.Bitmap.Config.ARGB_8888)
+                val sample=android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888)
+                try {
+                    val color=android.graphics.Color.rgb(40,53,66)
+                    sample.eraseColor(color)
+                    val matrix=android.graphics.Matrix().apply{
+                        setValues(HologramCamera(map.width,map.height,48.0,0.0,0.0,0.0,512.0).groundMatrix())
+                    }
+                    val frame=FreeRotationMapView::class.java.getDeclaredField("framePitch").apply{isAccessible=true}
+                        .get(map) as android.graphics.Matrix
+                    frame.set(matrix)
+                    val canvas=android.graphics.Canvas(bitmap)
+                    canvas.concat(matrix)
+                    canvas.concat(p.scaleRotateCanvasMatrix)
+                    val shader=android.graphics.BitmapShader(sample,android.graphics.Shader.TileMode.CLAMP,
+                        android.graphics.Shader.TileMode.CLAMP)
+                    map.drawGroundPaint(canvas,android.graphics.Paint(),shader,android.graphics.Matrix())
+                    for(x in listOf(1,map.width-2))for(y in listOf(1,map.height-2))
+                        assertEquals("Fog must cover rotated viewport corner",color,bitmap.getPixel(x,y))
+                } finally {
+                    bitmap.recycle();sample.recycle()
+                }
+            }
+        } finally {instrument.runOnMainSync{activity.finish()}}
+    }
 }

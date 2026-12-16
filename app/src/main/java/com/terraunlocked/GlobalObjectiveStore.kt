@@ -88,16 +88,19 @@ internal class GlobalObjectiveStore(context:Context) {
         }
     }
 
-    private fun persist(durable:Boolean=false) {
+    private val cellWriteLock=Any()
+    private fun persistPins(durable:Boolean=false) {
+        val edit=prefs.edit().putString("pinned",encode(pinned.values.toList()).toString())
+        if(durable)check(edit.commit()) {"Global objective pins could not be saved"}
+        else edit.apply()
+    }
+    private fun persistCells(snapshot:List<GlobalObjectiveCell>) {
         val arr=JSONArray()
-        cells.values.forEach{cell->
+        snapshot.forEach{cell->
             arr.put(JSONObject().put("key",cell.key).put("at",cell.updated)
                 .put("items",encode(cell.items)))
         }
-        val edit=prefs.edit().putString("cells",arr.toString())
-            .putString("pinned",encode(pinned.values.toList()).toString())
-        if(durable)check(edit.commit()) {"Global objective pins could not be saved"}
-        else edit.apply()
+        prefs.edit().putString("cells",arr.toString()).apply()
     }
 
     @Synchronized fun exportPinned():String=encode(pinned.values.toList()).toString()
@@ -110,16 +113,17 @@ internal class GlobalObjectiveStore(context:Context) {
         val valid=decode(JSONArray(raw))
         valid.forEach{pinned[it.objective.id]=it}
         trim()
-        persist(durable=true)
+        persistPins(durable=true)
     }
 
     @Synchronized fun remember(objective:ReconObjective) {
         if(!objective.id.startsWith("osm_") || !PublicExplorationPolicy.safeText(objective.name) || !PublicExplorationPolicy.safeText(objective.brief))return
+        if(pinned[objective.id]?.objective==objective)return
         val matched=cells.values.asSequence().flatMap{it.items.asSequence()}
             .firstOrNull{it.objective.id==objective.id}
         pinned[objective.id]=matched?:GlobalObjectiveItem(objective,3)
         trim()
-        persist()
+        persistPins()
     }
 
     private fun trim() {
@@ -312,12 +316,17 @@ internal class GlobalObjectiveStore(context:Context) {
     }
 
     /** Commit a region independently so old cached regions survive failures. */
-    @Synchronized fun put(lat:Double,lon:Double,zoom:Double,items:List<GlobalObjectiveItem>,
-        foodOnly:Boolean=false) {
-        val key=(if(foodOnly)"food_" else "")+GlobalObjectivePolicy.cellKey(lat,lon,zoom)
-        cells.remove(key) // keep most recently used cells at end
-        cells[key]=GlobalObjectiveCell(key,System.currentTimeMillis(),items.take(360))
-        trim()
-        persist()
+    fun put(lat:Double,lon:Double,zoom:Double,items:List<GlobalObjectiveItem>,
+        foodOnly:Boolean=false) = synchronized(cellWriteLock) {
+        val snapshot=synchronized(this) {
+            val key=(if(foodOnly)"food_" else "")+GlobalObjectivePolicy.cellKey(lat,lon,zoom)
+            cells.remove(key)
+            cells[key]=GlobalObjectiveCell(key,System.currentTimeMillis(),items.take(360))
+            trim()
+            cells.values.toList()
+        }
+        // Large regional-cache encoding runs on the worker without holding
+        // the monitor used by visible map lookups and destination selection.
+        persistCells(snapshot)
     }
 }

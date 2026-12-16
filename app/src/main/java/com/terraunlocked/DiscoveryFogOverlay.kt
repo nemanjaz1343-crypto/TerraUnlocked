@@ -116,6 +116,7 @@ class DiscoveryFogOverlay(
     private var pendingBuild=false
     private var nextBuildAt=0L
     private var inFlightBuilds=0
+    private var lastBuildStarted=0L
     private var generation=0
     private data class RasterSignature(val width:Int,val height:Int,val count:Int,
         val last:DiscoveryPoint?,val segments:Int,val end:ManualSegment?,val radius:Double)
@@ -281,13 +282,16 @@ class DiscoveryFogOverlay(
         if(fluidBrush.isActive)return
         if(!fluidBrush.awaitingRaster && !needsSnapshot(map))return
         val now=android.os.SystemClock.uptimeMillis()
-        if(organicMask!=null && !fluidBrush.awaitingRaster &&
-            (now-lastZoomOutAt<110L || now-lastPanElapsed<120L)) {
-            scheduleRaster(120L)
+        // The worker can build a useful replacement even during motion.
+        // Rate-limit camera-only rebuilds; never wait indefinitely for idle.
+        if(organicMask!=null && cachedGeneration==generation && !fluidBrush.awaitingRaster &&
+            now-lastBuildStarted<180L) {
+            scheduleRaster(180L-(now-lastBuildStarted))
             return
         }
-        // Projection metadata is captured on UI thread only when idle.
-        // Rasterization/blur stays on the dedicated worker.
+        lastBuildStarted=now
+        // Capture only projection metadata and immutable list references here.
+        // Geographic projection, rasterization and blur stay on the worker.
         val visible=records()
         val simulation=demo()
         val points=if(simulation.isEmpty())visible else visible+simulation
@@ -299,46 +303,56 @@ class DiscoveryFogOverlay(
         val origin=GeoPoint(center.latitude,center.longitude)
         val projectedOrigin=map.projection.toPixels(origin,Point())
         val zoom=map.zoomLevelDouble
-        val radius=radiusPx(map,center.latitude,center.longitude)
-        // Cull history outside the padded visible viewport BEFORE projecting
-        // expensive map coordinates. Keep source indices so route segments
-        // never join across skipped points.
-        val corners=listOf(
-            map.projection.fromPixels(-pad,-pad),
-            map.projection.fromPixels(w+pad,-pad),
-            map.projection.fromPixels(-pad,h+pad),
-            map.projection.fromPixels(w+pad,h+pad))
-        val minLat=corners.minOf{it.latitude}.coerceAtLeast(-90.0)
-        val maxLat=corners.maxOf{it.latitude}.coerceAtMost(90.0)
-        val lonMin=corners.minOf{it.longitude}
-        val lonMax=corners.maxOf{it.longitude}
-        val canCullLongitude=lonMax-lonMin<180.0
-        val projected=ArrayList<FogProjectedPoint>(
-            minOf(points.size,2048))
-        var lastIndex=-2
-        for(i in points.indices) {
-            val p=points[i]
-            if(p.latitude !in minLat..maxLat ||
-                (canCullLongitude && p.longitude !in lonMin..lonMax))continue
-            val xy=toPoint(map,p.latitude,p.longitude)
-            projected.add(FogProjectedPoint(xy.x.toFloat(),xy.y.toFloat(),
-                i>0 && lastIndex==i-1 && canJoin(points,i)))
-            lastIndex=i
-        }
-        val lines=manual.mapNotNull{seg->
-            if(maxOf(seg.aLat,seg.bLat)<minLat || minOf(seg.aLat,seg.bLat)>maxLat ||
-                (canCullLongitude && (maxOf(seg.aLon,seg.bLon)<lonMin ||
-                    minOf(seg.aLon,seg.bLon)>lonMax)))return@mapNotNull null
-            val a=toPoint(map,seg.aLat,seg.aLon)
-            val b=toPoint(map,seg.bLat,seg.bLon)
-            FogProjectedLine(a.x.toFloat(),a.y.toFloat(),
-                b.x.toFloat(),b.y.toFloat())
-        }
+        val radius=(map.projection.worldMapSize*radiusMeters/(40075016.68557849*cos(Math.toRadians(center.latitude)).coerceAtLeast(.01))).toFloat().coerceAtLeast(1f)
+        // Only immutable geographic data crosses the worker boundary. The
+        // map projection is an affine Web Mercator pixel grid in ground space.
+        // Do not traverse or project months of history on the UI thread.
+        val world=map.projection.worldMapSize
+        val fixes=points.toList()
+        val manualSnapshot=manual.toList()
+        val originX=projectedOrigin.x.toFloat()
+        val originY=projectedOrigin.y.toFloat()
+        val originLat=origin.latitude
+        val originLon=origin.longitude
+        val mist=atmosphericMist
         val request=generation
         inFlightBuilds++
-        val snapshot=FogRasterInput(w,h,pad,radius,projected,lines,atmosphericMist)
         rasterWorker.execute {
-            val raster=runCatching{FogRasterizer.render(snapshot)}.getOrNull()
+            val raster=runCatching{
+                val grid=FogGroundProjection(originLat,originLon,originX,originY,world)
+                val projected=ArrayList<FogProjectedPoint>(minOf(fixes.size,2048))
+                val margin=pad+radius*3f+24f
+                var lastIndex=-2
+                var prior:FogProjectedPoint?=null
+                for(i in fixes.indices) {
+                    if(Thread.currentThread().isInterrupted)throw InterruptedException()
+                    val p=fixes[i]
+                    val xy=grid.project(p.latitude,p.longitude)
+                    val inside=xy.x>=-margin && xy.x<=w+margin && xy.y>=-margin && xy.y<=h+margin
+                    val old=prior
+                    val potentiallyCrosses=old!=null &&
+                        maxOf(old.x,xy.x)>=-margin && minOf(old.x,xy.x)<=w+margin &&
+                        maxOf(old.y,xy.y)>=-margin && minOf(old.y,xy.y)<=h+margin &&
+                        kotlin.math.abs(old.x-xy.x)<world*.5
+                    val join=i>0 && (inside || potentiallyCrosses) && canJoin(fixes,i)
+                    val crosses=join && potentiallyCrosses
+                    if(inside || crosses) {
+                        if(crosses && lastIndex!=i-1 && old!=null)projected.add(old.copy(joinPrevious=false))
+                        projected.add(xy.copy(joinPrevious=crosses || (join && lastIndex==i-1 && old!=null && kotlin.math.abs(old.x-xy.x)<world*.5)))
+                        lastIndex=i
+                    }
+                    prior=xy
+                }
+                val lines=manualSnapshot.mapNotNull {seg->
+                    val p=grid.project(seg.aLat,seg.aLon)
+                    val q=grid.project(seg.bLat,seg.bLon)
+                    if(maxOf(p.x,q.x)<-margin || minOf(p.x,q.x)>w+margin ||
+                        maxOf(p.y,q.y)<-margin || minOf(p.y,q.y)>h+margin ||
+                        kotlin.math.abs(p.x-q.x)>=world*.5)null
+                    else FogProjectedLine(p.x,p.y,q.x,q.y)
+                }
+                FogRasterizer.render(FogRasterInput(w,h,pad,radius,projected,lines,mist))
+            }.getOrNull()
             mainThread.post {
                 inFlightBuilds=(inFlightBuilds-1).coerceAtLeast(0)
                 val current=activeMap
@@ -356,8 +370,6 @@ class DiscoveryFogOverlay(
                     scheduleRaster(750L)
                     return@post
                 }
-                val priorMask=organicMask
-                val priorRoute=routeRaster
                 organicMask=raster.mask
                 fogShader=BitmapShader(raster.mask,
                     Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
@@ -365,8 +377,8 @@ class DiscoveryFogOverlay(
                     Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
                 cachedGeneration=request
                 routeRaster=raster.route
-                if(priorMask!==raster.mask)priorMask?.recycle()
-                if(priorRoute!==raster.route)priorRoute?.recycle()
+                // The hardware render thread may still hold the previous shader.
+                // Let Android reclaim those bitmaps after their display lists retire.
                 fluidBrush.rasterUpdated()
                 cachedWidth=w;cachedHeight=h;cachedPad=pad
                 cachedZoom=zoom;cachedScale=1f
@@ -412,7 +424,7 @@ class DiscoveryFogOverlay(
         if(fog==null || shader==null || fog.isRecycled || !bounds.left.isFinite() ||
             !bounds.top.isFinite() || !bounds.right.isFinite() || !bounds.bottom.isFinite() ||
             bounds.width()<=0f || bounds.height()<=0f) {
-            if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
+            canvas.drawPaint(fogPaint)
             return
         }
         // Gradually attenuate a shrinking cached footprint instead of
@@ -423,7 +435,7 @@ class DiscoveryFogOverlay(
         if(confidence<1f) {
             val uniform=MistPolicy.uniformAlpha(fullAlpha,confidence)
             fogPaint.alpha=uniform
-            if(viewport!=null)viewport.drawGroundPaint(canvas,fogPaint) else canvas.drawPaint(fogPaint)
+            canvas.drawPaint(fogPaint)
             fogPaint.alpha=fullAlpha
             maskPaint.alpha=MistPolicy.remainingAlpha(fullAlpha,uniform)
             if(!pendingBuild && inFlightBuilds==0)scheduleRaster(45L)
@@ -442,11 +454,19 @@ class DiscoveryFogOverlay(
             if(atmosphericMist && lift>0f) {
                 val upper=MistPolicy.upperAlpha(effectiveAlpha,viewport.actualPitch)
                 maskPaint.alpha=MistPolicy.baseAlpha(effectiveAlpha,upper)
-                viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
+                shader.setLocalMatrix(shaderMatrix)
+                maskPaint.shader=shader
+                canvas.drawPaint(maskPaint)
+                maskPaint.shader=null
                 elevatedMistPaint.alpha=upper
                 elevatedShader?.let {viewport.drawGroundPaint(canvas,elevatedMistPaint,it,shaderMatrix,-lift)}
                 maskPaint.alpha=effectiveAlpha
-            } else viewport.drawGroundPaint(canvas,maskPaint,shader,shaderMatrix)
+            } else {
+                shader.setLocalMatrix(shaderMatrix)
+                maskPaint.shader=shader
+                canvas.drawPaint(maskPaint)
+                maskPaint.shader=null
+            }
         } else {
             shader.setLocalMatrix(shaderMatrix)
             maskPaint.shader=shader
@@ -471,7 +491,7 @@ class DiscoveryFogOverlay(
         if(signature!=lastSignature) {
             lastSignature=signature
             generation++
-            scheduleRaster(140L)
+            scheduleRaster(if(organicMask==null)0L else 40L)
         } else if(!pendingBuild && inFlightBuilds==0 && needsSnapshot(mapView)) {
             scheduleRaster(45L)
         }

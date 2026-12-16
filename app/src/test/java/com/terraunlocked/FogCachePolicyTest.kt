@@ -59,4 +59,19 @@ class FogCachePolicyTest {
         assertEquals(2,input.points.size)
         assertTrue(input.points.last().joinPrevious)
     }
+    @Test fun groundGridIsSubpixelAndWrapsAtDateLine() {
+        val world=360000.0
+        val grid=FogGroundProjection(0.0,179.999,400f,300f,world)
+        val center=grid.project(0.0,179.999)
+        assertEquals(400f,center.x,.001f)
+        assertEquals(300f,center.y,.001f)
+        val east=grid.project(0.0,-179.999)
+        assertEquals(402f,east.x,.001f)
+        val north=grid.project(.001,179.999)
+        assertEquals(299f,north.y,.001f)
+    }
+    @Test fun heavilyShrunkenMaskCannotDrawAVisibleRectangle() {
+        assertEquals(0f,FogCachePolicy.footprintConfidence(-1.5,799f,799f,1000,1000),0f)
+        assertEquals(1f,FogCachePolicy.footprintConfidence(-.5,1600f,1600f,1000,1000),0f)
+    }
 }
