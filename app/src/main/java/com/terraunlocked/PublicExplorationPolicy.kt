@@ -57,6 +57,24 @@ internal object PublicExplorationPolicy {
     private val mallPoints by lazy {MallCatalog.bundledDubaiLandmarks.map{m->ReconObjective("mall_"+m.id,m.name,"POI",m.latitude,m.longitude,"Public shopping centre","")}}
     private var prefs:android.content.SharedPreferences?=null
     private val verified=LinkedHashMap<String,ReconObjective>()
+    private val buckets=HashMap<Long,MutableMap<String,ReconObjective>>()
+    private val persistenceLock=Any()
+    private var evidenceRevision=0L
+    private var persistedRevision=-1L
+    private fun cell(value:Double)=kotlin.math.floor(value*10000.0).toInt()
+    private fun cellKey(x:Int,y:Int)=(x.toLong() shl 32) xor (y.toLong() and 0xffffffffL)
+    private fun cellKey(o:ReconObjective)=cellKey(cell(o.latitude),cell(o.longitude))
+    private fun removeEvidence(id:String) {
+        val old=verified.remove(id) ?: return
+        val key=cellKey(old)
+        buckets[key]?.let{bucket->bucket.remove(id);if(bucket.isEmpty())buckets.remove(key)}
+    }
+    private fun indexEvidence(o:ReconObjective) {
+        removeEvidence(o.id)
+        verified[o.id]=o
+        buckets.getOrPut(cellKey(o)){LinkedHashMap()}[o.id]=o
+        evidenceRevision++
+    }
     @Synchronized fun initialize(context:android.content.Context) {
         if(prefs!=null)return
         prefs=context.applicationContext.getSharedPreferences("terra_public_evidence_v1",android.content.Context.MODE_PRIVATE)
@@ -66,7 +84,7 @@ internal object PublicExplorationPolicy {
                 val j=a.getJSONObject(i)
                 val o=ReconObjective(j.getString("id"),j.getString("name"),j.getString("category"),
                     j.getDouble("lat"),j.getDouble("lon"),j.getString("brief"),j.getString("source"))
-                if(valid(o.latitude,o.longitude) && safeText(o.name) && safeText(o.brief))verified[o.id]=o
+                if(valid(o.latitude,o.longitude) && safeText(o.name) && safeText(o.brief))indexEvidence(o)
             }
         }
     }
@@ -76,24 +94,36 @@ internal object PublicExplorationPolicy {
             !safeText(o.name) || !safeText(o.brief) ||
             !o.id.matches(Regex("osm_(node|way|relation)_[0-9]+")))return false
         if(verified[o.id]==o)return true
-        verified[o.id]=o
-        while(verified.size>12000)verified.remove(verified.keys.first())
+        indexEvidence(o)
+        while(verified.size>12000)removeEvidence(verified.keys.first())
         return true
     }
-    @Synchronized fun persistEvidence() {
+    fun persistEvidence() = synchronized(persistenceLock) {
+        // Encoding a 12k-record JSON blob must not lock the render thread.
+        val snapshot=synchronized(this) snapshotLock@{
+            if(persistedRevision==evidenceRevision)return@snapshotLock null
+            evidenceRevision to verified.values.toList()
+        } ?: return@synchronized
         val a=org.json.JSONArray()
-        for(o in verified.values)a.put(org.json.JSONObject().put("id",o.id).put("name",o.name)
+        for(o in snapshot.second)a.put(org.json.JSONObject().put("id",o.id).put("name",o.name)
             .put("category",o.category).put("lat",o.latitude).put("lon",o.longitude)
             .put("brief",o.brief).put("source",o.source))
         prefs?.edit()?.putString("points",a.toString())?.apply()
+        synchronized(this){persistedRevision=snapshot.first}
     }
     @Synchronized fun approvedPoint(lat:Double,lon:Double):ReconObjective? {
         if(!valid(lat,lon))return null
-        return (curated.asSequence()+transportPoints.asSequence()+mallPoints.asSequence()+verified.values.asSequence()).firstOrNull {
-            safeText(it.name) && safeText(it.brief) &&
-            kotlin.math.abs(lat-it.latitude)<.00004 && kotlin.math.abs(lon-it.longitude)<.00005 &&
-            GlobalObjectivePolicy.distanceMetres(lat,lon,it.latitude,it.longitude)<=2.0
+        fun matches(o:ReconObjective):Boolean =
+            kotlin.math.abs(lat-o.latitude)<.00004 && kotlin.math.abs(lon-o.longitude)<.00005 &&
+            GlobalObjectivePolicy.distanceMetres(lat,lon,o.latitude,o.longitude)<=2.0 &&
+            safeText(o.name) && safeText(o.brief)
+        (curated.asSequence()+transportPoints.asSequence()+mallPoints.asSequence()).firstOrNull(::matches)?.let{return it}
+        // Exact same 2m policy, but only nearby spatial cells are consulted.
+        val cx=cell(lat);val cy=cell(lon)
+        for(x in cx-1..cx+1)for(y in cy-1..cy+1) {
+            buckets[cellKey(x,y)]?.values?.firstOrNull(::matches)?.let{return it}
         }
+        return null
     }
     @Synchronized fun allowed(o:ReconObjective):Boolean {
         if(!valid(o.latitude,o.longitude)||!safeText(o.name)||!safeText(o.brief))return false
