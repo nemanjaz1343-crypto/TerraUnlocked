@@ -290,8 +290,8 @@ class DiscoveryFogOverlay(
             return
         }
         lastBuildStarted=now
-        // Projection metadata is captured on UI thread only when idle.
-        // Rasterization/blur stays on the dedicated worker.
+        // Capture only projection metadata and immutable list references here.
+        // Geographic projection, rasterization and blur stay on the worker.
         val visible=records()
         val simulation=demo()
         val points=if(simulation.isEmpty())visible else visible+simulation
@@ -329,12 +329,13 @@ class DiscoveryFogOverlay(
                     val p=fixes[i]
                     val xy=grid.project(p.latitude,p.longitude)
                     val inside=xy.x>=-margin && xy.x<=w+margin && xy.y>=-margin && xy.y<=h+margin
-                    val join=i>0 && canJoin(fixes,i)
                     val old=prior
-                    val crosses=join && old!=null &&
+                    val potentiallyCrosses=old!=null &&
                         maxOf(old.x,xy.x)>=-margin && minOf(old.x,xy.x)<=w+margin &&
                         maxOf(old.y,xy.y)>=-margin && minOf(old.y,xy.y)<=h+margin &&
                         kotlin.math.abs(old.x-xy.x)<world*.5
+                    val join=i>0 && (inside || potentiallyCrosses) && canJoin(fixes,i)
+                    val crosses=join && potentiallyCrosses
                     if(inside || crosses) {
                         if(crosses && lastIndex!=i-1 && old!=null)projected.add(old.copy(joinPrevious=false))
                         projected.add(xy.copy(joinPrevious=crosses || (join && lastIndex==i-1 && old!=null && kotlin.math.abs(old.x-xy.x)<world*.5)))
@@ -369,8 +370,6 @@ class DiscoveryFogOverlay(
                     scheduleRaster(750L)
                     return@post
                 }
-                val priorMask=organicMask
-                val priorRoute=routeRaster
                 organicMask=raster.mask
                 fogShader=BitmapShader(raster.mask,
                     Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
@@ -378,8 +377,8 @@ class DiscoveryFogOverlay(
                     Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
                 cachedGeneration=request
                 routeRaster=raster.route
-                if(priorMask!==raster.mask)priorMask?.recycle()
-                if(priorRoute!==raster.route)priorRoute?.recycle()
+                // The hardware render thread may still hold the previous shader.
+                // Let Android reclaim those bitmaps after their display lists retire.
                 fluidBrush.rasterUpdated()
                 cachedWidth=w;cachedHeight=h;cachedPad=pad
                 cachedZoom=zoom;cachedScale=1f
