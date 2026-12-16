@@ -5,6 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VectorBasemapPaletteTest {
+    @Test fun nightVariantsHaveDistinctLandAndLegibleLabels() {
+        val palettes=ExpeditionThemes.viceOptions.keys.map{VectorBasemapPalette.viceNight(it)}
+        assertEquals(4,palettes.map{it.land}.distinct().size)
+        palettes.forEach{assertTrue(lightness(it.label)>lightness(it.land)+100)}
+    }
     @Test fun displayThemesHaveTheirOwnLandAndBuildingColorsInBothLightModes() {
         val themes = listOf("EXPEDITION", "VICE_CITY")
         for (night in listOf(false, true)) {

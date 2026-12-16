@@ -52,6 +52,18 @@ internal class VectorBasemapPalette(
         private val VICE_CITY_NIGHT=VectorBasemapPalette(
             0x25394A, 0x153B51, 0x34594E, 0x4A657D, 0x698397, 0x1C2D40, 0xB79D7D,
             0x526573, 0xB89A70, 0x587685, 0xD6E3E8, 0x63E4E6, 0xE8A0DA)
+        private val viceVariants=mapOf(
+            "Marina Blue" to VectorBasemapPalette(
+                0x15243C,0x082F45,0x194349,0x304967,0x577593,0x0B162C,0x987F86,
+                0x405876,0xD396AA,0x6490AC,0xD6E8F9,0x56E1DA,0xFF89AE),
+            "Velvet Violet" to VectorBasemapPalette(
+                0x251E3C,0x101C3E,0x23414E,0x453660,0x726295,0x151329,0x9D798D,
+                0x534768,0xD492BD,0x8480AE,0xE9E2FF,0xBAA2FF,0xFF8DAD),
+            "Afterglow" to VectorBasemapPalette(
+                0x292337,0x0D3042,0x214448,0x503D56,0x866586,0x171527,0xB18372,
+                0x624F64,0xF69E79,0x987F93,0xFFE6DE,0xFF9A75,0x66DADB)
+        )
+        fun viceNight(style:String)=viceVariants[style] ?: VICE_CITY_NIGHT
         private val EXPEDITION_DAY=VectorBasemapPalette(
             0xB3AA8F, 0x61B5AD, 0x637D46, 0x9C9684, 0xD0C6AA, 0x686C60, 0xE8D2A4,
             0xD5C9AA, 0xA88C61, 0xC4B89D, 0x304339, 0xE7BB62, 0xA9DB71)
@@ -61,7 +73,7 @@ internal class VectorBasemapPalette(
 
         fun forTheme(theme:String,night:Boolean):VectorBasemapPalette =
             if(ExpeditionThemes.canonicalId(theme)=="VICE_CITY") {
-                if(night)VICE_CITY_NIGHT else VICE_CITY_DAY
+                if(night)viceNight(ExpeditionThemes.viceStyle) else VICE_CITY_DAY
             } else {
                 if(night)EXPEDITION_NIGHT else EXPEDITION_DAY
             }

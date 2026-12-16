@@ -52,6 +52,10 @@ internal class BuildingHologramView(
         invalidate()
     }
 
+    fun nearDiscovery(x:Float,y:Float,gap:Float):Boolean {
+        fun near(p:HologramPoint)=(p.x-x)*(p.x-x)+(p.y-y)*(p.y-y)<gap*gap
+        return markerHits.any{near(it.point)} || eventHits.any{near(it.point)}
+    }
     fun hitEvent(x:Float,y:Float):Pair<GeoPoint,List<TerraEvent>>? =
         eventHits.minByOrNull {hypot(x-it.point.x,y-it.point.y)}
             ?.takeIf {hypot(x-it.point.x,y-it.point.y)<=dp(24f)}
@@ -407,7 +411,7 @@ internal class BuildingHologramView(
         val selectedPoint=selected?.let {
             camera.project(it.building?.anchor?.latitude() ?: it.objective.latitude,it.building?.anchor?.longitude() ?: it.objective.longitude,(it.building?.height ?: 0.0)*camera.extrusionScale)
         }
-        val separation=dp(42f)
+        val separation=dp(MapMarkerPolicy.spacing(MapMarkerPolicy.mapZoom,false).toFloat())*maxOf(1f,layoutScale/100f)
         val selectionGap=dp(26f)
         fun closeTo(a:HologramPoint,b:HologramPoint,threshold:Float):Boolean {
             val x=a.x-b.x
@@ -441,7 +445,7 @@ internal class BuildingHologramView(
                 val ground=camera.project(event.lat,event.lon,0.0) ?: continue
                 val point=HologramPoint(ground.x,ground.y-size*.43f)
                 if(!inViewport(point,size*.5f))continue
-                val group=groups.firstOrNull {hypot(point.x-it.point.x,point.y-it.point.y)<dp(36f)}
+                val group=groups.firstOrNull {hypot(point.x-it.point.x,point.y-it.point.y)<dp(if(MapMarkerPolicy.mapZoom<13.0)66f else 46f)*maxOf(1f,layoutScale/100f)}
                 if(group!=null)group.events.add(event)
                 else groups.add(EventHit(GeoPoint(event.lat,event.lon),point,mutableListOf(event)))
             }

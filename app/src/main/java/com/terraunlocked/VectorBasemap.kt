@@ -142,12 +142,14 @@ internal class VectorBasemap(
         }
     }
 
+    private var lastViceStyle=""
     fun configure(selected:Boolean,offline:Boolean,nightMode:Boolean,labelMode:BasemapLabels) {
         val requested = selected && !offline
         val wasEnabled = enabled
         val labelsChanged = labels != labelMode
         val selectedTheme = ExpeditionThemes.current.id
-        val themeChanged = theme != selectedTheme
+        val themeChanged = theme != selectedTheme || lastViceStyle!=ExpeditionThemes.viceStyle
+        lastViceStyle=ExpeditionThemes.viceStyle
         theme = selectedTheme
         enabled = requested
         val lightChanged = night != nightMode
@@ -481,6 +483,13 @@ internal class VectorBasemap(
                     }
                 }
                 is SymbolLayer -> if (layer.sourceLayer in setOf("place", "transportation_name", "poi", "water_name")) {
+                    if(layer.sourceLayer=="transportation_name") {
+                        val shield=layer.id.lowercase().let{it.contains("shield") || it.contains("ref") || it.contains("highway-number")}
+                        // Remove the white shield sprite, retain the subtle route number on close views.
+                        layer.minZoom=maxOf(layer.minZoom,if(shield)14f else 12.5f)
+                        layer.setProperties(iconOpacity(0f),textOpacity(if(shield).48f else .68f))
+                        if(shield)layer.setProperties(textSize(10f))
+                    }
                     layer.setProperties(textColor(palette.label),
                         textHaloColor(if(layer.sourceLayer=="water_name")palette.water else palette.land),
                         textHaloWidth(if(night).85f else 1f))

@@ -191,7 +191,8 @@ class DiscoveryFogOverlay(
     fun setAtmosphere(night:Boolean) {
         nightMist=night
         val color=if(ExpeditionThemes.current.id=="VICE_CITY") {
-            if(night)0xff081827.toInt() else 0xff263e4c.toInt()
+            if(night && ExpeditionThemes.viceStyle!="Classic")ExpeditionThemes.current.dark
+            else if(night)0xff081827.toInt() else 0xff263e4c.toInt()
         } else {
             if(night)0xff101f18.toInt() else 0xff3c4a37.toInt()
         }
@@ -200,7 +201,8 @@ class DiscoveryFogOverlay(
         fogPaint.color=color
         maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
         val elevated=if(ExpeditionThemes.current.id=="VICE_CITY") {
-            if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
+            if(night && ExpeditionThemes.viceStyle!="Classic")VectorBasemapPalette.viceNight(ExpeditionThemes.viceStyle).building
+            else if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
         } else {
             if(night)0xff465b4d.toInt() else 0xffa2b49a.toInt()
         }

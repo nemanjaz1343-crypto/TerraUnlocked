@@ -2,6 +2,19 @@ package com.terraunlocked
 import org.junit.Assert.*
 import org.junit.Test
 class MapOverlayPolicyTest {
+    @Test fun cityOverviewPrioritizesActiveExploration() {
+        assertTrue(MapMarkerPolicy.objectiveVisible(9.0,"saved_1",true))
+        assertFalse(MapMarkerPolicy.objectiveVisible(10.0,"osm_way_42",false))
+        assertTrue(MapMarkerPolicy.objectiveVisible(14.0,"osm_way_42",false))
+        assertFalse(MapMarkerPolicy.metroVisible(11.0,true))
+        assertTrue(MapMarkerPolicy.metroVisible(13.0,true))
+        assertFalse(MapMarkerPolicy.metroVisible(13.0,false))
+        assertTrue(MapMarkerPolicy.metroVisible(14.0,false))
+        assertTrue(MapMarkerPolicy.metroGap(14.0)>MapMarkerPolicy.metroGap(17.0))
+        assertTrue(MapMarkerPolicy.eventVisible(10.0,true))
+        assertFalse(MapMarkerPolicy.eventVisible(10.0,false))
+        assertTrue(MapMarkerPolicy.budget(11.5)<MapMarkerPolicy.budget(15.0))
+    }
     @Test fun localCalendarDrivesSignalsAndGroupPriority() {
         fun at(time:String)=java.time.OffsetDateTime.parse(time+"+04:00").toInstant().toEpochMilli()
         val now=at("2026-12-17T00:10")

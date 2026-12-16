@@ -1252,6 +1252,14 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var journeyStore:JourneyStore
     private val terms get()=ExpeditionWording
     private val metroStations=mutableListOf<TransitStation>()
+    private var stationPopup:PopupWindow?=null
+    private data class StationHit(val station:TransitStation,val x:Float,val y:Float)
+    private val stationHits=ArrayList<StationHit>()
+    private val stationText=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign=Paint.Align.CENTER
+        typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
+    }
+    private val metroOrdered by lazy { DubaiMetroCatalog.rows.sortedByDescending{it.first.contains(" / ")} }
     private var stationLoading=false
     private var objectivesPopup:PopupWindow?=null
     // Refresh the visible missions list when a new international OSM cell
@@ -2029,6 +2037,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
+                MapMarkerPolicy.mapZoom=mapView.zoomLevelDouble
                 val painter=markerArt
                 val width=mapView.width.toFloat()
                 val height=mapView.height.toFloat()
@@ -2051,7 +2060,8 @@ class MainActivity : Activity(), SensorEventListener {
                         kotlin.math.abs(it.latitude-camera.latitude)<=latRange &&
                         kotlin.math.abs(((it.longitude-camera.longitude+540)%360)-180)
                             <=lonRange)
-                }.filter{objectiveVisible(it)}
+                }.filter{objectiveVisible(it) && MapMarkerPolicy.objectiveVisible(mapView.zoomLevelDouble,it.id,
+                    it.id==activeId || it.id==pendingId || it.id in journeyIds || it.id==hologramSelection?.id || it.id==movingObjectiveId)}
                 // Prefer active, planned, completed and original mission IDs
                 // when two catalogs describe the same real-world destination.
                 val ordered=ObjectiveViewportOrder.order(candidates,activeId,pendingId,
@@ -2080,11 +2090,11 @@ class MainActivity : Activity(), SensorEventListener {
                     val zoom=mapView.zoomLevelDouble
                     floatingTargets.asSequence().filter {o->
                         val important=o.id==activeId || o.id in journeyIds || o.id==destinationId
-                        (zoom>=12.5 || important || o.id.startsWith("world_")) &&
+                        MapMarkerPolicy.objectiveVisible(zoom,o.id,important) &&
                             viewCamera?.project(o.latitude,o.longitude,0.0)?.let {p->
                                 p.x in -24f..(width+24f) && p.y in -24f..(height*1.25f)
                             }==true
-                    }.take(if(zoom<14.0)18 else 64).toList()
+                    }.take(MapMarkerPolicy.budget(zoom)+journeyIds.size).toList()
                 } else emptyList()
                 basemap?.prepareFloatingObjectives(qualified)
                 buildingHologram?.updateMarkers(qualified.mapNotNull {o->
@@ -2166,9 +2176,7 @@ class MainActivity : Activity(), SensorEventListener {
                     } else {
                         // All Journey stops remain visible at low zoom; other
                         // icons are de-cluttered as before.
-                        if(mapView.zoomLevelDouble<12.0 && !selected && !inJourney &&
-                            !o.id.startsWith("world_") && !o.id.startsWith("osm_"))
-                            return@forEach
+                        if(!MapMarkerPolicy.objectiveVisible(mapView.zoomLevelDouble,o.id,selected || inJourney || o.id==movingObjectiveId))return@forEach
                         val spacing=dp(MapMarkerPolicy.spacing(mapView.zoomLevelDouble,
                             FoodPricePolicy.isFood(o.category)))
                         if(occupied.any{kotlin.math.hypot((it.first-x).toDouble(),(it.second-y).toDouble())<
@@ -2253,20 +2261,49 @@ class MainActivity : Activity(), SensorEventListener {
         })
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
-                if(shadow || !layerVisible("METRO"))return
+                if(shadow)return
+                stationHits.clear()
+                val zoom=mapView.zoomLevelDouble
+                if(!layerVisible("METRO") || zoom<12.5)return
                 map.drawInViewport(canvas) {
-                    metroStations.forEach {drawUprightMarker(canvas,it.lat,it.lon,"TRANSIT")}
+                    val scale=MapMarkerPolicy.iconScale/100f
+                    val separation=dp(MapMarkerPolicy.metroGap(zoom))*maxOf(1f,scale)
+                    val camera=vectorBasemap?.hologramCamera()
+                    for((code,station) in metroOrdered) {
+                        val transfer=code.contains(" / ")
+                        if(!MapMarkerPolicy.metroVisible(zoom,transfer))continue
+                        val screen=if(camera!=null) {
+                            val pos=camera.project(station.lat,station.lon,0.0) ?: continue
+                            android.graphics.PointF(pos.x,pos.y)
+                        } else uprightMarkerPosition(station.lat,station.lon)
+                        val x=screen.x;val y=screen.y
+                        if(x<0f || y<0f || x>mapView.width || y>mapView.height)continue
+                        if(stationHits.any{(it.x-x)*(it.x-x)+(it.y-y)*(it.y-y)<separation*separation})continue
+                        if(buildingHologram?.nearDiscovery(x,y,dp(32)*maxOf(1f,scale))==true)continue
+                        val r=dp(if(transfer)12 else 10)*scale
+                        val tint=if(transfer)ExpeditionThemes.current.accent else Color.rgb(128,190,213)
+                        stationText.style=Paint.Style.FILL
+                        stationText.color=MapMarkerPolicy.passive(ExpeditionThemes.current.dark)
+                        canvas.drawCircle(x,y,r,stationText)
+                        stationText.color=MapMarkerPolicy.passive(tint)
+                        stationText.style=Paint.Style.STROKE
+                        stationText.strokeWidth=resources.displayMetrics.density*1.15f
+                        canvas.drawCircle(x,y,r,stationText)
+                        stationText.style=Paint.Style.FILL
+                        stationText.textSize=r*1.12f
+                        canvas.drawText("M",x,y-(stationText.ascent()+stationText.descent())*.5f,stationText)
+                        stationHits.add(StationHit(station,x,y))
+                    }
                 }
             }
             override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW" || !layerVisible("METRO"))return false
                 val screen=map.screenTouch(e)
-                val hit=metroStations.filter {hitUprightMarker(screen,it.lat,it.lon)}.minByOrNull {
-                    val p=uprightMarkerPosition(it.lat,it.lon)
-                    kotlin.math.hypot((screen.x-p.x).toDouble(),(screen.y-p.y+dp(19)*MapMarkerPolicy.iconScale/100f).toDouble())
-                } ?: return false
+                val picked=stationHits.minByOrNull {kotlin.math.hypot(screen.x-it.x,screen.y-it.y)} ?: return false
+                if(kotlin.math.hypot(screen.x-picked.x,screen.y-picked.y)>dp(21))return false
+                val hit=picked.station
                 if(measure)recordRulerPoint(GeoPoint(hit.lat,hit.lon))
-                else showTransitStation(hit)
+                else showTransitStation(picked)
                 return true
             }
         })
@@ -2343,9 +2380,10 @@ class MainActivity : Activity(), SensorEventListener {
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
-                val upcoming=if(mapView.zoomLevelDouble<10.0)emptyList() else {
+                val upcoming=if(mapView.zoomLevelDouble<9.5)emptyList() else {
                     val now=System.currentTimeMillis()
-                    eventPlaces.filter {layerVisible(it.category) && EventPolicy.upcoming(it,now)}
+                    eventPlaces.filter {layerVisible(it.category) && EventPolicy.upcoming(it,now) &&
+                        MapMarkerPolicy.eventVisible(mapView.zoomLevelDouble,EventPolicy.imminent(it,now))}
                 }
                 buildingHologram?.updateEvents(upcoming)
             }
@@ -2948,7 +2986,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.addMapListener(object:org.osmdroid.events.MapListener {
             private var previousZoom=map.zoomLevelDouble
             override fun onScroll(event:org.osmdroid.events.ScrollEvent?):Boolean {
-                // Dragging the map must not rebuild a blurred discovery mask
+                stationPopup?.dismiss()
                 // or queue one bubble calculation per scroll event.
                 fogOverlay.onMapPanned()
                 scheduleGlobalObjectiveRefresh()
@@ -2956,6 +2994,7 @@ class MainActivity : Activity(), SensorEventListener {
                 return false
             }
             override fun onZoom(event:org.osmdroid.events.ZoomEvent?):Boolean {
+                stationPopup?.dismiss()
                 val zoom=map.zoomLevelDouble
                 fogOverlay.onMapZoomed(zoom,previousZoom)
                 previousZoom=zoom
@@ -4476,8 +4515,8 @@ class MainActivity : Activity(), SensorEventListener {
             .setTextColor(Color.rgb(227,128,112))
     }
 
-    private fun applyKitTheme(id:String) {
-        if(ExpeditionThemes.current.id==id)return
+    private fun applyKitTheme(id:String,force:Boolean=false) {
+        if(!force && ExpeditionThemes.current.id==id)return
         ExpeditionThemes.select(this,id)
         styleCameraButtons()
         updateMapChrome()
@@ -4517,6 +4556,31 @@ class MainActivity : Activity(), SensorEventListener {
                 setTextColor(theme.light)
                 setOnClickListener {applyKitTheme(theme.id);dialog.dismiss()}
             },LinearLayout.LayoutParams(-1,dp(48)).apply {topMargin=dp(6)})
+        }
+        row.addView(label("VICE CITY  /  NIGHT PALETTES",11,Color.GRAY).apply {setPadding(dp(4),dp(14),0,dp(5))})
+        ExpeditionThemes.viceOptions.forEach { (style,colors) ->
+            val swatch=VectorBasemapPalette.viceNight(style)
+            val item=LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL
+                setPadding(dp(14),0,dp(12),0)
+                background=GradientDrawable().apply {
+                    setColor(colors.dark);cornerRadius=dp(14).toFloat()
+                    if(ExpeditionThemes.viceStyle==style)setStroke(dp(1),colors.accent)
+                }
+                setOnClickListener {
+                    ExpeditionThemes.chooseVice(this@MainActivity,style)
+                    getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit().putString("map_light","NIGHT").apply()
+                    applyKitTheme("VICE_CITY",true)
+                    dialog.dismiss()
+                }
+            }
+            item.addView(label(style,13,colors.light),LinearLayout.LayoutParams(0,-2,1f))
+            for(tint in listOf(swatch.land,swatch.water,swatch.majorRoad,colors.accent,colors.secondary)) {
+                item.addView(View(this).apply { background=GradientDrawable().apply {
+                    shape=GradientDrawable.OVAL;setColor(tint);setStroke(uiStroke(),0x40ffffff)
+                } },LinearLayout.LayoutParams(dp(17),dp(17)).apply{leftMargin=dp(3)})
+            }
+            row.addView(item,LinearLayout.LayoutParams(-1,dp(46)).apply {topMargin=dp(5)})
         }
         dialog.show()
     }
@@ -5877,35 +5941,41 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }.start()
     }
-    private fun showTransitStation(station:TransitStation) {
-        val panel=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(12),dp(15),dp(12));background=tacticalPanel()}
-        panel.addView(label("Ⓜ TRANSIT / METRO",13,sand))
-        panel.addView(label(station.name,16,sand))
-        panel.addView(label(DubaiMetroCatalog.lines(station)+" / "+DubaiMetroCatalog.code(station),12,sage))
-        fogOverlay.currentPosition?.let {origin->
-            val d=FloatArray(1)
-            android.location.Location.distanceBetween(origin.latitude,origin.longitude,station.lat,station.lon,d)
-            panel.addView(label(if(d[0]>=1000)"%.1f km".format(d[0]/1000f) else "%.0f m".format(d[0]),12,sage))
+    private fun showTransitStation(hit:StationHit) {
+        stationPopup?.dismiss()
+        val station=hit.station
+        val colors=ExpeditionThemes.current
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(13),dp(10),dp(13),dp(10))
+            background=GradientDrawable().apply {
+                setColor(colors.surface);cornerRadius=dp(14).toFloat()
+                setStroke(uiStroke(),subtleOutline(colors.accent,110))
+            }
         }
-        panel.addView(label("NEXT 3 ARRIVALS / NOT AVAILABLE WITHOUT RTA LIVE FEED",11,sage))
-        lateinit var stationDialog:android.app.AlertDialog
-        panel.addView(action("ADD AS DESTINATION").apply {
-            setOnClickListener {
-                stationDialog.dismiss()
-                showCreateMapObjective(GeoPoint(station.lat,station.lon),suggestedName=station.name+" Metro")
-            }
-        })
-        panel.addView(action("View source map").apply{
-            setOnClickListener {
-                val url="https://www.openstreetmap.org/?mlat="+
-                    station.lat+"&mlon="+station.lon
-                startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
-            }
-        })
-        panel.addView(action("CHECK RTA S’HAIL").apply {setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rta.ae/wps/portal/rta/ae/home/smart-apps/app-details/shail/shail-app?lang=en")))
-        }})
-        stationDialog=android.app.AlertDialog.Builder(this).setView(panel).setNegativeButton("CLOSE",null).show()
+        panel.addView(label(station.name,14,colors.light).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)})
+        val details=mutableListOf(DubaiMetroCatalog.lines(station),DubaiMetroCatalog.code(station))
+        fogOverlay.currentPosition?.let {origin->
+            val d=GlobalObjectivePolicy.distanceMetres(origin.latitude,origin.longitude,station.lat,station.lon)
+            details.add(if(d>=1000)"%.1f km".format(d/1000.0) else "%.0f m".format(d))
+        }
+        panel.addView(label(details.filter{it.isNotBlank()}.joinToString("  ·  "),11,colors.muted).apply{setPadding(0,dp(3),0,0)})
+        val maxWidth=minOf(dp(254),map.width-dp(16)).coerceAtLeast(1)
+        panel.measure(View.MeasureSpec.makeMeasureSpec(maxWidth,View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+        val w=panel.measuredWidth;val h=panel.measuredHeight
+        val offset=IntArray(2);map.getLocationInWindow(offset)
+        val x=(hit.x.toInt()-w/2).coerceIn(dp(8),maxOf(dp(8),map.width-w-dp(8)))
+        val gap=dp(22)
+        val y=if(hit.y>h+gap+dp(6))hit.y.toInt()-h-gap else hit.y.toInt()+gap
+        val popup=PopupWindow(panel,w,h,true).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable=true;elevation=dp(4).toFloat()
+            setOnDismissListener{stationPopup=null}
+        }
+        stationPopup=popup
+        panel.setOnClickListener{popup.dismiss()}
+        popup.showAtLocation(map,Gravity.TOP or Gravity.START,offset[0]+x,offset[1]+y)
     }
     private fun setMyLocation() {
         val current=fogOverlay.currentPosition
@@ -7602,6 +7672,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(receiverRegistered) {unregisterReceiver(trackingReceiver);receiverRegistered=false}
     }
     override fun onDestroy() {
+        stationPopup?.dismiss()
         snapPhotoFixToken?.cancel();snapPhotoFixToken=null
         restoreProgressDialog?.dismiss()
         restoreProgressDialog=null
