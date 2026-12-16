@@ -431,6 +431,8 @@ internal class BuildingHologramView(
     private fun inViewport(point:HologramPoint,margin:Float):Boolean =
         point.x in -margin..(width+margin) && point.y in -margin..(height+margin)
 
+    private val signalPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
+    private val pulseFrame=Runnable{if(isShown)invalidate()}
     private fun drawEvents(canvas:Canvas,camera:HologramCamera) {
         val size=dp(34f)*layoutScale/100f
         if(eventLayoutDirty) {
@@ -447,7 +449,30 @@ internal class BuildingHologramView(
             eventLayoutDirty=false
         }
         val alpha=markerAlpha(1f)
-        for(group in eventHits)kitArt.draw(canvas,"event",group.point.x,group.point.y,size,alpha)
+        removeCallbacks(pulseFrame)
+        if(eventHits.isEmpty() || alpha==0)return
+        val now=System.currentTimeMillis()
+        val animate=android.animation.ValueAnimator.areAnimatorsEnabled() && !MapMarkerPolicy.moving
+        val phase=if(animate)(SystemClock.uptimeMillis()%2200L)/2200f else .36f
+        var pulsing=false
+        for(group in eventHits) {
+            val state=group.events.minOf{EventPolicy.signal(it,now).ordinal}
+            if(state==EventPolicy.Signal.EXPIRED.ordinal)continue
+            val x=group.point.x;val y=group.point.y
+            if(state<=EventPolicy.Signal.TOMORROW.ordinal) {
+                pulsing=true
+                val live=state==EventPolicy.Signal.LIVE.ordinal
+                signalPaint.color=if(live)Color.rgb(54,246,205) else Color.rgb(255,193,76)
+                signalPaint.alpha=(alpha*.9f).toInt()
+                signalPaint.strokeWidth=dp(1.6f)
+                canvas.drawCircle(x,y,size*.52f,signalPaint)
+                signalPaint.alpha=(alpha*(1f-phase)*.65f).toInt()
+                signalPaint.strokeWidth=dp(2.4f)
+                canvas.drawCircle(x,y,size*(.55f+phase*.29f),signalPaint)
+            }
+            kitArt.draw(canvas,"event",x,y,size,alpha)
+        }
+        if(animate && pulsing && isShown)postDelayed(pulseFrame,80L)
     }
 
     private fun drawArea(canvas:Canvas,camera:HologramCamera,area:DestinationArea,alpha:Float) {

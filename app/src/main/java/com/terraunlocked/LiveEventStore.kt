@@ -12,7 +12,13 @@ import java.time.format.DateTimeFormatter
 internal data class TerraEvent(val id:String,val title:String,val category:String,
     val lat:Double,val lon:Double,val start:Long,val end:Long,val dateLabel:String,
     val venue:String,val price:String,val url:String,val source:String="Ticketmaster",
-    val genre:String="Not announced")
+    val genre:String="Not announced",val zoneId:String="",val estimatedEnd:Boolean=false) {
+    val zone:ZoneId=runCatching{ZoneId.of(zoneId)}.getOrElse{ZoneId.systemDefault()}
+    val tomorrowFrom:Long=Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+        .minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val dayStart:Long=Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+        .atStartOfDay(zone).toInstant().toEpochMilli()
+}
 
 internal object EventPolicy {
     val categories=setOf("EVENT_DJ","EVENT_CONCERT","EVENT_OTHER")
@@ -33,7 +39,22 @@ internal object EventPolicy {
     fun windowEnd(now:Long,zone:ZoneId=ZoneId.systemDefault()):Long=now+WINDOW_MS
     fun upcoming(e:TerraEvent,now:Long)=e.end>now &&
         e.start<=windowEnd(now)
-    fun imminent(e:TerraEvent,now:Long)=upcoming(e,now) && e.start<=now+86400000L
+    enum class Signal { LIVE, TOMORROW, STATIC, EXPIRED }
+    fun signal(e:TerraEvent,now:Long):Signal=when {
+        now>=e.end -> Signal.EXPIRED
+        now>=e.start && !e.dateLabel.contains("Time not announced",true) -> Signal.LIVE
+        now>=e.tomorrowFrom && now<e.dayStart -> Signal.TOMORROW
+        else -> Signal.STATIC
+    }
+    fun imminent(e:TerraEvent,now:Long)=signal(e,now) in setOf(Signal.LIVE,Signal.TOMORROW)
+    fun ordered(items:List<TerraEvent>,now:Long)=items.filter{upcoming(it,now)}
+        .sortedWith(compareBy<TerraEvent>{signal(it,now).ordinal}.thenBy{it.start})
+    fun timing(e:TerraEvent,now:Long)=when(signal(e,now)) {
+        Signal.LIVE -> if(e.estimatedEnd)"STARTED · END UNCONFIRMED" else "LIVE NOW"
+        Signal.TOMORROW -> "TOMORROW"
+        Signal.EXPIRED -> "ENDED"
+        else -> "UPCOMING"
+    }
     fun geoHash(lat:Double,lon:Double):String {
         val alphabet="0123456789bcdefghjkmnpqrstuvwxyz"
         var a=-90.0;var b=90.0;var c=-180.0;var d=180.0
@@ -65,7 +86,7 @@ internal class LiveEventStore(context:Context) {
         regions.clear()
     }
     @Synchronized fun needsFetch(key:String,now:Long)=
-        now-((regions[key]?:diskRegion(key))?.time?:0L)>30L*60000L
+        now-((regions[key]?:diskRegion(key))?.time?:0L)>15L*60000L
     @Synchronized fun cached(key:String)=(regions[key]?:diskRegion(key))?.items.orEmpty().filter{EventPolicy.upcoming(it,System.currentTimeMillis())}
     fun fetch(region:String):List<TerraEvent> {
         val key=prefs.getString("key","").orEmpty()
@@ -100,8 +121,8 @@ internal class LiveEventStore(context:Context) {
             val localDate=runCatching{LocalDate.parse(st.optString("localDate"))}.getOrNull()
             val exact=runCatching{Instant.parse(st.optString("dateTime")).toEpochMilli()}.getOrNull()
             val start=exact?:if(zone!=null && localDate!=null)localDate.atStartOfDay(zone).toInstant().toEpochMilli() else continue
-            val end=runCatching{Instant.parse(dates.optJSONObject("end")?.optString("dateTime").orEmpty()).toEpochMilli()}.getOrNull()
-                ?:if(exact!=null)start+6L*3600000L else start+86400000L
+            val announcedEnd=runCatching{Instant.parse(dates.optJSONObject("end")?.optString("dateTime").orEmpty()).toEpochMilli()}.getOrNull()
+                val end=announcedEnd ?: if(exact!=null)start+6L*3600000L else start+86400000L
             val title=event.optString("name").take(150)
             if(title.isBlank())continue
             val classification=event.optJSONArray("classifications")?.optJSONObject(0)
@@ -114,7 +135,7 @@ internal class LiveEventStore(context:Context) {
                 (if(st.optString("localTime").isNotBlank())" "+st.optString("localTime").take(5) else " / Time not announced")
             val e=TerraEvent(event.optString("id"),title,EventPolicy.classify(title,segment,genre),
                 lat,lon,start,end,date,venue.optString("name"),priceLabel,event.optString("url"),
-                genre=genre.takeUnless{it.isBlank() || it.equals("Undefined",true)}?:"Not announced")
+                genre=genre.takeUnless{it.isBlank() || it.equals("Undefined",true)}?:"Not announced",zoneId=zone?.id.orEmpty(),estimatedEnd=announcedEnd==null)
             if(EventPolicy.upcoming(e,now))found.add(e)
         }
         val result=found.distinctBy{it.id}
@@ -127,6 +148,7 @@ internal class LiveEventStore(context:Context) {
                     put("lat",e.lat);put("lon",e.lon);put("start",Instant.ofEpochMilli(e.start).toString())
                     put("expires",Instant.ofEpochMilli(e.end).toString());put("dateLabel",e.dateLabel)
                     put("venue",e.venue);put("price",e.price);put("url",e.url);put("source",e.source);put("genre",e.genre)
+            put("zoneId",e.zoneId);put("estimatedEnd",e.estimatedEnd)
                 }) }
                 val catalog=JSONObject().put("schema",1).put("events",arr)
                 val saved=JSONObject().put("time",now).put("catalog",catalog.toString())

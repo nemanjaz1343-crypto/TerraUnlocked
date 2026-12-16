@@ -22,7 +22,7 @@ for city,lat,lon in cities:
             segment=cl.get("segment",{}).get("name","")
             title=e["name"]; t=(title+" "+genre).lower()
             category="EVENT_DJ" if any(x in t for x in ("dj ","electronic","techno","nightclub")) else "EVENT_CONCERT" if segment=="Music" else "EVENT_OTHER"
-            out[e["id"]]=dict(id=e["id"],title=title,category=category,lat=float(pos["latitude"]),lon=float(pos["longitude"]),start=start,expires=end,dateLabel=dates["start"].get("localDate","")+" "+dates["start"].get("localTime",""),venue=v["name"],price="Check ticket price",url=e["url"],source="Ticketmaster",genre=genre)
+            out[e["id"]]=dict(id=e["id"],title=title,category=category,lat=float(pos["latitude"]),lon=float(pos["longitude"]),start=start,expires=end,dateLabel=dates["start"].get("localDate","")+" "+dates["start"].get("localTime",""),venue=v["name"],price="Check ticket price",url=e["url"],source="Ticketmaster",genre=genre,zoneId=dates.get("timezone") or v.get("timezone") or "",estimatedEnd=not bool((dates.get("end") or {}).get("dateTime")))
         except (KeyError,ValueError,IndexError,TypeError): continue
 path=pathlib.Path("feeds/global-events.json")
 path.parent.mkdir(exist_ok=True)

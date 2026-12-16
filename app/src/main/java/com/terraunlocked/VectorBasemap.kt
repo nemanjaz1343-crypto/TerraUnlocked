@@ -33,7 +33,7 @@ import kotlin.math.log2
 import kotlin.math.pow
 
 internal enum class BasemapLabels(val title: String) {
-    PUBLIC("Basic labels"), ALL("All labels"), NONE("No labels");
+    PUBLIC("Natural features"), ALL("Places & streets"), NONE("No labels");
 
     companion object {
         fun restore(value: String?) = entries.find { it.name == value } ?: ALL
@@ -59,7 +59,6 @@ internal class VectorBasemap(
     private var night = false
     private var theme = ExpeditionThemes.current.id
     private var labels = BasemapLabels.ALL
-    private var diningVisible = true
     private var buildingOpacity = 1f
     private var footpathsVisible=true
     private var beachAccessVisible=false
@@ -75,18 +74,7 @@ internal class VectorBasemap(
         ["!=",["get","brunnel"],"tunnel"],
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
 
-    private val nativePoiFilters=HashMap<String,Expression?>()
-    private val withoutParkingAndMarkets=Expression.raw("""["!",["any",
-        ["in",["get","class"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]],
-        ["in",["get","subclass"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]],
-        ["in",["get","amenity"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]],
-        ["in",["get","shop"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]]
-    ]]""")
     private var pickedRoof:DestinationBuilding?=null
-    private val withoutDining=Expression.raw("""["!",["any",
-        ["in",["get","class"],["literal",["restaurant","fast_food","cafe","food","food_court","bar","pub","biergarten","ice_cream"]]],
-        ["in",["get","subclass"],["literal",["restaurant","fast_food","cafe","food_court","bar","pub","biergarten","ice_cream"]]]
-    ]]""".trimIndent())
     private var style: Style? = null
     private var styleRequested = false
     private var styleGeneration = 0
@@ -154,11 +142,10 @@ internal class VectorBasemap(
         }
     }
 
-    fun configure(selected:Boolean,offline:Boolean,nightMode:Boolean,labelMode:BasemapLabels,showDining:Boolean=true) {
+    fun configure(selected:Boolean,offline:Boolean,nightMode:Boolean,labelMode:BasemapLabels) {
         val requested = selected && !offline
         val wasEnabled = enabled
-        val labelsChanged = labels != labelMode || diningVisible != showDining
-        diningVisible=showDining
+        val labelsChanged = labels != labelMode
         val selectedTheme = ExpeditionThemes.current.id
         val themeChanged = theme != selectedTheme
         theme = selectedTheme
@@ -263,10 +250,6 @@ internal class VectorBasemap(
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
             addBeachAccess(loaded)
-            addPoiLabels(loaded)
-            nativePoiFilters.clear()
-            loaded.layers.filterIsInstance<SymbolLayer>().filter {it.sourceLayer=="poi"}
-                .forEach {nativePoiFilters[it.id]=it.filter}
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
@@ -426,23 +409,6 @@ internal class VectorBasemap(
 
         }
         applyBeachVisibility(style)
-    }
-
-    private fun addPoiLabels(style: Style) {
-        val publicPlaces = Expression.raw("""["any",
-            ["in",["get","class"],["literal",["hospital","school","library","toilet","toilets","drinking_water"]]],
-            ["in",["get","subclass"],["literal",["bus_station","bus_stop","community_centre","toilets","library","drinking_water"]]]
-        ]""".trimIndent())
-        val name = Expression.coalesce(Expression.get("name:en"), Expression.get("name"))
-        fun poiLayer(id: String, filter: Expression, text: Expression): SymbolLayer =
-            SymbolLayer(id, "openmaptiles").withSourceLayer("poi").withFilter(filter).withProperties(
-                textField(text),
-                textFont(arrayOf("Noto Sans Regular")),
-                textSize(11f),
-                textHaloWidth(1.25f)
-            ).apply { minZoom = 15f }
-
-        style.addLayer(poiLayer("terra-public-poi",publicPlaces,name))
     }
 
     private fun applyPalette(style: Style) {
@@ -763,19 +729,14 @@ internal class VectorBasemap(
     private fun applyLabels(style: Style) {
         style.layers.filterIsInstance<SymbolLayer>().forEach { layer ->
             val visible = when {
-                layer.sourceLayer == "transportation" -> true // One-way arrows.
+                // TERRA owns markers. Keep only geographic context from the tile style.
                 labels == BasemapLabels.NONE -> false
-                layer.id == "terra-public-poi" -> labels == BasemapLabels.PUBLIC
-                layer.sourceLayer == "poi" -> labels == BasemapLabels.ALL
-                else -> labels == BasemapLabels.ALL || layer.sourceLayer in setOf("transportation_name","place","water_name","waterway")
+                layer.sourceLayer in setOf("water_name","waterway","mountain_peak") -> true
+                layer.sourceLayer=="place" -> labels==BasemapLabels.ALL
+                else -> labels==BasemapLabels.ALL && layer.sourceLayer=="transportation_name"
             }
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
-            if(layer.sourceLayer=="poi") {
-                val original=nativePoiFilters[layer.id] ?: Expression.literal(true)
-                val filtered=Expression.all(original,withoutParkingAndMarkets)
-                layer.setFilter(if(diningVisible)filtered else Expression.all(filtered,withoutDining))
-            }
         }
     }
 }

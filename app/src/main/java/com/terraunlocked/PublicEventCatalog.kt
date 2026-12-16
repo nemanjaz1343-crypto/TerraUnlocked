@@ -20,11 +20,12 @@ internal class PublicEventCatalog(private val context:Context) {
     @Volatile private var globalItems=runCatching{parse(prefs.getString("global_catalog","").orEmpty())}.getOrDefault(emptyList())
     fun current(now:Long=System.currentTimeMillis())=(items+globalItems).filter{EventPolicy.upcoming(it,now)}
     fun needsRefresh(now:Long)=revision(prefs.getString("catalog","").orEmpty())<bundledRevision ||
-        now-prefs.getLong("checked",0L)>30L*60000L
+        now-prefs.getLong("checked",0L)>15L*60000L
     fun requestRefresh(){prefs.edit().remove("checked").apply()}
     fun refresh():List<TerraEvent> {
         val conn=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/app/src/main/assets/dubai-events.json").openConnection() as HttpURLConnection
         val raw=try{
+            conn.useCaches=false
             conn.connectTimeout=6000;conn.readTimeout=10000
             if(conn.responseCode!=200)throw java.io.IOException("Event feed HTTP "+conn.responseCode)
             conn.inputStream.bufferedReader().use{it.readText()}
@@ -43,7 +44,7 @@ internal class PublicEventCatalog(private val context:Context) {
         }
         runCatching {
             val global=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/feeds/global-events.json").openConnection() as HttpURLConnection
-            val body=try { global.connectTimeout=6000;global.readTimeout=10000; if(global.responseCode!=200)throw java.io.IOException("Global feed unavailable");global.inputStream.bufferedReader().use{it.readText()} } finally {global.disconnect()}
+            val body=try { global.useCaches=false;global.connectTimeout=6000;global.readTimeout=10000; if(global.responseCode!=200)throw java.io.IOException("Global feed unavailable");global.inputStream.bufferedReader().use{it.readText()} } finally {global.disconnect()}
             globalItems=parse(body)
             prefs.edit().putString("global_catalog",body).apply()
         }
@@ -58,7 +59,11 @@ internal class PublicEventCatalog(private val context:Context) {
             return (0 until arr.length().coerceAtMost(2000)).mapNotNull{i->
                 val j=arr.optJSONObject(i)?:return@mapNotNull null
                 runCatching{
-                    val start=OffsetDateTime.parse(j.getString("start")).toInstant().toEpochMilli()
+                    val parsedStart=OffsetDateTime.parse(j.getString("start"))
+                    val start=parsedStart.toInstant().toEpochMilli()
+                    val zone=j.optString("zoneId").ifBlank{
+                        if(parsedStart.offset.totalSeconds!=0)parsedStart.offset.id else java.time.ZoneId.systemDefault().id
+                    }
                     val end=OffsetDateTime.parse(j.getString("expires")).toInstant().toEpochMilli()
                     val lat=j.getDouble("lat");val lon=j.getDouble("lon")
                     val category=j.getString("category")
@@ -67,7 +72,7 @@ internal class PublicEventCatalog(private val context:Context) {
                         category in EventPolicy.categories && url.startsWith("https://"))
                     TerraEvent(j.getString("id"),j.getString("title"),category,lat,lon,start,end,
                         j.getString("dateLabel"),j.getString("venue"),j.getString("price"),url,j.getString("source"),
-                        j.optString("genre","Not announced"))
+                        j.optString("genre","Not announced"),zone,j.optBoolean("estimatedEnd",false))
                 }.getOrNull()
             }.distinctBy{it.id}
         }

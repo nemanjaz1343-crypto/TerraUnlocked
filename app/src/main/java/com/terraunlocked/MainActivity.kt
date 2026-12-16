@@ -115,7 +115,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var overlayFiltersPopup:PopupWindow?=null
     private val layerFilters=mutableMapOf<String,Boolean>()
     private var tacticalGrid:TacticalGridView?=null
-    private val objectiveLayerCategories=setOf("NATURE","HERITAGE","ARCH","ART","SPORT","SAVED")+FoodPricePolicy.categories
+    private val objectiveLayerCategories=setOf("NATURE","HERITAGE","ARCH","ART","SPORT","SAVED")
     private var discoveryProfile=DiscoveryPreferences.Profile()
     private fun setProfileEnabled(enabled:Boolean) {
         discoveryProfile=discoveryProfile.copy(enabled=enabled)
@@ -340,13 +340,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var globalObjectiveLoading=false
     private var globalRequestAt=0L
     private var globalRetryAfter=0L
-    private var foodRetryAfter=0L
     private var mapResumed=false
     private var reportWorldRefresh=false
-    private val foodWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
-    private var foodLoading=false
-    private var foodRequestAt=0L
-    private var forceFoodScan=false
     private val eventStore by lazy{LiveEventStore(applicationContext)}
     private val publicEvents by lazy{PublicEventCatalog(applicationContext)}
     private var liveEventPlaces:List<TerraEvent> = emptyList()
@@ -357,6 +352,20 @@ class MainActivity : Activity(), SensorEventListener {
     private var eventsLoading=false
     private var eventRetryAfter=0L
     private var eventPlaces:List<TerraEvent> = emptyList()
+    private var forceEventRefresh=false
+    private val eventClock=object:Runnable {
+        override fun run(){
+            if(!mapResumed || isDestroyed || isFinishing)return
+            val now=System.currentTimeMillis()
+            eventPlaces=eventPlaces.filter{EventPolicy.upcoming(it,now)}
+            buildingHologram?.invalidate()
+            map.invalidate()
+            if(!offline && !eventsLoading && (publicEvents.needsRefresh(now) ||
+                eventStore.configured() && eventStore.needsFetch(EventPolicy.geoHash(map.mapCenter.latitude,map.mapCenter.longitude),now)))
+                scheduleEventRefresh(0L)
+            handler.postDelayed(this,60000L-now%60000L+30L)
+        }
+    }
     private var eventRefreshQueued=false
     private val eventRefreshTask=Runnable{eventRefreshQueued=false;refreshEvents()}
     private fun scheduleEventRefresh(delay:Long=800L) {
@@ -373,15 +382,17 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun refreshEvents() {
         updateEventPlaces()
-        if(map.zoomLevelDouble<10.0 || EventPolicy.categories.none{layerVisible(it)})return
+        if(!mapResumed || EventPolicy.categories.none{layerVisible(it)})return
         val center=map.mapCenter
         val now=System.currentTimeMillis()
         val region=EventPolicy.geoHash(center.latitude,center.longitude)
         liveEventPlaces=if(eventStore.configured())eventStore.cached(region) else emptyList()
         updateEventPlaces()
         if(offline || eventsLoading)return
-        val fetchPublic=now>=publicEventRetryAt && publicEvents.needsRefresh(now)
-        val fetchLive=eventStore.configured() && now>=eventRetryAfter && eventStore.needsFetch(region,now)
+        val force=forceEventRefresh
+        forceEventRefresh=false
+        val fetchPublic=force || now>=publicEventRetryAt && publicEvents.needsRefresh(now)
+        val fetchLive=eventStore.configured() && (force || now>=eventRetryAfter && eventStore.needsFetch(region,now))
         if(!fetchPublic && !fetchLive) {
             liveEventPlaces=if(eventStore.configured())eventStore.cached(region) else emptyList()
             updateEventPlaces()
@@ -402,7 +413,7 @@ class MainActivity : Activity(), SensorEventListener {
                 } else if(liveResult?.isFailure==true)eventRetryAfter=System.currentTimeMillis()+120000L
                 updateEventPlaces()
                 val current=map.mapCenter
-                if(EventPolicy.geoHash(current.latitude,current.longitude)!=region)scheduleEventRefresh()
+                if(mapResumed && (forceEventRefresh || EventPolicy.geoHash(current.latitude,current.longitude)!=region))scheduleEventRefresh()
             }
         }
     }
@@ -435,8 +446,7 @@ class MainActivity : Activity(), SensorEventListener {
             .setNegativeButton("CANCEL",null).show()
     }
     private fun showEventSelection(point:GeoPoint,items:List<TerraEvent>) {
-        val event=items.filter {EventPolicy.upcoming(it,System.currentTimeMillis())}
-            .minByOrNull {it.start} ?: return
+        val event=EventPolicy.ordered(items,System.currentTimeMillis()).firstOrNull() ?: return
         val marker=ReconObjective("event_"+event.id,event.title,event.category,
             point.latitude,point.longitude,event.genre,event.url)
         if(hologramSelection?.id==marker.id && hologramCard!=null) {
@@ -445,7 +455,7 @@ class MainActivity : Activity(), SensorEventListener {
             showEventDetails(items,anchor=point)
             return
         }
-        showCompactObjective(marker,EventPolicy.label(event.category)+"  ·  "+event.dateLabel) {
+        showCompactObjective(marker,EventPolicy.timing(event,System.currentTimeMillis())+"  ·  "+event.dateLabel) {
             closeHologramCard()
             focusMapOn(point)
             showEventDetails(items,anchor=point)
@@ -454,7 +464,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showEventDetails(items:List<TerraEvent>,index:Int=0,anchor:GeoPoint?=null) {
-        val active=items.filter{EventPolicy.upcoming(it,System.currentTimeMillis())}.sortedBy{it.start}
+        val active=EventPolicy.ordered(items,System.currentTimeMillis())
         if(active.isEmpty())return
         val selected=index.coerceIn(0,active.lastIndex)
         val e=active[selected]
@@ -468,7 +478,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(14),dp(12),dp(14),dp(12))
             background=tacticalPanel()
         }
-        body.addView(label(EventPolicy.label(e.category)+" / NEXT 7 DAYS",10,sage))
+        body.addView(label(EventPolicy.label(e.category)+" / "+EventPolicy.timing(e,System.currentTimeMillis()),10,sage))
         body.addView(label(e.title,16,sand).apply{
             setTypeface(Typeface.DEFAULT,Typeface.BOLD)
             maxLines=3
@@ -566,11 +576,20 @@ class MainActivity : Activity(), SensorEventListener {
 
     /** Only displayed goals should be used in draw; saved Journey metadata
      * must remain resolvable across regions, zoom bands and offline relaunch. */
-    private fun allObjectives():List<ReconObjective> =
-        (ReconObjectives.all + HotelBeachCatalog.objectives + objectiveStore.customPlaces() +
-            regionalObjectives + DubaiDiningSeed.nearby(map.mapCenter.latitude,map.mapCenter.longitude,map.zoomLevelDouble) +
-            globalObjectiveStore.savedObjectives()
-                .filter{it.id in journeyStore.ids() || it.id==objectiveStore.active}).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
+    private val explorationSeeds by lazy { ReconObjectives.all.filter(ExplorationFocus::suggest) }
+    // Previous releases allowed service pins. Preserve explicit routes, visits and selections.
+    private val previousPlaces by lazy {
+        (ReconObjectives.all + HotelBeachCatalog.objectives + DubaiDiningSeed.all)
+            .filterNot(ExplorationFocus::suggest).associateBy{it.id}
+    }
+    private fun allObjectives():List<ReconObjective> {
+        val chosen=journeyStore.ids().toMutableSet()
+        objectiveStore.active?.let{chosen.add(it)}
+        val retained=chosen.mapNotNull{previousPlaces[it]}
+        return (explorationSeeds + retained + objectiveStore.customPlaces() + regionalObjectives +
+            globalObjectiveStore.savedObjectives().filter{it.id in chosen})
+            .filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
+    }
 
     private fun visibleJournalNotes():List<FieldNote> {
         val source=(if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!})
@@ -587,7 +606,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun knownObjectives():List<ReconObjective> =
         (allObjectives()+globalObjectiveStore.savedObjectives()+
-            GlobalWorldLandmarks.all).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
+            previousPlaces.values+GlobalWorldLandmarks.all).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
 
     private fun scheduleGlobalObjectiveRefresh(delayMs:Long=440L) {
         handler.removeCallbacks(globalRefreshTask)
@@ -600,10 +619,10 @@ class MainActivity : Activity(), SensorEventListener {
         val lon=map.mapCenter.longitude
         val zoom=map.zoomLevelDouble
         val previous=regionalObjectives
-        val legacy=ReconObjectives.all+HotelBeachCatalog.objectives+objectiveStore.customPlaces()
+        val legacy=explorationSeeds+objectiveStore.customPlaces()
         regionalObjectives=GlobalObjectivePolicy.distinct(
             legacy,globalObjectiveStore.nearby(lat,lon,zoom)+
-                globalObjectiveStore.savedForZoom(zoom))
+                globalObjectiveStore.savedForZoom(zoom).filter(ExplorationFocus::suggest))
         if(regionalObjectives!=previous) {
             map.invalidate()
             refreshOpenObjectives?.invoke()
@@ -632,48 +651,6 @@ class MainActivity : Activity(), SensorEventListener {
         val now=System.currentTimeMillis()
         val landmarkTarget=candidates.firstOrNull{
             now>=globalRetryAfter && globalObjectiveStore.needsFetch(it.first,it.second,zoom,now)
-        }
-        val foodZoom=16.0
-        val foodTarget=if(MapMarkerPolicy.foodVisible(zoom) &&
-            now>=foodRetryAfter && FoodPricePolicy.categories.any{layerVisible(it)} &&
-            (!discoveryProfile.enabled || discoveryProfile.interests.isEmpty() ||
-                "FOOD" in discoveryProfile.interests)) {
-            GlobalObjectivePolicy.viewportCells(
-                corners.minOf{it.latitude},corners.minOf{lonNearCamera(it.longitude)},
-                corners.maxOf{it.latitude},corners.maxOf{lonNearCamera(it.longitude)},
-                lat,lon,foodZoom).firstOrNull{
-                    forceFoodScan || globalObjectiveStore.needsFetch(it.first,it.second,foodZoom,now,true)
-                }
-        } else null
-        if(foodTarget!=null && !foodLoading) {
-            if(now-foodRequestAt>=9000L) {
-                foodRequestAt=now
-                foodLoading=true
-                val requested=forceFoodScan
-                forceFoodScan=false
-                foodWorker.execute{
-                    val result=runCatching{
-                        val found=globalObjectiveStore.fetchCell(foodTarget.first,foodTarget.second,foodZoom,true)
-                        globalObjectiveStore.put(foodTarget.first,foodTarget.second,foodZoom,found,true)
-                        found.size
-                    }
-                    handler.post{
-                        foodLoading=false
-                        if(isFinishing || isDestroyed)return@post
-                        if(result.isSuccess) {
-                            foodRetryAfter=0L
-                            if(requested && mapResumed && !tracking && status.text.startsWith("FOOD / SCANNING"))
-                                status.text="FOOD / "+result.getOrThrow()+" PLACES LOADED"
-                            scheduleGlobalObjectiveRefresh(350L)
-                        } else {
-                            foodRetryAfter=System.currentTimeMillis()+120000L
-                            if(requested && mapResumed && !tracking && status.text.startsWith("FOOD / SCANNING"))
-                                status.text="FOOD / SOURCE UNAVAILABLE / RETRY"
-                            scheduleGlobalObjectiveRefresh(120000L)
-                        }
-                    }
-                }
-            } else scheduleGlobalObjectiveRefresh(9000L-(now-foodRequestAt))
         }
         if(globalObjectiveLoading)return
         val target=landmarkTarget?:run {
@@ -713,9 +690,6 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun layerVisible(category:String):Boolean=when {
-        category=="DINING" || FoodPricePolicy.isFood(category) -> layerFilters["DINING"]!=false
-        category=="TAXI" -> taxiStandsEnabled
-        category=="MALLS" -> layerFilters["MALLS"]!=false
         category=="JOURNAL" -> ::fogOverlay.isInitialized && fogOverlay.showCheckpoints
         else -> layerFilters[category]!=false
     }
@@ -730,38 +704,17 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun setLayerVisible(category:String,show:Boolean) {
         when(category) {
-            "TAXI" -> {
-                taxiStandsEnabled=show
-                getSharedPreferences("terra_taxi_settings",Context.MODE_PRIVATE)
-                    .edit().putBoolean("enabled",show).apply()
-                if(show)scheduleTaxiStandsRefresh()
-            }
             "JOURNAL" -> fogOverlay.showCheckpoints=show
-            "MALLS" -> {
-                layerFilters["MALLS"]=show
-                getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE)
-                    .edit().putBoolean("MALLS",show).apply()
-                if(show)scheduleMallRefresh()
-                else handler.removeCallbacks(mallRefreshTask)
-            }
-            "DINING" -> {
-                layerFilters["DINING"]=show
-                getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE)
-                    .edit().putBoolean("DINING",show).apply()
-                if(!show && hologramSelection?.let {FoodPricePolicy.isFood(it.category)}==true)
-                    closeHologramCard(false)
-                updateVectorBasemap()
-            }
             else -> {
                 layerFilters[category]=show
                 getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE)
-                    .edit().putBoolean(category,show).apply()
+                    .edit().putBoolean(if(category=="METRO") "explore_metro" else category,show).apply()
             }
         }
         refresh()
         if(category=="FOOTPATHS" || category=="BEACH_ACCESS")updateVectorBasemap()
         if(category=="GRID")tacticalGrid?.visibility=if(show)View.VISIBLE else View.GONE
-        if(category=="DINING" && show)scheduleGlobalObjectiveRefresh(0L)
+        if(category=="METRO" && show && metroStations.isEmpty() && !offline)refreshMetro()
         if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
     }
 
@@ -805,17 +758,13 @@ class MainActivity : Activity(), SensorEventListener {
                 "SPORT" to "SPORT",
                 "SAVED" to "◆  SAVED",
                 "OTHER" to "◇  OTHER"),
-            "DINING" to listOf("DINING" to "RESTAURANTS"),
             "EVENTS / UPCOMING" to listOf(
                 "EVENT_DJ" to "DJ / NIGHTLIFE",
                 "EVENT_CONCERT" to "CONCERTS",
                 "EVENT_OTHER" to "OTHER EVENTS"),
-            "PLACES" to listOf(
-                "MALLS" to "▤  MALLS (${malls.size})",
-                "BEACH_ACCESS" to "BEACH ACCESS"),
-            "TRANSPORT" to listOf(
+            "ORIENTATION" to listOf(
                 "METRO" to "Ⓜ  METRO",
-                "TAXI" to "▣  TAXI (${taxiStands.size})"),
+                "BEACH_ACCESS" to "BEACH ACCESS"),
             "TRAILS" to listOf(
                 "FOOTPATHS" to "Dotted paths", "ESTIMATES" to "⌁  PATH ESTIMATES"),
             "PERSONAL" to listOf(
@@ -877,24 +826,6 @@ class MainActivity : Activity(), SensorEventListener {
         quickAction("SHOW ALL",true)
         quickAction("HIDE ALL",false)
         panel.addView(controls)
-        panel.addView(action("SCAN RESTAURANTS HERE").apply{
-            applyExpeditionStyle(this)
-            setOnClickListener{
-                overlayFiltersPopup?.dismiss()
-                if(discoveryProfile.enabled && discoveryProfile.interests.isNotEmpty() &&
-                    "FOOD" !in discoveryProfile.interests) {
-                    discoveryProfile=discoveryProfile.copy(interests=discoveryProfile.interests+"FOOD")
-                    DiscoveryPreferences.save(this@MainActivity,discoveryProfile)
-                }
-                setLayerVisible("DINING",true)
-                if(map.zoomLevelDouble<15.5)map.controller.setZoom(16.0)
-                foodRetryAfter=0L
-                foodRequestAt=0L
-                forceFoodScan=true
-                scheduleGlobalObjectiveRefresh(0L)
-                status.text="FOOD / SCANNING VISIBLE AREA"
-            }
-        },LinearLayout.LayoutParams(-1,dp(40)))
         panel.addView(action(if(eventStore.configured())"EVENT SOURCE / CONNECTED" else "EVENT SOURCES / DUBAI").apply{
             applyExpeditionStyle(this)
             setOnClickListener{overlayFiltersPopup?.dismiss();showEventSource()}
@@ -922,7 +853,6 @@ class MainActivity : Activity(), SensorEventListener {
             setOnClickListener {
                 overlayFiltersPopup?.dismiss()
                 globalRetryAfter=0L
-                foodRetryAfter=0L
                 globalRequestAt=0L
                 reportWorldRefresh=true
                 scheduleGlobalObjectiveRefresh(0L)
@@ -930,31 +860,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
         },LinearLayout.LayoutParams(-1,dp(42)).apply {
             setMargins(dp(2),dp(4),dp(2),0)
-        })
-        panel.addView(action("⌕  SCAN MALLS IN THIS AREA").apply {
-            applyExpeditionStyle(this)
-            textSize=11f
-            setOnClickListener {
-                overlayFiltersPopup?.dismiss()
-                setLayerVisible("MALLS",true)
-                maybeRefreshMalls(force=true)
-            }
-        },LinearLayout.LayoutParams(-1,dp(42)).apply {
-            setMargins(dp(2),dp(4),dp(2),0)
-        })
-        panel.addView(action("⌕  SCAN TAXI STANDS IN THIS AREA").apply{
-            applyExpeditionStyle(this)
-            textSize=11f
-            setOnClickListener {
-                overlayFiltersPopup?.dismiss()
-                setLayerVisible("TAXI",true)
-                maybeRefreshTaxiStands(force=true)
-            }
-        },LinearLayout.LayoutParams(-1,dp(42)).apply{
-            setMargins(dp(2),dp(4),dp(2),0)
-        })
-        panel.addView(label("Malls and taxi ranks use OpenStreetMap; smaller centres may be missing.",9,sage).apply{
-            gravity=Gravity.CENTER
         })
         panel.addView(label("Visibility only / your data stays saved",9,sage).apply{
             gravity=Gravity.CENTER
@@ -1347,17 +1252,6 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var journeyStore:JourneyStore
     private val terms get()=ExpeditionWording
     private val metroStations=mutableListOf<TransitStation>()
-    private val taxiStandStore by lazy { TaxiStandStore(this) }
-    private val taxiStands=mutableListOf<TaxiStand>()
-    private var taxiStandsEnabled=true
-    private val mallStore by lazy {MallStore(this)}
-    private val malls=mutableListOf<MallPlace>()
-    private var mallLoading=false
-    private var lastMallAttempt=0L
-    private val mallRefreshTask=Runnable{maybeRefreshMalls()}
-    private var taxiStandLoading=false
-    private var lastTaxiStandAttempt=0L
-    private val taxiRefreshTask=Runnable { maybeRefreshTaxiStands() }
     private var stationLoading=false
     private var objectivesPopup:PopupWindow?=null
     // Refresh the visible missions list when a new international OSM cell
@@ -1577,15 +1471,11 @@ class MainActivity : Activity(), SensorEventListener {
         objectiveStore.restorePublicDestinations()
         journeyStore=JourneyStore(this)
         metroStations.addAll(TransitStations(this).load())
-        taxiStandsEnabled=getSharedPreferences("terra_taxi_settings",Context.MODE_PRIVATE)
-            .getBoolean("enabled",true)
-        taxiStands.addAll(taxiStandStore.load())
-        malls.addAll(mallStore.load().filter{GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)})
         objectiveStore.enabled=true
         getSharedPreferences("terra_layer_filters",Context.MODE_PRIVATE).let {prefs->
-            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","METRO","MALLS","ANCHORS","ESTIMATES","FOOTPATHS","GRID","BEACH_ACCESS"))
+            (objectiveLayerCategories+EventPolicy.categories+setOf("OTHER","ANCHORS","ESTIMATES","FOOTPATHS","GRID","BEACH_ACCESS"))
                 .forEach{layerFilters[it]=prefs.getBoolean(it,true)}
-            layerFilters["DINING"]=prefs.getBoolean("DINING",prefs.getBoolean("FOOD_PREMIUM",true))
+            layerFilters["METRO"]=prefs.getBoolean("explore_metro",false)
         }
         notes.addAll(fieldNotes.load())
         pathStore = PathStore(this)
@@ -2380,96 +2270,12 @@ class MainActivity : Activity(), SensorEventListener {
                 return true
             }
         })
-        // OpenStreetMap shopping destinations: landmark malls appear at
-        // city scale, mapped community centres become visible when zoomed in.
-        // Only cached POIs are drawn; no network or geometry work per frame.
-        map.overlays.add(object:Overlay() {
-            private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
-            override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
-                if(shadow || !layerVisible("MALLS"))return
-                val visible=visibleMalls(mapView)
-                val density=resources.displayMetrics.density
-                for(mall in visible) {
-                    val at=mapView.projection.toPixels(
-                        GeoPoint(mall.latitude,mall.longitude),Point())
-                    val x=at.x.toFloat()
-                    val y=at.y.toFloat()
-                    val featured=MallCatalog.featured(mall.name)
-                    val size=(if(featured)17f else 14f)*density
-                    val border=if(featured)3f*density else 2.4f*density
-                    val fill=MapMarkerPolicy.passive(ExpeditionThemes.current.dark,.72f)
-                    val outline=MapMarkerPolicy.passive(if(featured)ExpeditionThemes.current.gold
-                        else ExpeditionThemes.current.light,.82f)
-                    // Diamond marker, high contrast on both bright map tiles
-                    // and dark fog. Full fill prevents icons disappearing
-                    // against satellite imagery.
-                    // Rotate a rounded square instead of a hard diamond.
-                    // Rounded corners stay crisp with cheap GPU geometry.
-                    val half=size*.70710678f
-                    canvas.save()
-                    canvas.rotate(45f,x,y)
-                    val rect=android.graphics.RectF(x-half,y-half,x+half,y+half)
-                    ink.style=Paint.Style.FILL
-                    ink.color=fill
-                    canvas.drawRoundRect(rect,4f*density,4f*density,ink)
-                    ink.style=Paint.Style.STROKE
-                    ink.strokeWidth=border*.72f
-                    ink.strokeJoin=Paint.Join.ROUND
-                    ink.color=outline
-                    canvas.drawRoundRect(rect,4f*density,4f*density,ink)
-                    canvas.restore()
-                    // Soft, rounded central facet retains mall distinctiveness.
-                    ink.style=Paint.Style.FILL
-                    ink.color=outline
-                    val facet=size*.23f
-                    canvas.drawRoundRect(x-facet,y-facet,x+facet,y+facet,
-                        facet*.48f,facet*.48f,ink)
-
-                    // Names appear earlier at mid-range zoom. Avoid labels
-                    // at country/city zoom where they would overlap.
-                    if(mapView.zoomLevelDouble>=14.4 ||
-                        (featured && mapView.zoomLevelDouble>=13.4)) {
-                        val title=mall.name.take(27)
-                        ink.style=Paint.Style.FILL
-                        ink.textSize=10f*density
-                        ink.typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
-                        ink.textAlign=Paint.Align.CENTER
-                        val half=ink.measureText(title)/2f+6f*density
-                        ink.color=MapMarkerPolicy.passive(ExpeditionThemes.current.dark,.72f)
-                        canvas.drawRoundRect(x-half,y+size+4f*density,
-                            x+half,y+size+20f*density,
-                            4f*density,4f*density,ink)
-                        ink.color=MapMarkerPolicy.passive(ExpeditionThemes.current.light,.82f)
-                        canvas.drawText(title,x,y+size+15f*density,ink)
-                    }
-                }
-            }
-            override fun onSingleTapConfirmed(e:MotionEvent,mapView:MapView):Boolean {
-                if(mode!="VIEW" || !layerVisible("MALLS"))return false
-                val hit=visibleMalls(mapView).minByOrNull {mall->
-                    val at=mapView.projection.toPixels(
-                        GeoPoint(mall.latitude,mall.longitude),Point())
-                    kotlin.math.hypot((at.x-e.x).toDouble(),(at.y-e.y).toDouble())
-                } ?:return false
-                val at=mapView.projection.toPixels(
-                    GeoPoint(hit.latitude,hit.longitude),Point())
-                if(kotlin.math.hypot((at.x-e.x).toDouble(),(at.y-e.y).toDouble())>dp(38))
-                    return false
-                if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
-                else showMallPlace(hit)
-                return true
-            }
-        })
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
-                val showTaxi=taxiStandsEnabled && mapView.zoomLevelDouble>=14.8
                 val showAnchors=layerVisible("ANCHORS")
-                if(!showTaxi && !showAnchors)return
+                if(!showAnchors)return
                 map.drawInViewport(canvas) {
-                    if(showTaxi)taxiStands.forEach {
-                        drawUprightMarker(canvas,it.latitude,it.longitude,"TAXI")
-                    }
                     if(showAnchors) {
                         val prefs=getSharedPreferences("terra_anchors_v1",Context.MODE_PRIVATE)
                         for(name in listOf("HOME","OFFICE")) {
@@ -2493,13 +2299,7 @@ class MainActivity : Activity(), SensorEventListener {
                         return true
                     }
                 }
-                if(!taxiStandsEnabled || mapView.zoomLevelDouble<14.8)return false
-                val hit=taxiStands.firstOrNull {
-                    hitUprightMarker(screen,it.latitude,it.longitude)
-                } ?: return false
-                if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
-                else showTaxiStand(hit)
-                return true
+                return false
             }
         })
         // Relocation gesture has priority over map pan, markers and radial tools.
@@ -3080,7 +2880,7 @@ class MainActivity : Activity(), SensorEventListener {
         root.addView(accessibleBottom,LinearLayout.LayoutParams(-1,dp(48)))
         updateMapChrome()
         setContentView(root)
-        if(metroStations.isEmpty())handler.post{refreshMetro()}
+        if(layerVisible("METRO") && metroStations.isEmpty() && !offline)handler.post{refreshMetro()}
         handler.postDelayed({maybeRecoverPaths()},12000L)
         trackButton.setOnClickListener {
             val tappedAt=android.os.SystemClock.elapsedRealtime()
@@ -3151,8 +2951,6 @@ class MainActivity : Activity(), SensorEventListener {
                 // Dragging the map must not rebuild a blurred discovery mask
                 // or queue one bubble calculation per scroll event.
                 fogOverlay.onMapPanned()
-                scheduleTaxiStandsRefresh()
-                scheduleMallRefresh()
                 scheduleGlobalObjectiveRefresh()
                 scheduleEventRefresh()
                 return false
@@ -3161,8 +2959,6 @@ class MainActivity : Activity(), SensorEventListener {
                 val zoom=map.zoomLevelDouble
                 fogOverlay.onMapZoomed(zoom,previousZoom)
                 previousZoom=zoom
-                scheduleTaxiStandsRefresh()
-                scheduleMallRefresh()
                 scheduleGlobalObjectiveRefresh()
                 scheduleEventRefresh()
                 return false
@@ -3904,7 +3700,7 @@ class MainActivity : Activity(), SensorEventListener {
             else -> query.trim()
         }
         if(name.isBlank())return emptyList()
-        return knownObjectives().asSequence().filter {it.name.contains(name,true)}
+        return knownObjectives().asSequence().filter { !objectiveStore.isHidden(it.id) && it.name.contains(name,true) && ExplorationFocus.suggest(it) }
             .sortedWith(compareByDescending<ReconObjective> {it.name.equals(name,true)}
                 .thenBy {it.name.length})
             .take(5).map {MapPlaceSuggestion(it.name,FoodPricePolicy.label(it.category),
@@ -3931,7 +3727,7 @@ class MainActivity : Activity(), SensorEventListener {
         val lon=pos?.longitude ?: map.mapCenter.longitude
         val url="https://photon.komoot.io/api/?q="+
             java.net.URLEncoder.encode(query,"UTF-8")+
-            "&limit=5&lang=en&lat="+lat+"&lon="+lon
+            "&limit=12&lang=en&lat="+lat+"&lon="+lon
         val conn=(java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout=8000
             readTimeout=8000
@@ -3958,6 +3754,7 @@ class MainActivity : Activity(), SensorEventListener {
                     .filter{it.isNotBlank()}.distinct().joinToString(", ")
                 val tag=p.optString("osm_value")
                 val key=p.optString("osm_key")
+                if(!ExplorationFocus.searchable(key,tag,name))return@mapNotNull null
                 val type=when(p.optString("osm_type")) {
                     "N" -> "node"
                     "W" -> "way"
@@ -3965,8 +3762,10 @@ class MainActivity : Activity(), SensorEventListener {
                     else -> null
                 }
                 val osmId=p.optLong("osm_id")
-                val category=FoodPricePolicy.category(mapOf(key to tag)) ?: when {
-                    tag in setOf("park","garden","nature_reserve","beach","water","reservoir") -> "NATURE"
+                val category=when {
+                    tag in setOf("museum","gallery","theatre","arts_centre","artwork","cinema")->"ART"
+                    tag in setOf("aquarium","zoo","viewpoint","park","garden","nature_reserve","beach","peak","waterfall","water","reservoir","camp_site")->"NATURE"
+                    key=="historic"->"HERITAGE"
                     key=="building" || tag=="tower" -> "ARCH"
                     else -> "POI"
                 }
@@ -3976,7 +3775,7 @@ class MainActivity : Activity(), SensorEventListener {
                         "https://www.openstreetmap.org/"+type+"/"+osmId)
                 else null
                 MapPlaceSuggestion(name,address,y,x,objective)
-            }.distinctBy{Triple(it.title,it.lat,it.lon)}
+            }.distinctBy{Triple(it.title,it.lat,it.lon)}.take(5)
         } finally {conn.disconnect()}
     }
 
@@ -4492,6 +4291,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
             val candidates=if(query.isNotBlank())knownObjectives() else nearby
             val visible=candidates.filterNot {objectiveStore.isHidden(it.id)}
+                .filter{it.id==objectiveStore.active || it.id in journeyStore.ids() || ExplorationFocus.suggest(it)}
                 .filter{query.isNotBlank() || profileVisible(it)}
                 .filter {it.name.contains(query,true)||it.category.contains(query,true)||
                     FoodPricePolicy.label(it.category).contains(query,true)||
@@ -5017,11 +4817,12 @@ class MainActivity : Activity(), SensorEventListener {
         right.addView(activityBlock)
         fun renderActivities(scan:PlaceActivities.Scan?,state:String) {
             activityBlock.removeAllViews()
-            activityBlock.addView(label("ACTIVITIES & FACILITIES",10,palette.accent).apply {setPadding(0,dp(4),0,dp(4))})
+            activityBlock.addView(label("EXPERIENCES",10,palette.accent).apply {setPadding(0,dp(4),0,dp(4))})
             fun addSection(title:String,ids:Set<String>) {
-                if(ids.isEmpty())return
+                val experiences=ids.intersect(ExplorationFocus.activities)
+                if(experiences.isEmpty())return
                 activityBlock.addView(label(title,10,palette.muted).apply {setPadding(0,dp(5),0,dp(4))})
-                for(item in PlaceActivities.items(ids)) {
+                for(item in PlaceActivities.items(experiences)) {
                     val line=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
                     line.addView(label(item.glyph,15,palette.accent).apply {gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(24),dp(26)))
                     line.addView(label(item.title,11,palette.light),LinearLayout.LayoutParams(0,-2,1f))
@@ -5031,7 +4832,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
             addSection("AT THIS PLACE / MAPPED",o.amenities)
             addSection(if(scan?.inside==true)"WITHIN MAPPED AREA" else "NEARBY / WITHIN 150 M",scan?.items.orEmpty()-o.amenities)
-            if(state.isNotBlank())activityBlock.addView(label(state,10,palette.muted))
+            activityBlock.visibility=if(activityBlock.childCount>1)View.VISIBLE else View.GONE
         }
         val cachedActivity=activityCache[o.id]?.takeIf{System.currentTimeMillis()-it.first<3600000L}
         if(cachedActivity!=null)renderActivities(cachedActivity.second,
@@ -6076,335 +5877,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }.start()
     }
-    /**
-     * Mall pin visibility is zoom aware: distinct landmarks at city level,
-     * all mapped centres on neighborhood scale, de-cluttered by screen space.
-     * No approximation of customer traffic or mall popularity is made.
-     */
-    private fun visibleMalls(mapView:MapView):List<MallPlace> {
-        if(!layerVisible("MALLS") || mapView.zoomLevelDouble<10.8)return emptyList()
-        val all=if(mapView.zoomLevelDouble<12.8)
-            malls.filter{MallCatalog.featured(it.name)} else malls
-        val occupied=ArrayList<Pair<Float,Float>>()
-        val visible=ArrayList<MallPlace>()
-        for(mall in all.sortedWith(
-            compareByDescending<MallPlace>{MallCatalog.featured(it.name)}
-                .thenBy{it.name}
-        )) {
-            val pt=mapView.projection.toPixels(
-                GeoPoint(mall.latitude,mall.longitude),Point())
-            val x=pt.x.toFloat()
-            val y=pt.y.toFloat()
-            if(x<0f||y<0f||x>mapView.width||y>mapView.height)continue
-            val minGap=if(mapView.zoomLevelDouble<14.5)dp(24)
-                else dp(18)
-            if(occupied.any{
-                kotlin.math.hypot((it.first-x).toDouble(),
-                    (it.second-y).toDouble())<minGap
-            })continue
-            visible.add(mall)
-            occupied.add(x to y)
-        }
-        return visible
-    }
-
-    private fun scheduleMallRefresh() {
-        handler.removeCallbacks(mallRefreshTask)
-        if(layerVisible("MALLS"))handler.postDelayed(mallRefreshTask,2300L)
-    }
-
-    private fun maybeRefreshMalls(force:Boolean=false) {
-        if(!::map.isInitialized||mallLoading)return
-        if(!layerVisible("MALLS")) {
-            if(force)status.text="MALLS / ENABLE THE LAYER FIRST"
-            return
-        }
-        if(offline) {
-            if(force)status.text="MALLS / OFFLINE / USING CACHED PLACES"
-            return
-        }
-        if(map.zoomLevelDouble<11.2 && !force)return
-        val now=System.currentTimeMillis()
-        // Never hammer public OSM services during map drags or repeated scans.
-        if(now-lastMallAttempt<(if(force)20000L else 180000L)) {
-            if(force)status.text="MALLS / NEXT SCAN AVAILABLE SHORTLY"
-            return
-        }
-        val center=GeoPoint(map.mapCenter.latitude,map.mapCenter.longitude)
-        val previous=mallStore.cachedCenter()
-        val recent=now-mallStore.lastFetchedAt()<8L*60L*60L*1000L
-        if(!force && previous!=null && recent) {
-            val distance=FloatArray(1)
-            android.location.Location.distanceBetween(
-                previous.latitude,previous.longitude,
-                center.latitude,center.longitude,distance)
-            if(distance[0]<4800f)return
-        }
-        mallLoading=true
-        lastMallAttempt=now
-        if(force)status.text="MALLS / SCANNING OPENSTREETMAP..."
-        Thread {
-            val result=runCatching{mallStore.fetch(center)}
-            runOnUiThread {
-                mallLoading=false
-                if(isFinishing||isDestroyed)return@runOnUiThread
-                result.onSuccess{found->
-                    malls.clear()
-                    malls.addAll(found.filter{GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)})
-                    refresh()
-                    if(force)status.text="MALLS / "+found.size+
-                        " MAPPED CENTRES CACHED"
-                    if(force && found.isEmpty())android.app.AlertDialog.Builder(this)
-                        .setTitle("MALLS / NO MAP DATA")
-                        .setMessage("No shopping centres were returned by OpenStreetMap. This may reflect incomplete community mapping. Pan to a different district or retry.")
-                        .setPositiveButton("OK",null).show()
-                }
-                result.onFailure{error->
-                    if(force)android.app.AlertDialog.Builder(this)
-                        .setTitle("MALLS / CONNECTION UNAVAILABLE")
-                        .setMessage("Couldn't update OpenStreetMap malls. "+
-                            "Previously cached places stay available.\n\n"+
-                            (error.message?:"Network unavailable"))
-                        .setPositiveButton("OK",null).show()
-                    if(force)status.text="MALLS / OFFLINE CACHE: "+malls.size
-                }
-            }
-        }.start()
-    }
-
-    private fun showMallPlace(mall:MallPlace) {
-        val point=GeoPoint(mall.latitude,mall.longitude)
-        val mallLinkObjective=ReconObjective(
-            if(mall.id.matches(Regex("^(node|way|relation)_[0-9]+$")))
-                "osm_"+mall.id else "mall_"+mall.id,
-            mall.name,"ARCH",mall.latitude,mall.longitude,
-            "Mapped shopping destination",mall.website)
-        val initialLinks=objectiveLinkResolver.cached(mallLinkObjective)
-        var liveMallWebsite=initialLinks.website
-        val signature=MallCatalog.signature(mall.name)
-        val panel=LinearLayout(this).apply{
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(14),dp(12),dp(14),dp(12))
-            background=tacticalPanel()
-        }
-        panel.addView(label("▤ MALLS / "+
-            (if(signature!=null)"FEATURED DESTINATION" else "MAPPED SHOPPING CENTRE"),
-            11,sage))
-        panel.addView(label(mall.name,18,sand).apply{
-            setTypeface(Typeface.SERIF,Typeface.BOLD)
-        })
-        if(mall.district.isNotBlank())
-            panel.addView(label("AREA / "+mall.district.take(80),11,sage))
-        panel.addView(label(signature?:
-            "Each shopping destination has its own character. Explore the place and capture what makes it memorable.",
-            12,sand).apply{
-            setPadding(0,dp(7),0,dp(8))
-        })
-        fogOverlay.currentPosition?.let{here->
-            val distance=FloatArray(1)
-            android.location.Location.distanceBetween(
-                here.latitude,here.longitude,
-                mall.latitude,mall.longitude,distance)
-            panel.addView(label("DISTANCE / "+(if(distance[0]>=1000f)
-                "%.1f km".format(java.util.Locale.US,distance[0]/1000f)
-                else "%.0f m".format(java.util.Locale.US,distance[0])),11,sage))
-        }
-        val memoCount=notes.count{note->
-            note.kind=="MALL" && run{
-                val d=FloatArray(1)
-                android.location.Location.distanceBetween(
-                    note.latitude,note.longitude,mall.latitude,mall.longitude,d)
-                d[0]<250f
-            }
-        }
-        panel.addView(label("YOUR NOTES NEARBY / "+memoCount,11,sage))
-        lateinit var dialog:android.app.AlertDialog
-        fun option(title:String,click:()->Unit) {
-            panel.addView(action(title).apply{
-                applyExpeditionStyle(this)
-                setOnClickListener{
-                    dialog.dismiss()
-                    click()
-                }
-            },LinearLayout.LayoutParams(-1,dp(44)).apply{
-                topMargin=dp(5)
-            })
-        }
-        option("✎  ADD A NOTE") {
-            showNoteEditor(point,"MALL")
-        }
-        option("◈  SAVE AS A DESTINATION") {
-            // Check built-in landmarks too; Dubai Marina Mall is already
-            // a curated objective, and should not be duplicated.
-            val already=allObjectives()
-                .firstOrNull{existing->
-                    existing.name.equals(mall.name,true) &&
-                        kotlin.math.abs(existing.latitude-mall.latitude)<.002 &&
-                        kotlin.math.abs(existing.longitude-mall.longitude)<.002
-                }
-            if(already==null && !GpsDisplayPolicy.validCoordinate(mall.latitude,mall.longitude))return@option
-            val destination=already?:objectiveStore.addPlace(
-                mall.name,mall.latitude,mall.longitude,
-                "MALL / "+(signature?:"Shopping destination"))
-            objectiveStore.hide(destination.id,false)
-            objectiveStore.enabled=true
-            status.text=if(already==null)"MALL / SAVED AS DESTINATION"
-                else "MALL / EXISTING DESTINATION OPENED"
-            refresh()
-            showObjective(destination)
-        }
-        option("⌖  VIEW IN MAPS") {
-            val query=android.net.Uri.encode(mall.name)
-            val uri=Uri.parse("geo:0,0?q="+mall.latitude+","+mall.longitude+
-                "("+query+")")
-            runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}
-                .onFailure{status.text="MALL / NO EXTERNAL MAP APP"}
-        }
-        option("⌖  SOURCE MAP / PERMANENT LINK") {
-            startActivity(Intent(Intent.ACTION_VIEW,
-                Uri.parse(initialLinks.source)))
-        }
-        val mallWebsiteButton=action(
-            if(liveMallWebsite!=null)"↗  OFFICIAL WEBSITE" else
-                "WEBSITE NOT LISTED").apply {
-            applyExpeditionStyle(this)
-            isEnabled=liveMallWebsite!=null
-            setOnClickListener {
-                val link=liveMallWebsite ?: return@setOnClickListener
-                runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link)))}
-                    .onFailure{status.text="MALL / CANNOT OPEN WEBSITE"}
-            }
-        }
-        panel.addView(mallWebsiteButton,LinearLayout.LayoutParams(-1,dp(44)).apply{
-            topMargin=dp(5)
-        })
-        panel.addView(label("Place geometry from © OpenStreetMap contributors. "+
-            "A map point may represent the centre of a complex, not its entrance.",
-            9,sage).apply{setPadding(0,dp(7),0,0)})
-        dialog=android.app.AlertDialog.Builder(this).setView(panel)
-            .setNegativeButton("CLOSE",null).create()
-        dialog.show()
-        dialog.window?.setBackgroundDrawable(
-            android.graphics.drawable.ColorDrawable(
-                ExpeditionThemes.current.surface))
-        if(objectiveLinkResolver.needsRefresh(mallLinkObjective)) {
-            if(liveMallWebsite==null)mallWebsiteButton.text="↻ CHECKING WEBSITE"
-            Thread {
-                val fetched=runCatching{objectiveLinkResolver.refresh(mallLinkObjective)}
-                runOnUiThread {
-                    if(!isFinishing && !isDestroyed && dialog.isShowing) {
-                        fetched.onSuccess {
-                            liveMallWebsite=it.website
-                            mallWebsiteButton.text=if(liveMallWebsite!=null)
-                                "↗ OFFICIAL WEBSITE" else "WEBSITE NOT LISTED"
-                            mallWebsiteButton.isEnabled=liveMallWebsite!=null
-                        }.onFailure {
-                            mallWebsiteButton.text=if(liveMallWebsite!=null)
-                                "↗ CACHED WEBSITE" else "WEBSITE UNAVAILABLE"
-                            mallWebsiteButton.isEnabled=liveMallWebsite!=null
-                        }
-                    }
-                }
-            }.start()
-        }
-    }
-
-    private fun scheduleTaxiStandsRefresh() {
-        handler.removeCallbacks(taxiRefreshTask)
-        handler.postDelayed(taxiRefreshTask,1800L)
-    }
-
-    private fun maybeRefreshTaxiStands(force:Boolean=false) {
-        if(!::map.isInitialized || taxiStandLoading)return
-        if(!taxiStandsEnabled) {
-            if(force)status.text="TAXI / ENABLE TAXI STANDS LAYER FIRST"
-            return
-        }
-        if(offline) {
-            if(force)status.text="TAXI / OFFLINE: RECONNECT TO LOAD STANDS"
-            return
-        }
-        if(map.zoomLevelDouble<14.8) {
-            if(force)status.text="TAXI / ZOOM IN TO VIEW STANDS"
-            return
-        }
-        val now=System.currentTimeMillis()
-        if(!force && now-lastTaxiStandAttempt<120000L)return
-        val center=GeoPoint(map.mapCenter.latitude,map.mapCenter.longitude)
-        val cached=taxiStandStore.cachedCenter()
-        val recent=now-taxiStandStore.lastFetchedAt()<6L*60L*60L*1000L &&
-            taxiStands.isNotEmpty()
-        val delta=FloatArray(1)
-        if(cached!=null)android.location.Location.distanceBetween(
-            cached.latitude,cached.longitude,
-            center.latitude,center.longitude,delta)
-        if(!force && cached!=null && recent && delta[0]<2800f)return
-        taxiStandLoading=true
-        lastTaxiStandAttempt=now
-        if(force)status.text="TAXI / SCANNING OSM STAND LOCATIONS..."
-        Thread {
-            val result=runCatching{taxiStandStore.fetch(center)}
-            runOnUiThread {
-                taxiStandLoading=false
-                if(isFinishing || isDestroyed)return@runOnUiThread
-                result.onSuccess {stands->
-                    taxiStands.clear()
-                    taxiStands.addAll(stands)
-                    refresh()
-                    if(force) {
-                        status.text="TAXI / FOUND "+stands.size+" MAPPED STANDS"
-                        if(stands.isEmpty())android.app.AlertDialog.Builder(this)
-                            .setTitle("TAXI STANDS / NO MAP DATA")
-                            .setMessage("No taxi stands are currently mapped in OpenStreetMap for this area. This does not mean taxis are unavailable. Try another part of Dubai, or use a taxi-booking app.")
-                            .setPositiveButton("OK",null).show()
-                    }
-                }
-                result.onFailure {error->
-                    if(force) {
-                        status.text="TAXI / ONLINE DATA UNAVAILABLE"
-                        android.app.AlertDialog.Builder(this)
-                            .setTitle("TAXI STANDS / CONNECTION ERROR")
-                            .setMessage("Could not retrieve taxi stand locations from the OpenStreetMap data service. Previously cached locations remain visible. Retry later.\n\n"+
-                                (error.message ?: "Unknown network error"))
-                            .setPositiveButton("OK",null).show()
-                    }
-                }
-            }
-        }.start()
-    }
-
-    private fun showTaxiStand(stand:TaxiStand) {
-        val panel=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(16),dp(13),dp(16),dp(13))
-            background=tacticalPanel()
-        }
-        panel.addView(label("Taxi stand",12,sand))
-        panel.addView(label(stand.name,16,sand))
-        if(stand.operator.isNotBlank())
-            panel.addView(label("OPERATOR / "+stand.operator,11,sage))
-        fogOverlay.currentPosition?.let {here->
-            val distance=FloatArray(1)
-            android.location.Location.distanceBetween(
-                here.latitude,here.longitude,stand.latitude,stand.longitude,distance)
-            val formatted=if(distance[0]>=1000f)
-                "%.1f km".format(java.util.Locale.US,distance[0]/1000f)
-                else "${distance[0].toInt()} m"
-            panel.addView(label("DISTANCE / "+formatted,12,sage))
-        }
-        panel.addView(label("Mapped taxi rank, not live vehicle availability.",10,sage))
-        panel.addView(action("View source map").apply {
-            applyExpeditionStyle(this)
-            setOnClickListener {
-                val url="https://www.openstreetmap.org/?mlat="+
-                    stand.latitude+"&mlon="+stand.longitude
-                startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))
-            }
-        })
-        android.app.AlertDialog.Builder(this).setView(panel)
-            .setNegativeButton("CLOSE",null).show()
-    }
-
     private fun showTransitStation(station:TransitStation) {
         val panel=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(12),dp(15),dp(12));background=tacticalPanel()}
         panel.addView(label("Ⓜ TRANSIT / METRO",13,sand))
@@ -6640,7 +6112,7 @@ class MainActivity : Activity(), SensorEventListener {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
         vectorBasemap?.setBeachAccessVisible(layerVisible("BEACH_ACCESS"))
-        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels,layerVisible("DINING"))
+        vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels)
     }
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
@@ -7143,22 +6615,13 @@ class MainActivity : Activity(), SensorEventListener {
                         getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
                             .edit().putBoolean("route_enabled",fogOverlay.showRoute).apply()
                         refresh()
-                    },
-                    "MALLS  ${if(layerVisible("MALLS"))"ON" else "OFF"}" to {
-                        setLayerVisible("MALLS",!layerVisible("MALLS"))
-                    },
-                    "TAXI STANDS  ${if(taxiStandsEnabled) "ON" else "OFF"}" to {
-                        taxiStandsEnabled=!taxiStandsEnabled
-                        getSharedPreferences("terra_taxi_settings",Context.MODE_PRIVATE)
-                            .edit().putBoolean("enabled",taxiStandsEnabled).apply()
-                        if(taxiStandsEnabled)scheduleTaxiStandsRefresh()
-                        refresh()
                     }
                 )
                 else->listOf(
                     "OFFLINE  ${if(offline) "ON" else "OFF"}" to {
                         offline=!offline
                         map.setUseDataConnection(!offline)
+                    if(!offline){forceEventRefresh=true;scheduleEventRefresh(0L)}
                         updateVectorBasemap()
                         status.text=if(offline)"OFFLINE / LOCAL TILES ONLY"
                             else "ONLINE / MAP TILES ENABLED"
@@ -8031,6 +7494,9 @@ class MainActivity : Activity(), SensorEventListener {
         super.onResume()
         mapResumed=true
         if(!::map.isInitialized)return
+        forceEventRefresh=true
+        handler.removeCallbacks(eventClock)
+        handler.post(eventClock)
         map.onResume()
         vectorBasemap?.view?.onResume()
         vectorBasemap?.retryStyle()
@@ -8044,8 +7510,6 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(solarTick)
         updateSolarDial()
         loadDubaiTemperature()
-        scheduleTaxiStandsRefresh()
-        scheduleMallRefresh()
         scheduleGlobalObjectiveRefresh(180L)
         scheduleEventRefresh(0L)
         handler.postDelayed(solarTick,60000L)
@@ -8127,10 +7591,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         handler.removeCallbacks(globalRefreshTask)
+        handler.removeCallbacks(eventClock)
         handler.removeCallbacks(eventRefreshTask)
         eventRefreshQueued=false
-        handler.removeCallbacks(mallRefreshTask)
-        handler.removeCallbacks(taxiRefreshTask)
         handler.removeCallbacks(solarTick)
         super.onPause()
         if(::sensors.isInitialized)sensors.unregisterListener(this)
@@ -8157,13 +7620,10 @@ class MainActivity : Activity(), SensorEventListener {
         vectorBasemap?.destroy()
         super.onDestroy()
         handler.removeCallbacks(simulationStep)
-        handler.removeCallbacks(taxiRefreshTask)
-        handler.removeCallbacks(mallRefreshTask)
         handler.removeCallbacks(globalRefreshTask)
         globalObjectiveWorker.shutdown()
         activityWorker.shutdownNow()
         objectivePhotoWorker.shutdownNow()
-        foodWorker.shutdown()
         handler.removeCallbacks(eventRefreshTask)
         eventWorker.shutdown()
         handler.removeCallbacks(solarTick)

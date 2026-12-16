@@ -114,6 +114,8 @@ internal object GlobalObjectivePolicy {
     fun stableId(type:String,id:Long):String="osm_${type}_${id}"
 
     fun category(tags:Map<String,String>):String=FoodPricePolicy.category(tags)?:when {
+        tags["amenity"] in setOf("theatre","arts_centre","cinema","planetarium") -> "ART"
+        tags["leisure"] in setOf("water_park","escape_game","amusement_arcade") || tags["sport"] in setOf("climbing","scuba_diving","surfing","kayaking") -> "SPORT"
         tags["tourism"]=="aquarium" || tags["amenity"]=="aquarium"->"NATURE"
         tags["tourism"]=="museum" || tags["amenity"]=="museum" || tags["building"]=="museum"->"ART"
         tags["leisure"] in setOf("sports_centre","stadium")->"SPORT"
@@ -308,5 +310,42 @@ internal object GlobalWorldLandmarks {
         ReconObjective(seed.id,seed.name,seed.category,seed.lat,seed.lon,
             seed.city+" / Selected world landmark (approximate centre).",
             "https://www.openstreetmap.org/?mlat=${seed.lat}&mlon=${seed.lon}")
+    }
+}
+
+/** Automatically suggested places are separate from private pins and the event calendar. */
+internal object ExplorationFocus {
+    val activities=setOf("GYM","COURT","PLAY","SWIM","BIKE","WALK","PICNIC","BBQ")
+    private val categories=setOf("ART","HERITAGE","ARCH","NATURE","SPORT")
+    private val services=setOf("hotel","hostel","motel","guest_house","apartment","resort","apartments","hospital",
+        "clinic","dentist","doctors","pharmacy","bank","atm","parking","parking_entrance","fuel","car_rental",
+        "taxi","bus_station","supermarket","mall","retail","commercial","marketplace","restaurant","cafe","fast_food",
+        "food_court","bar","pub","school","office","industrial","storage","warehouse","house","residential")
+    private val attractions=setOf("museum","aquarium","gallery","viewpoint","attraction","artwork","zoo","theme_park",
+        "camp_site","picnic_site","theatre","arts_centre","cinema","planetarium","water_park","escape_game","stadium",
+        "nature_reserve","beach","peak","waterfall","cave_entrance","park","garden")
+    private val noise=Regex("""(?iu)\b(hotels?|hostel|motel|resort|suites|dent(al|ist|istry)|clinic|hospital|pharmacy|medical cent(er|re)|supermarket|grocery|mall|car park|parking|bank|atm|taxi|restaurant|cafe|café|apartments)\b|فندق|عيادة|أسنان|صيدلية|مستشفى""")
+    fun searchable(key:String,tag:String,name:String):Boolean {
+        if(key=="place" || key=="highway" || key=="boundary")return true
+        if(tag in attractions)return true
+        return key !in setOf("shop","healthcare","office","public_transport","railway","craft") &&
+            tag !in services && !noise.containsMatchIn(name)
+    }
+    fun mapped(t:Map<String,String>,name:String):Boolean {
+        if(t["tourism"] in attractions || t["amenity"] in attractions || t["leisure"] in attractions ||
+            t["natural"] in attractions)return true
+        if(t["shop"]!=null || t["healthcare"]!=null || t["office"]!=null || t["tourism"] in services ||
+            t["amenity"] in services || t["building"]=="hotel" || noise.containsMatchIn(name))return false
+        return t["historic"]!=null || t["heritage"]!=null || t["building"]=="skyscraper" ||
+            t["building"]=="museum" || t["architect"]!=null || t["building:architecture"]!=null ||
+            t["architecture"]!=null || (t["height"]?.substringBefore(" ")?.toDoubleOrNull() ?: 0.0)>=150 ||
+            t["sport"] in setOf("climbing","scuba_diving","surfing","kayaking") ||
+            t["leisure"] in setOf("sports_centre","recreation_ground")
+    }
+    fun suggest(o:ReconObjective):Boolean {
+        if(o.id.startsWith("saved_") || o.category=="SAVED" || o.category.startsWith("EVENT_"))return true
+        if(o.id.startsWith("hotel_beach_") || o.id.startsWith("dining_") ||
+            o.id in setOf("marinamall","pier7","palmgateway") || o.category !in categories)return false
+        return !noise.containsMatchIn(o.name) || o.brief.substringAfter("• ").lowercase() in attractions
     }
 }

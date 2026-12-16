@@ -3,7 +3,7 @@ import android.content.Context
 
 internal object DiscoveryPreferences {
     val interests=linkedMapOf("ARCH" to "Architecture","NATURE" to "Nature",
-        "HERITAGE" to "History","ART" to "Art & culture","FOOD" to "Dining adventures",
+        "HERITAGE" to "History","ART" to "Art & culture",
         "SPORT" to "Sport & activity","ADVENTURE" to "Adventure","HIDDEN" to "Hidden gems")
     val travelModes=listOf("WALKING","CYCLING / SCOOTER","DRIVING")
     val motivations=listOf("DISCOVERY","CHALLENGES","PHOTOGRAPHY","FITNESS","CULTURE")
@@ -11,7 +11,7 @@ internal object DiscoveryPreferences {
         val travel:String="WALKING",val motivation:String="DISCOVERY") {
         fun matches(o:ReconObjective):Boolean {
             if(!enabled || interests.isEmpty() || o.category=="SAVED")return true
-            if(o.category in interests || (FoodPricePolicy.isFood(o.category) && "FOOD" in interests))return true
+            if(o.category in interests)return true
             if("ADVENTURE" in interests && o.category in setOf("NATURE","SPORT"))return true
             return "HIDDEN" in interests && o.id.startsWith("osm_") &&
                 o.category in setOf("ARCH","HERITAGE","ART","NATURE")
