@@ -21,6 +21,21 @@ internal data class FogProjectedPoint(
 internal data class FogProjectedLine(
     val x1:Float,val y1:Float,val x2:Float,val y2:Float
 )
+/** Immutable, north-up Web Mercator ground grid. Map and Canvas never reach the worker. */
+internal class FogGroundProjection(private val lat:Double,private val lon:Double,
+    private val originX:Float,private val originY:Float,private val world:Double) {
+    private fun mercator(latitude:Double):Double {
+        val sine=kotlin.math.sin(Math.toRadians(latitude.coerceIn(-85.05112878,85.05112878)))
+        return -kotlin.math.ln((1.0+sine)/(1.0-sine))/(4.0*Math.PI)
+    }
+    private val centerY=mercator(lat)
+    fun project(latitude:Double,longitude:Double):FogProjectedPoint {
+        val wrapped=((longitude-lon+540.0)%360.0)-180.0
+        return FogProjectedPoint((originX+wrapped*world/360.0).toFloat(),
+            (originY+(mercator(latitude)-centerY)*world).toFloat(),false)
+    }
+}
+
 internal data class FogRasterInput(
     val width:Int,val height:Int,val pad:Int,
     val radiusPx:Float,
@@ -77,7 +92,9 @@ internal object FogRasterizer {
         // Organic short-range bridges only; they change fog silhouette, not
         // GPS visit history or route lines. Spatial bucket avoids O(n²).
         val cell=(r*2.7f).coerceAtLeast(4f)
-        val buckets=HashMap<Pair<Int,Int>,MutableList<Int>>()
+        val buckets=HashMap<Long,MutableList<Int>>()
+        val sampled=HashSet<Long>()
+        fun key(x:Int,y:Int)=(x.toLong() shl 32) xor (y.toLong() and 0xffffffffL)
         val bridge=Paint(Paint.ANTI_ALIAS_FLAG).apply{
             color=Color.WHITE
             style=Paint.Style.STROKE
@@ -89,23 +106,29 @@ internal object FogRasterizer {
             val p=data.points[i]
             val px=(p.x+pad)/MASK_DIV
             val py=(p.y+pad)/MASK_DIV
+            // Repeated fixes in the same small raster cell have the same visual footprint.
+            val spacing=(r*.22f).coerceAtLeast(1f)
+            if(!sampled.add(key(floor(px/spacing).toInt(),floor(py/spacing).toInt())))continue
             val cx=floor(px/cell).toInt()
             val cy=floor(py/cell).toInt()
-            for(gx in cx-1..cx+1)for(gy in cy-1..cy+1) {
+            val minDistance=4f*r*r
+            val maxDistance=7.84f*r*r
+            for(gx in cx-2..cx+2)for(gy in cy-2..cy+2) {
                 // Dense repeated brush strokes can place thousands of
                 // identical points in a cell; bridges only need local samples.
-                for(index in buckets[gx to gy].orEmpty()) {
+                for(index in buckets[key(gx,gy)].orEmpty()) {
                     val previous=data.points[index]
                     val qx=(previous.x+pad)/MASK_DIV
                     val qy=(previous.y+pad)/MASK_DIV
-                    val distance=hypot(px-qx,py-qy)
-                    if(distance>r*2f && distance<=r*2.8f)
+                    val dx=px-qx;val dy=py-qy
+                    val distance=dx*dx+dy*dy
+                    if(distance>minDistance && distance<=maxDistance)
                         c.drawLine(px,py,qx,qy,bridge)
                 }
             }
-            val bucket=buckets.getOrPut(cx to cy){ArrayList()}
-            if(bucket.size<24)bucket.add(i)
-            else bucket[i%24]=i
+            val bucket=buckets.getOrPut(key(cx,cy)){ArrayList()}
+            if(bucket.size<8)bucket.add(i)
+            else bucket[i%8]=i
         }
         for(line in data.manualLines) {
             val x=(line.x1+pad)/MASK_DIV
@@ -144,23 +167,24 @@ internal object FogRasterizer {
                 if(enter<mw)sum+=pixels[offset+enter] ushr 24
             }
         }
-        for(x in 0 until mw) {
-            var sum=0
-            for(y in 0..min(blur,mh-1))sum+=intermediate[y*mw+x]
-            for(y in 0 until mh) {
-                val count=min(mh-1,y+blur)-
-                    (y-blur).coerceAtLeast(0)+1
-                val alpha=FogCachePolicy.revealAlpha(sum.toFloat()/count,data.radiusPx,data.atmospheric)
-                // Store the FINAL fog alpha (inverse of revealed alpha).
-                // Drawing this translucent bitmap requires no GPU saveLayer
-                // and no full-screen DST_OUT pass for ordinary pan/zoom.
-                val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,
-                    minOf(x,y,mw-1-x,mh-1-y),12)
-                pixels[y*mw+x]=(fogAlpha shl 24) or 0x00FFFFFF
-                val leave=y-blur
-                val enter=y+blur+1
-                if(leave>=0)sum-=intermediate[leave*mw+x]
-                if(enter<mh)sum+=intermediate[enter*mw+x]
+        // Vertical running sums in row-major order: sequential memory access,
+        // no strided cache misses for every pixel.
+        val sums=IntArray(mw)
+        for(y in 0..min(blur,mh-1))for(x in 0 until mw)sums[x]+=intermediate[y*mw+x]
+        for(y in 0 until mh) {
+            val count=min(mh-1,y+blur)-(y-blur).coerceAtLeast(0)+1
+            val leave=y-blur
+            val enter=y+blur+1
+            val offset=y*mw
+            for(x in 0 until mw) {
+                val alpha=FogCachePolicy.revealAlpha(sums[x].toFloat()/count,data.radiusPx,data.atmospheric)
+                // A wider, rounded fade hides the old raster's rectangular
+                // footprint during large zoom changes and rotated views.
+                val edge=minOf(x,y,mw-1-x,mh-1-y)
+                val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,edge,18)
+                pixels[offset+x]=(fogAlpha shl 24) or 0x00FFFFFF
+                if(leave>=0)sums[x]-=intermediate[leave*mw+x]
+                if(enter<mh)sums[x]+=intermediate[enter*mw+x]
             }
         }
         bmp.setPixels(pixels,0,mw,0,0,mw,mh)
@@ -188,7 +212,7 @@ internal object FogCachePolicy {
         viewportWidth:Int,viewportHeight:Int):Float {
         if(zoomDelta>=-.20 || viewportWidth<=0 || viewportHeight<=0)return 1f
         val ratio=minOf(width/viewportWidth,height/viewportHeight)
-        val t=((ratio-.48f)/.90f).coerceIn(0f,1f)
+        val t=((ratio-.85f)/.65f).coerceIn(0f,1f)
         return t*t*(3f-2f*t)
     }
 
