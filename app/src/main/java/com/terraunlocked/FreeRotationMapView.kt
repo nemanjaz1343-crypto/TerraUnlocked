@@ -185,7 +185,10 @@ internal class FreeRotationMapView(context:Context,
                     shader.setLocalMatrix(viewportShader)
                     paint.shader=shader
                 }
-                canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+                // drawPaint covers the entire current clip regardless of the
+                // camera's perspective transform. A projected rect can flash
+                // as a diamond when the raster is replaced during rotation.
+                canvas.drawPaint(paint)
             } finally {
                 paint.shader=null
             }
