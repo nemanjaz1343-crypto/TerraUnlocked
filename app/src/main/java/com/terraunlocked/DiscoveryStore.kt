@@ -48,11 +48,18 @@ class DiscoveryStore(context:Context) {
             }.getOrNull()
         }
 
+    private var decodedRaw:String?=null
+    private var decodedPending:String?=null
+    private var decodedPoints:List<DiscoveryPoint> = emptyList()
     fun load():List<DiscoveryPoint> = synchronized(sharedWriteLock) {
-        val pending=runCatching {
-            JSONArray(preferences.getString(PENDING_MANUAL,"[]"))
-        }.getOrDefault(JSONArray())
+        val raw=preferences.getString("points","[]")?:"[]"
+        val pendingRaw=preferences.getString(PENDING_MANUAL,"[]")?:"[]"
+        if(decodedRaw==raw && decodedPending==pendingRaw)return@synchronized decodedPoints
+        val pending=runCatching {JSONArray(pendingRaw)}.getOrDefault(JSONArray())
         val result=decode(array())+decode(pending)
+        decodedRaw=raw
+        decodedPending=pendingRaw
+        decodedPoints=result
         if(pending.length()>0)manualWriter.execute{flushPending()}
         result
     }
