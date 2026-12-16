@@ -325,7 +325,7 @@ class BetaUpgradeInstrumentedTest {
             while(store.customPlaces().none{it.id !in before} && android.os.SystemClock.elapsedRealtime()<savedDeadline)
                 android.os.SystemClock.sleep(100)
             val added=store.customPlaces().single{it.id !in before}
-            assertEquals(approved.name,added.name)
+            assertEquals("QA building",added.name)
             assertEquals(approved.latitude,added.latitude,0.000001)
             assertEquals(approved.longitude,added.longitude,0.000001)
             assertEquals(added.id,store.active)
@@ -378,19 +378,23 @@ class BetaUpgradeInstrumentedTest {
         }
     }
 
-    @Test fun verifyUnreviewedObjectivesAreUnavailable() {
+    @Test fun verifyOfflineCoordinateDestinations() {
         requireUpgradeRun()
         val store=ObjectiveStore(context)
         val before=store.customPlaces()
-        val fakeLat=0.0;val fakeLon=0.0
-        assertNull(PublicExplorationPolicy.approvedPoint(fakeLat,fakeLon))
-        assertTrue(runCatching {store.addPlace("QA unknown",fakeLat,fakeLon,"QA")}.isFailure)
-        assertEquals(before,store.customPlaces())
-        val approved=ReconObjectives.all.single{it.id=="jltpark"}
-        assertTrue(PublicExplorationPolicy.allowed(approved))
-        assertFalse(PublicExplorationPolicy.allowed(approved.copy(latitude=fakeLat,longitude=fakeLon)))
-        assertFalse(PublicExplorationPolicy.allowed(approved.copy(name="QA restricted facility")))
-        before.firstOrNull()?.let{assertFalse(store.moveCustom(it.id,fakeLat,fakeLon))}
+        assertTrue(runCatching {store.addPlace("Invalid",91.0,0.0,"QA")}.isFailure)
+        val pin=store.addPlace("Airport road",0.0,0.0,"Private note")
+        try {
+            assertTrue(PublicExplorationPolicy.allowed(pin))
+            assertTrue(store.moveCustom(pin.id,1.001234,2.003456))
+            assertFalse(store.moveCustom(pin.id,Double.NaN,0.0))
+            val moved=ObjectiveStore(context).customPlaces().single{it.id==pin.id}
+            assertEquals(pin.name,moved.name)
+            assertEquals(1.001234,moved.latitude,0.0000001)
+            assertEquals(2.003456,moved.longitude,0.0000001)
+        } finally {
+            assertTrue(store.deleteCustom(pin.id))
+        }
         assertEquals(before,store.customPlaces())
     }
 

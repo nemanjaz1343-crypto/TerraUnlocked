@@ -87,22 +87,21 @@ class ObjectiveStore(context:Context) {
         return places
     }
     fun addPlace(name:String,lat:Double,lon:Double,address:String):ReconObjective {
-        val approved=requireNotNull(PublicExplorationPolicy.approvedPoint(lat,lon)) {PublicExplorationPolicy.UNAVAILABLE}
-        require(PublicExplorationPolicy.safeText(name) && PublicExplorationPolicy.safeText(address)) {PublicExplorationPolicy.UNAVAILABLE}
-        val item=ReconObjective("saved_"+System.currentTimeMillis(),name,"SAVED",approved.latitude,approved.longitude,address,"")
+        require(GpsDisplayPolicy.validCoordinate(lat,lon)) {PublicExplorationPolicy.UNAVAILABLE}
+        require(name.isNotBlank())
+        val item=ReconObjective("saved_"+System.currentTimeMillis(),name,"SAVED",lat,lon,address,"")
         val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
         arr.put(org.json.JSONObject().put("id",item.id).put("name",name).put("lat",item.latitude).put("lon",item.longitude).put("brief",address))
         prefs.edit().putString("custom_places",arr.toString()).apply()
         return item
     }
     fun moveCustom(id:String,lat:Double,lon:Double):Boolean {
-        val approved=PublicExplorationPolicy.approvedPoint(lat,lon)?:return false
+        if(!GpsDisplayPolicy.validCoordinate(lat,lon))return false
         val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
         for(i in 0 until arr.length()){
             val item=arr.getJSONObject(i)
             if(item.optString("id")==id){
-                if(!PublicExplorationPolicy.safeText(item.optString("name")) || !PublicExplorationPolicy.safeText(item.optString("brief")))return false
-                item.put("lat",approved.latitude);item.put("lon",approved.longitude)
+                item.put("lat",lat);item.put("lon",lon)
                 prefs.edit().putString("custom_places",arr.toString()).apply()
                 return true
             }

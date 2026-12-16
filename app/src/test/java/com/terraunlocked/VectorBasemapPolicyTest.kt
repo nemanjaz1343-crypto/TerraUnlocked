@@ -16,9 +16,9 @@ class VectorBasemapPolicyTest {
         assertEquals(90.0, VectorCameraPolicy.bearing(-90f), 1e-9)
     }
 
-    @Test fun defaultsToPublicLabelsAndRestoresSavedModes() {
-        assertEquals(BasemapLabels.PUBLIC, BasemapLabels.restore(null))
-        assertEquals(BasemapLabels.PUBLIC, BasemapLabels.restore("unknown"))
+    @Test fun defaultsToAllLabelsAndRestoresSavedModes() {
+        assertEquals(BasemapLabels.ALL, BasemapLabels.restore(null))
+        assertEquals(BasemapLabels.ALL, BasemapLabels.restore("unknown"))
         assertEquals(BasemapLabels.ALL, BasemapLabels.restore("ALL"))
         assertEquals(BasemapLabels.NONE, BasemapLabels.restore("NONE"))
     }

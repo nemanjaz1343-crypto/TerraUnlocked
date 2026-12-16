@@ -210,8 +210,6 @@ internal class MallStore(context:Context) {
         for(i in 0 until elements.length().coerceAtMost(400)) {
             val element=elements.optJSONObject(i)?:continue
             val tags=element.optJSONObject("tags")?:continue
-            val metadata=PlaceActivities.tags(tags)
-            if(!PublicExplorationPolicy.publicTags(metadata))continue
             val name=tags.optString("name:en").ifBlank{tags.optString("name")}.trim()
             if(name.isBlank())continue // don't make up venue names
             val point=element.optJSONObject("center")
@@ -230,8 +228,6 @@ internal class MallStore(context:Context) {
                 tags.optString("contact:website")
             }.takeIf{it.startsWith("https://")} ?:""
             val osmId=element.optLong("id");if(osmId<=0L)continue
-            val objective=ReconObjective("osm_"+type+"_"+osmId,name,"POI",y,x,"OpenStreetMap • shopping centre","https://www.openstreetmap.org/"+type+"/"+osmId)
-            if(!PublicExplorationPolicy.register(objective,metadata))continue
             found.add(MallPlace(type+"_"+osmId,
                 name,y,x,kind,tags.optString("addr:suburb").ifBlank{
                     tags.optString("addr:city")
@@ -239,7 +235,6 @@ internal class MallStore(context:Context) {
         }
         // Cache a rolling set of verified mapped centres as the user pans
         // across Dubai. Keep a hard bound to avoid accumulating unbounded POIs.
-        PublicExplorationPolicy.persistEvidence()
         val merged=MallCatalog.distinct(found+load()).take(350)
         val stored=JSONArray()
         merged.forEach {m->

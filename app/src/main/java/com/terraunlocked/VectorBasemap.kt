@@ -33,10 +33,10 @@ import kotlin.math.log2
 import kotlin.math.pow
 
 internal enum class BasemapLabels(val title: String) {
-    PUBLIC("Public only"), ALL("All labels"), NONE("No labels");
+    PUBLIC("Basic labels"), ALL("All labels"), NONE("No labels");
 
     companion object {
-        fun restore(value: String?) = entries.find { it.name == value } ?: PUBLIC
+        fun restore(value: String?) = entries.find { it.name == value } ?: ALL
     }
 }
 
@@ -58,7 +58,7 @@ internal class VectorBasemap(
     private var enabled = false
     private var night = false
     private var theme = ExpeditionThemes.current.id
-    private var labels = BasemapLabels.PUBLIC
+    private var labels = BasemapLabels.ALL
     private var diningVisible = true
     private var buildingOpacity = 1f
     private var footpathsVisible=true
@@ -257,7 +257,6 @@ internal class VectorBasemap(
             addCoastalShading(loaded)
             addBeachAccess(loaded)
             addPoiLabels(loaded)
-            applyPublicMapFilters(loaded)
             nativePoiFilters.clear()
             loaded.layers.filterIsInstance<SymbolLayer>().filter {it.sourceLayer=="poi"}
                 .forEach {nativePoiFilters[it.id]=it.filter}
@@ -337,9 +336,20 @@ internal class VectorBasemap(
         view.postDelayed(beachRefresh,650L)
     }
     private fun refreshBeaches() {
-        // The visitor catalogue is available through the regular blue palms.
-        // Unreviewed access polygons are not published in this restricted mode.
-        beachStatus=if(beachAccessVisible)"BEACH ACCESS / CURATED PLACES" else "BEACH ACCESS / OFF"
+        val center=lastCamera?.target ?: return
+        if(!enabled || networkBlocked || !beachAccessVisible)return
+        beachStore.request(center.latitude,center.longitude) { json, state ->
+            if(enabled && beachAccessVisible && !networkBlocked) {
+                beachStatus="BEACH ACCESS / "+state
+                if(json!=beachJson) {
+                    val features=runCatching { org.maplibre.geojson.FeatureCollection.fromJson(json) }.getOrNull()
+                    if(features!=null) {
+                        beachJson=json
+                        style?.getSourceAs<GeoJsonSource>(beachSourceId)?.setGeoJson(features)
+                    }
+                }
+            }
+        }
     }
 
     private fun applyBeachVisibility(style:Style) {
@@ -409,24 +419,6 @@ internal class VectorBasemap(
 
         }
         applyBeachVisibility(style)
-    }
-
-    // Suppress security/government categories already classified by the
-    // vector provider. No separate restricted-site geometry is downloaded.
-    // Unclassified base tiles are not an authoritative access map.
-    private val safeMapFeature=Expression.raw("""["!",["any",
-      ["has","military"],["has","government"],["has","security"],["has","diplomatic"],
-      ["in",["get","class"],["literal",["military","government","police","prison","embassy","diplomatic","security","aerodrome","airport","aeroway","power"]]],
-      ["in",["get","subclass"],["literal",["military","government","police","prison","embassy","consulate","diplomatic","security","townhall","public_building","airport","power_plant"]]],
-      ["in",["get","landuse"],["literal",["military","government"]]],
-      ["in",["get","building"],["literal",["military","government","police","prison"]]]
-    ]]""".trimIndent())
-    private fun applyPublicMapFilters(style:Style) {
-        for(layer in style.layers)when(layer) {
-            is FillLayer -> layer.setFilter(Expression.all(layer.filter?:Expression.literal(true),safeMapFeature))
-            is LineLayer -> layer.setFilter(Expression.all(layer.filter?:Expression.literal(true),safeMapFeature))
-            is FillExtrusionLayer -> layer.setFilter(Expression.all(layer.filter?:Expression.literal(true),safeMapFeature))
-        }
     }
 
     private fun addPoiLabels(style: Style) {
@@ -766,17 +758,15 @@ internal class VectorBasemap(
             val visible = when {
                 layer.sourceLayer == "transportation" -> true // One-way arrows.
                 labels == BasemapLabels.NONE -> false
-                layer.id == "terra-public-poi" || layer.id == "terra-parking" -> false
-                layer.id == "poi_transit" -> false // Bundled public transit markers are separate
-                layer.sourceLayer == "poi" -> false // Only curated or explicit public-amenity labels
-                else -> layer.sourceLayer in setOf("transportation_name","place","water_name","waterway")
+                layer.id == "terra-public-poi" || layer.id == "terra-parking" -> labels == BasemapLabels.PUBLIC
+                layer.sourceLayer == "poi" -> labels == BasemapLabels.ALL
+                else -> labels == BasemapLabels.ALL || layer.sourceLayer in setOf("transportation_name","place","water_name","waterway")
             }
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
             if(layer.sourceLayer=="poi") {
                 val original=nativePoiFilters[layer.id] ?: Expression.literal(true)
-                val restricted=Expression.all(original,safeMapFeature)
-                layer.setFilter(if(diningVisible)restricted else Expression.all(restricted,withoutDining))
+                layer.setFilter(if(diningVisible)original else Expression.all(original,withoutDining))
             }
         }
     }
