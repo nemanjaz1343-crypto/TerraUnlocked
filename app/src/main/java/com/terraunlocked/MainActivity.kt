@@ -570,7 +570,7 @@ class MainActivity : Activity(), SensorEventListener {
         (ReconObjectives.all + HotelBeachCatalog.objectives + objectiveStore.customPlaces() +
             regionalObjectives + DubaiDiningSeed.nearby(map.mapCenter.latitude,map.mapCenter.longitude,map.zoomLevelDouble) +
             globalObjectiveStore.savedObjectives()
-                .filter{it.id in journeyStore.ids()}).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
+                .filter{it.id in journeyStore.ids() || it.id==objectiveStore.active}).filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
 
     private fun visibleJournalNotes():List<FieldNote> {
         val source=(if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!})
@@ -3630,6 +3630,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(existing!=null && !PublicExplorationPolicy.allowed(existing)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         if(existing!=null) {
+            objectiveStore.hide(existing.id,false)
             objectiveStore.enabled=true
             objectiveStore.active=existing.id
             globalObjectiveStore.remember(existing)
@@ -3641,14 +3642,21 @@ class MainActivity : Activity(), SensorEventListener {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(16),dp(8),dp(16),dp(8))
         }
+        val initialName=suggestedName?.takeIf{it.isNotBlank()} ?: "Map destination"
+        var identified:ReconObjective?=null
+        var savedPin:ReconObjective?=null
         val name=EditText(this).apply {
             hint="Destination name"
             setSingleLine(true)
-            setText(suggestedName?.takeIf{it.isNotBlank()} ?: "Map destination")
+            setText(initialName)
             selectAll()
         }
         panel.addView(name)
-        panel.addView(label("%.5f, %.5f".format(java.util.Locale.US,point.latitude,point.longitude),11,sage))
+        val details=label(if(offline)"Offline" else "Looking up building…",13,Color.DKGRAY).apply {
+            setTextColor(name.currentHintTextColor);setPadding(0,dp(3),0,dp(6))
+        }
+        panel.addView(details)
+        panel.addView(label("%.5f, %.5f".format(java.util.Locale.US,point.latitude,point.longitude),11,name.currentHintTextColor))
         val follow=android.widget.CheckBox(this).apply {
             text="Set as destination";isChecked=true
         }
@@ -3660,10 +3668,11 @@ class MainActivity : Activity(), SensorEventListener {
                 val title=name.text.toString().trim().take(100)
                 if(title.isBlank()){name.error="Enter a name";return@setOnClickListener}
                 val same=objectiveStore.customPlaces().firstOrNull {
-                    it.name.equals(title,true) && GlobalObjectivePolicy.distanceMetres(
+                    title!="Map destination" && it.name.equals(title,true) && GlobalObjectivePolicy.distanceMetres(
                         point.latitude,point.longitude,it.latitude,it.longitude)<15.0
                 }
-                val target=same ?: objectiveStore.addPlace(title,point.latitude,point.longitude,"Saved from map")
+                val target=same ?: objectiveStore.addPlace(title,point.latitude,point.longitude,identified?.brief ?: "Saved from map")
+                if(same==null)savedPin=target
                 setLayerVisible("SAVED",true)
                 objectiveStore.enabled=true
                 objectiveStore.hide(target.id,false)
@@ -3674,19 +3683,32 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         dialog.show()
-        if(suggestedName.isNullOrBlank() && !offline) {
-            globalObjectiveWorker.execute {
-                val resolved=runCatching { BuildingNameResolver.resolve(point.latitude,point.longitude) }.getOrNull()
-                if(!resolved.isNullOrBlank())handler.post {
-                    if(dialog.isShowing && name.text.toString()=="Map destination") {
-                        name.setText(resolved)
-                        name.selectAll()
+        if(!offline) {
+            buildingLookup.execute {
+                val place=runCatching {BuildingNameResolver.resolvePlace(point.latitude,point.longitude)}.getOrNull()
+                handler.post {
+                    if(isDestroyed || isFinishing)return@post
+                    if(dialog.isShowing) {
+                        identified=place
+                        details.text=place?.brief ?: "No building details available"
+                        if(place!=null && name.text.toString()==initialName &&
+                            (suggestedName.isNullOrBlank() || place.name!=place.brief.substringBefore(" · "))) {
+                            name.setText(place.name);name.selectAll()
+                        }
+                    } else if(place!=null) {
+                        val pin=savedPin ?: return@post
+                        val updated=objectiveStore.enrich(pin,place,pin.name=="Map destination") ?: return@post
+                        if(hologramSelection?.id==pin.id && hologramCard!=null) {
+                            if(compactHologram)showObjective(updated) else showObjectiveDetails(updated)
+                        }
+                        refresh()
                     }
                 }
             }
         }
     }
 
+    private val buildingLookup=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var poiPopup:PopupWindow?=null
     private fun showCheckpointPanel() {
         val panel=LinearLayout(this).apply {
@@ -4424,6 +4446,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         panel.addView(label("◎ "+terms.plural+" / "+ExpeditionThemes.current.label.uppercase(),14,sand))
+        if(objectiveStore.hasRemoved())panel.addView(action("Restore removed map places").apply {
+            setOnClickListener {objectiveStore.restoreRemoved();refresh();showObjectives()}
+        },LinearLayout.LayoutParams(-1,dp(40)))
         panel.addView(action(if(discoveryProfile.enabled)"MY PROFILE · SHOW ALL" else "ALL PLACES · USE PROFILE").apply{
             applyExpeditionStyle(this,discoveryProfile.enabled)
             setOnClickListener{
@@ -4523,6 +4548,8 @@ class MainActivity : Activity(), SensorEventListener {
                         gravity=Gravity.END or Gravity.CENTER_VERTICAL
                         setPadding(dp(5),0,0,0)
                     })
+                line.addView(placeIcon(R.drawable.tu_trash,"Remove objective",danger=true){confirmDeleteObjective(o)},
+                    LinearLayout.LayoutParams(dp(44),dp(44)))
                     card.addView(line)
                     card.addView(label(FoodPricePolicy.label(o.category),9,sage))
                     card.addView(label(if(o.id.startsWith("dining_"))o.brief else ObjectiveTeasers.forObjective(o),11,sand).apply{
@@ -4626,24 +4653,23 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun confirmDeleteObjective(o:ReconObjective) {
-        if(!o.id.startsWith("saved_")) {
-            status.text="PUBLIC DESTINATIONS / CATALOG ADMIN ONLY"
-            return
-        }
+        val saved=o.id.startsWith("saved_")
         android.app.AlertDialog.Builder(this)
-            .setTitle("DELETE "+terms.single+"?")
-            .setMessage("Permanently remove \""+o.name+"\" from your saved "+terms.plural.lowercase(java.util.Locale.US)+"? "+
-                "This cannot be undone. "+terms.journal+" photos and notes will be preserved.")
+            .setTitle(if(saved)"Delete objective?" else "Remove from map?")
+            .setMessage(o.name+"\n\n"+(if(saved)"Your saved pin will be deleted." else "You can restore this place from the objectives list.")+
+                " Photos and notes will be kept.")
             .setNegativeButton("CANCEL",null)
-            .setPositiveButton("DELETE") {_,_->
-                if(objectiveStore.deleteCustom(o.id)) {
+            .setPositiveButton(if(saved)"DELETE" else "REMOVE") {_,_->
+                if(objectiveStore.removeLocal(o.id)) {
+                    journeyDraft.remove(o.id)
+                    if(hologramSelection?.id==o.id)closeHologramCard(false)
                     journeyStore.save(journeyStore.ids().filterNot{it==o.id},
                         validObjectiveIds(),journeyStore.enabled)
                     if(movingObjectiveId==o.id)cancelPinMove()
                     if(pendingObjective?.id==o.id)clearMapPreview()
                     objectiveBubble?.dismiss()
                     objectivesPopup?.dismiss()
-                    status.text=terms.single+" DELETED / "+o.name.take(24)
+                    status.text="REMOVED / "+o.name.take(28)
                     refresh()
                 } else status.text=terms.single+" / DELETE FAILED"
             }.show().getButton(android.app.AlertDialog.BUTTON_POSITIVE)
@@ -4722,7 +4748,7 @@ class MainActivity : Activity(), SensorEventListener {
         hologramCard=body
         val compact=compactHologram
         val width=if(compact)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
-            else minOf(dp(348),map.width-dp(24))
+            else minOf(dp(312),map.width-dp(32))
         val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.CENTER
         body.clipToOutline=true
         hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2,gravity))
@@ -4777,6 +4803,27 @@ class MainActivity : Activity(), SensorEventListener {
         java.util.concurrent.TimeUnit.MILLISECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(2),
         java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
 
+    private fun placeIcon(icon:Int,description:String,selected:Boolean=false,danger:Boolean=false,
+                          click:()->Unit):android.widget.ImageButton {
+        val colors=ExpeditionThemes.current
+        return android.widget.ImageButton(this).apply {
+            setImageResource(icon)
+            contentDescription=description
+            tooltipText=description
+            isSelected=selected
+            scaleType=android.widget.ImageView.ScaleType.CENTER
+            setPadding(0,0,0,0)
+            setColorFilter(when {danger->Color.rgb(250,144,129);selected->colors.dark;else->colors.light})
+            val tile=GradientDrawable().apply {
+                cornerRadius=dp(14).toFloat()
+                setColor(if(selected)colors.accent else if(danger)subtleOutline(Color.RED,24) else colors.raised)
+            }
+            background=android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(subtleOutline(colors.accent,80)),tile,null)
+            setOnClickListener {click()}
+        }
+    }
+
     private fun showCompactObjective(o:ReconObjective,detail:String,openDetails:()->Unit) {
         objectiveBubble?.dismiss()
         closeHologramCard()
@@ -4819,22 +4866,15 @@ class MainActivity : Activity(), SensorEventListener {
         if(photo!=null)body.addView(photo,LinearLayout.LayoutParams(dp(48),dp(48)).apply{rightMargin=dp(8)})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         if(!o.category.startsWith("EVENT_") && knownObjectives().any{it.id==o.id}) {
-            body.addView(action("▣").apply {
-                contentDescription="Attach photo, video or audio";textSize=17f;background=null
-                setOnClickListener {
+            body.addView(placeIcon(R.drawable.tu_clip,"Attach photo, video or audio") {
                     android.app.AlertDialog.Builder(this@MainActivity).setTitle("ATTACH MEDIA")
-                        .setItems(arrayOf("📷 Photo","▸ Video","♫ Audio")){_,which->
+                        .setItems(arrayOf("Photo","Video","Audio")){_,which->
                             chooseObjectiveMedia(o,listOf("PHOTO","VIDEO","VOICE")[which])
                         }.setNegativeButton("CANCEL",null).show()
-                }
-            },LinearLayout.LayoutParams(dp(36),dp(44)))
+            },LinearLayout.LayoutParams(dp(40),dp(44)))
         }
-        body.addView(action("›").apply {
-            contentDescription="Open place details and attach media"
-            textSize=21f
-            background=null
-            setOnClickListener {openDetails()}
-        },LinearLayout.LayoutParams(dp(44),dp(44)))
+        body.addView(placeIcon(R.drawable.tu_right,"Open place details",click=openDetails),
+            LinearLayout.LayoutParams(dp(40),dp(44)).apply{leftMargin=dp(4)})
         hostObjectiveCard(body)
         photo?.let{bindObjectivePhoto(o,body,it,180)}
     }
@@ -4853,9 +4893,9 @@ class MainActivity : Activity(), SensorEventListener {
         // row fully visible while longer information can scroll naturally.
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(14),dp(14),dp(14),dp(16))
+            setPadding(dp(12),dp(12),dp(12),dp(12))
             background=GradientDrawable().apply {
-                cornerRadius=dp(12).toFloat()
+                cornerRadius=dp(20).toFloat()
                 setColor(palette.surface)
                 setStroke(dp(1),subtleOutline(palette.accent,90))
             }
@@ -4873,7 +4913,7 @@ class MainActivity : Activity(), SensorEventListener {
         // child can consume the space reserved for the fixed action footer.
         val roll=object:ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(minOf((map.height*.87f).toInt(),dp(580))-dp(208)).coerceAtLeast(1)
+                val cap=(minOf((map.height*.79f).toInt(),dp(490))-dp(134)).coerceAtLeast(1)
                 val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)cap
                     else minOf(cap,View.MeasureSpec.getSize(h))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
@@ -4900,7 +4940,7 @@ class MainActivity : Activity(), SensorEventListener {
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
         header.minimumHeight=dp(18)
         info.addView(header)
-        info.addView(label(o.name,18,palette.light).apply {
+        info.addView(label(o.name,17,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             setPadding(0,dp(3),0,dp(12))
         })
@@ -5043,26 +5083,18 @@ class MainActivity : Activity(), SensorEventListener {
             closeHologramCard()
             requestObjectiveProofPhoto(o)
         }
-        actions.addView(cardButton("⌄") {showObjective(o)}.apply {
-            textSize=20f
-            contentDescription="Collapse location details"
-        },LinearLayout.LayoutParams(dp(44),dp(44)).apply {rightMargin=dp(5)})
-        actions.addView(cardButton(if(active)"CLEAR DESTINATION" else "SET DESTINATION",true,toggleActive),LinearLayout.LayoutParams(0,dp(44),1f))
-        actions.addView(cardButton(if(stopIndex>=0)"REMOVE FROM ADVENTURE" else "ADD TO ADVENTURE"){
+        fun button(row:LinearLayout,icon:Int,description:String,selected:Boolean=false,danger:Boolean=false,click:()->Unit) {
+            row.addView(placeIcon(icon,description,selected,danger,click),
+                LinearLayout.LayoutParams(0,dp(48),1f).apply{leftMargin=dp(2);rightMargin=dp(2)})
+        }
+        button(actions,R.drawable.tu_down,"Collapse location details"){showObjective(o)}
+        button(actions,R.drawable.tu_pin,if(active)"CLEAR DESTINATION" else "SET DESTINATION",active,click=toggleActive)
+        button(actions,if(stopIndex>=0)R.drawable.tu_minus else R.drawable.tu_add,
+            if(stopIndex>=0)"REMOVE FROM ADVENTURE" else "ADD TO ADVENTURE",stopIndex>=0) {
             journeyStore.addOrRemove(o.id,validObjectiveIds());showObjectiveDetails(o)
-        },LinearLayout.LayoutParams(0,dp(44),1f).apply{leftMargin=dp(4)})
-        body.addView(actions,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(9)})
-        fun directAction(id:Int) {
-            when(id){
-                    5->toggleActive()
-                    6->photoAction()
-                    1->{
-                        val added=journeyStore.addOrRemove(o.id,validObjectiveIds())
-                        status.text=terms.journey+if(added)" / STOP ADDED" else " / STOP REMOVED"
-                        showObjectiveDetails(o)
-                    }
-                    2->{closeHologramCard();showOperations()}
-                    3->{
+        }
+        button(actions,R.drawable.tu_route,"Open adventures"){closeHologramCard();showOperations()}
+        if(saved)button(actions,R.drawable.tu_move,"Move pin") {
                         closeHologramCard(false,restoreCamera=false)
                         restoreCardCamera(false)
                         movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
@@ -5073,49 +5105,15 @@ class MainActivity : Activity(), SensorEventListener {
                         pinMoveReticle?.invalidate()
                         status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
                     }
-                    4->{
-                        if(saved) {
-                            closeHologramCard(false)
-                            confirmDeleteObjective(o)
-                        }
-                    }
-                }
-
-        }
-        val icons=LinearLayout(this).apply {
-            orientation=LinearLayout.HORIZONTAL
-            gravity=Gravity.CENTER_VERTICAL
-            clipChildren=false
-        }
-        fun icon(glyph:String,description:String,id:Int) {
-            val control=cardButton(glyph) {directAction(id)}.apply {
-                textSize=18f
-                contentDescription=description
-                if(android.os.Build.VERSION.SDK_INT>=26)tooltipText=description
-            }
-            icons.addView(control,LinearLayout.LayoutParams(0,dp(44),1f).apply {
-                leftMargin=dp(2);rightMargin=dp(2)
-            })
-        }
-        icon("⚑",if(completed)"Update verified check-in photo" else "Verified photo check-in",6)
-        icon("≋","Open adventures",2)
-        if(saved)icon("⌖","Move pin",3)
-        if(saved)icon("×","Delete personal saved place",4)
-        body.addView(icons,LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(5)})
-        val media=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;contentDescription="Attach media"}
-        fun mediaButton(glyph:String,caption:String,click:()->Unit) {
-            val button=cardButton(glyph+"\n"+caption,false,click).apply {
-                textSize=11f;contentDescription=caption
-            }
-            media.addView(button,LinearLayout.LayoutParams(0,dp(44),1f).apply{leftMargin=dp(2);rightMargin=dp(2)})
-        }
-        mediaButton("📷","Photo"){chooseObjectiveMedia(o,"PHOTO")}
-        mediaButton("🎥","Video"){chooseObjectiveMedia(o,"VIDEO")}
-        mediaButton("♫","Audio"){chooseObjectiveMedia(o,"VOICE")}
-        mediaNote(o)?.let{note->mediaButton("≡","Media ("+note.attachments.size+")"){showObjectiveMedia(o)}}
-        // Media actions remain visible without scrolling the information pane.
-        body.addView(label("ATTACH MEDIA",10,palette.accent),LinearLayout.LayoutParams(-1,dp(16)).apply {topMargin=dp(5)})
-        body.addView(media,LinearLayout.LayoutParams(-1,dp(44)))
+                    button(actions,R.drawable.tu_trash,"Remove objective",danger=true){confirmDeleteObjective(o)}
+        body.addView(actions,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
+        val media=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;contentDescription="Attach media"}
+        button(media,R.drawable.tu_flag,if(completed)"Update verified check-in photo" else "Verified photo check-in",completed,click=photoAction)
+        button(media,R.drawable.tu_camera,"Photo"){chooseObjectiveMedia(o,"PHOTO")}
+        button(media,R.drawable.tu_video,"Video"){chooseObjectiveMedia(o,"VIDEO")}
+        button(media,R.drawable.tu_mic,"Audio"){chooseObjectiveMedia(o,"VOICE")}
+        mediaNote(o)?.let {note->button(media,R.drawable.tu_gallery,"Media ("+note.attachments.size+")"){showObjectiveMedia(o)}}
+        body.addView(media,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(5)})
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
@@ -8151,6 +8149,7 @@ class MainActivity : Activity(), SensorEventListener {
         runCatching{recorder?.stop()}
         runCatching{recorder?.release()}
         recorder=null
+        buildingLookup.shutdownNow()
         audioFile?.delete()
         audioFile=null
         audioPlayback?.let{runCatching{it.stop()};it.release()}

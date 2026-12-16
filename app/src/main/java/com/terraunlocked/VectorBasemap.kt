@@ -76,6 +76,13 @@ internal class VectorBasemap(
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
 
     private val nativePoiFilters=HashMap<String,Expression?>()
+    private val withoutParkingAndMarkets=Expression.raw("""["!",["any",
+        ["in",["get","class"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]],
+        ["in",["get","subclass"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]],
+        ["in",["get","amenity"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]],
+        ["in",["get","shop"],["literal",["parking","parking_space","parking_entrance","parking_garage","car_park","bicycle_parking","motorcycle_parking","market","marketplace","supermarket","minimarket","mini_market","convenience","grocery","greengrocer","hypermarket"]]]
+    ]]""")
+    private var pickedRoof:DestinationBuilding?=null
     private val withoutDining=Expression.raw("""["!",["any",
         ["in",["get","class"],["literal",["restaurant","fast_food","cafe","food","food_court","bar","pub","biergarten","ice_cream"]]],
         ["in",["get","subclass"],["literal",["restaurant","fast_food","cafe","food_court","bar","pub","biergarten","ice_cream"]]]
@@ -423,12 +430,10 @@ internal class VectorBasemap(
 
     private fun addPoiLabels(style: Style) {
         val publicPlaces = Expression.raw("""["any",
-            ["in",["get","class"],["literal",["parking","hospital","school","library","toilet","toilets","drinking_water"]]],
-            ["in",["get","subclass"],["literal",["parking","bus_station","bus_stop","community_centre","toilets","library","drinking_water"]]]
+            ["in",["get","class"],["literal",["hospital","school","library","toilet","toilets","drinking_water"]]],
+            ["in",["get","subclass"],["literal",["bus_station","bus_stop","community_centre","toilets","library","drinking_water"]]]
         ]""".trimIndent())
-        val parking = Expression.raw("""["any",["==",["get","class"],"parking"],["==",["get","subclass"],"parking"]]""")
         val name = Expression.coalesce(Expression.get("name:en"), Expression.get("name"))
-        val publicName = Expression.switchCase(parking, Expression.coalesce(name, Expression.literal("P")), name)
         fun poiLayer(id: String, filter: Expression, text: Expression): SymbolLayer =
             SymbolLayer(id, "openmaptiles").withSourceLayer("poi").withFilter(filter).withProperties(
                 textField(text),
@@ -437,8 +442,7 @@ internal class VectorBasemap(
                 textHaloWidth(1.25f)
             ).apply { minZoom = 15f }
 
-        style.addLayer(poiLayer("terra-public-poi", Expression.all(publicPlaces,Expression.not(parking)), name))
-        style.addLayer(poiLayer("terra-parking", parking, publicName).apply {minZoom=17f})
+        style.addLayer(poiLayer("terra-public-poi",publicPlaces,name))
     }
 
     private fun applyPalette(style: Style) {
@@ -658,6 +662,7 @@ internal class VectorBasemap(
     // Use a point inside the actual picked roof footprint, not an unprojected
     // screen coordinate that may fall on a different building at high pitch.
     fun pickedBuilding(screen:PointF):Pair<org.osmdroid.util.GeoPoint,String?>? {
+        pickedRoof=null
         if(!showing || (lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM)return null
         val hits=renderer?.queryRenderedFeatures(screen,"building-3d","terra-night-buildings") ?: return null
         for(feature in hits) {
@@ -667,11 +672,11 @@ internal class VectorBasemap(
                 else->continue
             }
             for(rings in polygons) {
-                val outer=rings.firstOrNull()?:continue
-                if(outer.size<4)continue
-                val lon=outer.map{it.longitude()}.average()
-                val lat=outer.map{it.latitude()}.average()
-                if(!DestinationBuildingPolicy.contains(rings,lon,lat))continue
+                val inside=DestinationBuildingPolicy.interior(rings) ?: continue
+                val lat=inside.latitude();val lon=inside.longitude()
+                val height=runCatching{feature.getNumberProperty("render_height")?.toDouble()}.getOrNull()
+                pickedRoof=DestinationBuilding(feature.id()?.toLongOrNull() ?: 0L,
+                    height?.takeIf{it.isFinite() && it>0.0} ?: 3.0,rings,inside)
                 val name=runCatching {feature.getStringProperty("name:en") ?: feature.getStringProperty("name")}.getOrNull()
                 return org.osmdroid.util.GeoPoint(lat,lon) to name
             }
@@ -727,7 +732,9 @@ internal class VectorBasemap(
             }
             destinationArea=DestinationAreaPolicy.find(areas,target.longitude,target.latitude)
         } else {
-            destinationBuilding=roofs[roofKey(target)] ?: DestinationBuildingPolicy.find(
+            destinationBuilding=pickedRoof?.takeIf {roof->
+                roof.anchor?.let{it.latitude()==target.latitude && it.longitude()==target.longitude}==true
+            } ?: roofs[roofKey(target)] ?: DestinationBuildingPolicy.find(
                 source.querySourceFeatures(arrayOf("building"), null),target.longitude,target.latitude,true
             )?.takeIf {it.height>0.0}
         }
@@ -758,7 +765,7 @@ internal class VectorBasemap(
             val visible = when {
                 layer.sourceLayer == "transportation" -> true // One-way arrows.
                 labels == BasemapLabels.NONE -> false
-                layer.id == "terra-public-poi" || layer.id == "terra-parking" -> labels == BasemapLabels.PUBLIC
+                layer.id == "terra-public-poi" -> labels == BasemapLabels.PUBLIC
                 layer.sourceLayer == "poi" -> labels == BasemapLabels.ALL
                 else -> labels == BasemapLabels.ALL || layer.sourceLayer in setOf("transportation_name","place","water_name","waterway")
             }
@@ -766,7 +773,8 @@ internal class VectorBasemap(
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
             if(layer.sourceLayer=="poi") {
                 val original=nativePoiFilters[layer.id] ?: Expression.literal(true)
-                layer.setFilter(if(diningVisible)original else Expression.all(original,withoutDining))
+                val filtered=Expression.all(original,withoutParkingAndMarkets)
+                layer.setFilter(if(diningVisible)filtered else Expression.all(filtered,withoutDining))
             }
         }
     }

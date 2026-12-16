@@ -6,13 +6,24 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/** Resolve a name only from a named building footprint containing the
+/** Resolve details only from a building footprint containing the
  * chosen point. Nearby unrelated businesses are never guessed as its name. */
 internal object BuildingNameResolver {
+    fun details(tags:Map<String,String>,fallback:String):String {
+        fun field(key:String)=tags[key]?.trim()?.takeIf{it.isNotBlank()}?.take(80)
+        val type=(field("tourism") ?: field("building")?.takeUnless{it=="yes"})
+            ?.replace('_',' ')?.replaceFirstChar{it.uppercaseChar()} ?: fallback
+        val address=listOfNotNull(field("addr:housenumber"),field("addr:street"),field("addr:city")).joinToString(" ")
+        val height=field("height")?.let{if(it.toDoubleOrNull()!=null)"$it m" else it}
+        return listOfNotNull(type,address.takeIf{it.isNotBlank()},height,
+            field("building:levels")?.let{"$it floors"},field("architect"),
+            field("building:architecture") ?: field("architecture"),field("start_date"))
+            .distinct().joinToString(" · ").take(300)
+    }
     fun resolve(lat:Double,lon:Double):String?=resolvePlace(lat,lon)?.name
     fun resolvePlace(lat:Double,lon:Double):ReconObjective? {
         if(!GpsDisplayPolicy.validCoordinate(lat,lon))return null
-        val query="[out:json][timeout:8];way[\"building\"][\"name\"](around:75,$lat,$lon);out geom 60;"
+        val query="[out:json][timeout:8];way[\"building\"](around:160,$lat,$lon);out geom 180;"
         val conn=URL("https://overpass.private.coffee/api/interpreter?data="+
             URLEncoder.encode(query,"UTF-8")).openConnection() as HttpURLConnection
         return try {
@@ -28,7 +39,7 @@ internal object BuildingNameResolver {
                 val tags=e.optJSONObject("tags")?:continue
                 val name=tags.optString("name:en").ifBlank{tags.optString("name")}.trim().take(100)
                 val geometry=e.optJSONArray("geometry")?:continue
-                if(name.isBlank() || geometry.length()<4)continue
+                if(geometry.length()<4)continue
                 val ring=(0 until geometry.length()).mapNotNull{j->
                     val p=geometry.optJSONObject(j)?:return@mapNotNull null
                     val y=p.optDouble("lat");val x=p.optDouble("lon")
@@ -40,7 +51,10 @@ internal object BuildingNameResolver {
                 val id=e.optLong("id");if(id<=0)continue
                 if(area>0 && area<smallest){
                     smallest=area
-                    best=ReconObjective("osm_way_"+id,name,"ARCH",lat,lon,"OpenStreetMap • "+tags.optString("building"),"https://www.openstreetmap.org/way/"+id)
+                    val info=details(PlaceActivities.tags(tags),"Building")
+                    val address=listOf(tags.optString("addr:housenumber"),tags.optString("addr:street")).joinToString(" ").trim()
+                    val title=name.ifBlank{address.ifBlank{info.substringBefore(" · ")}}
+                    best=ReconObjective("osm_way_"+id,title,"ARCH",lat,lon,info,"https://www.openstreetmap.org/way/"+id)
                 }
             }
             best

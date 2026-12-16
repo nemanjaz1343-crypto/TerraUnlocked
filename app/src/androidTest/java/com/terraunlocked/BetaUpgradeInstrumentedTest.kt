@@ -164,18 +164,13 @@ class BetaUpgradeInstrumentedTest {
                 val toggleParams=(field("mapControlsToggle").get(activity) as android.view.View)
                     .layoutParams as android.widget.FrameLayout.LayoutParams
                 assertTrue(plannerParams.bottomMargin>=toggleParams.bottomMargin+toggleParams.height)
-                val mediaHeading=card.getChildAt(card.childCount-2) as android.widget.TextView
-                assertEquals("ATTACH MEDIA",mediaHeading.text.toString())
-                val directRow=card.getChildAt(card.childCount-3) as android.view.ViewGroup
-                val destinationRow=card.getChildAt(card.childCount-4) as android.view.ViewGroup
-                assertTrue(destinationRow.bottom<=directRow.top)
-                assertTrue(directRow.bottom<=mediaHeading.top)
-                assertTrue(mediaHeading.bottom<=footer.top)
-                assertEquals(3,destinationRow.childCount)
-                assertTrue(directRow.childCount>=2)
+                val destinationRow=card.getChildAt(card.childCount-2) as android.view.ViewGroup
+                assertTrue(destinationRow.bottom<=footer.top)
+                assertTrue(destinationRow.childCount>=5)
+                assertTrue((0 until destinationRow.childCount).any{destinationRow.getChildAt(it).contentDescription=="Remove objective"})
                 val mediaDescriptions=(0 until footer.childCount).map{footer.getChildAt(it).contentDescription?.toString()}
                 assertTrue(mediaDescriptions.containsAll(listOf("Photo","Video","Audio")))
-                for(row in listOf(destinationRow,directRow,footer)) {
+                for(row in listOf(destinationRow,footer)) {
                     assertTrue(row.bottom<=card.height-card.paddingBottom+1)
                     for(i in 0 until row.childCount) {
                         val control=row.getChildAt(i)
@@ -366,10 +361,10 @@ class BetaUpgradeInstrumentedTest {
                 assertTrue(File(context.filesDir,linked).isFile)
                 assertTrue(journal.load().any{linked in it.attachments})
                 val card=field("hologramCard").get(activity) as android.view.View
-                val labels=views(card).filterIsInstance<android.widget.TextView>().map{it.text.toString()}
+                val labels=views(card).mapNotNull{it.contentDescription?.toString()}
                 assertTrue(labels.any{it=="SET DESTINATION" || it=="CLEAR DESTINATION"})
                 assertTrue(labels.any{it=="ADD TO ADVENTURE" || it=="REMOVE FROM ADVENTURE"})
-                assertTrue(labels.contains("ATTACH MEDIA"))
+                assertTrue(labels.containsAll(listOf("Attach media","Photo","Video","Audio","Remove objective")))
             }
         } finally {
             instrument.runOnMainSync{activity.finish()}

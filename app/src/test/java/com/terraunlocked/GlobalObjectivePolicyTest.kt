@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GlobalObjectivePolicyTest {
+    @Test fun culturalAndArchitecturalPlacesShowAtCityZoom() {
+        for(tags in listOf(mapOf("tourism" to "aquarium"),mapOf("building" to "museum"),
+            mapOf("building" to "yes","height" to "175"),mapOf("architect" to "Example"))) {
+            assertEquals(3,GlobalObjectivePolicy.tier(tags))
+        }
+        assertEquals("NATURE",GlobalObjectivePolicy.category(mapOf("tourism" to "aquarium")))
+        assertEquals("ART",GlobalObjectivePolicy.category(mapOf("tourism" to "museum")))
+        assertEquals("Tower · 170 m · 40 floors",BuildingNameResolver.details(
+            mapOf("building" to "tower","height" to "170","building:levels" to "40"),"Building"))
+    }
+
     @Test fun fiveImportanceLevelsFollowZoom() {
         assertEquals(1,GlobalObjectivePolicy.visibleTier(2.0))
         assertEquals(3,GlobalObjectivePolicy.visibleTier(8.0))

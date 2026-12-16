@@ -2,11 +2,11 @@
 set -euo pipefail
 
 apk=app/build/outputs/apk/release/app-release.apk
-previous_url=https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.38/TerraUnlocked-v0.5.38.apk
+previous_url=https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.39/TerraUnlocked-v0.5.39.apk
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 curl -fLsS --retry 3 --max-time 90 "$previous_url" -o "$tmp/previous.apk"
-printf '%s  %s\n' '2314671a0daaa00d74a951dd9519cde6d735f4510ff1565deb79d6cf7902bfa0' "$tmp/previous.apk" | sha256sum -c
+printf '%s  %s\n' '523010e32716ea40c8d039a8171747d82fbe9e7c073ab81c11fbfba47a5da2e2' "$tmp/previous.apk" | sha256sum -c
 cert() {
   "$TERRA_APKSIGNER" verify --print-certs "$1" |
     awk '/certificate SHA-256 digest:/ {print $NF}'
@@ -17,7 +17,7 @@ new_signer=$(cert "$apk")
 badging="$(dirname "$TERRA_APKSIGNER")/aapt"
 old_package=$("$badging" dump badging "$tmp/previous.apk" | awk '/^package:/ {print}')
 new_package=$("$badging" dump badging "$apk" | awk '/^package:/ {print}')
-[[ "$old_package" == "package: name='com.terraunlocked' versionCode='167' versionName='0.5.38'"* ]]
-[[ "$new_package" == "package: name='com.terraunlocked' versionCode='168' versionName='0.5.39'"* ]]
-printf 'Verified matching APK certificates and package, with versionCode 167 -> 168.\n'
+[[ "$old_package" == "package: name='com.terraunlocked' versionCode='168' versionName='0.5.39'"* ]]
+[[ "$new_package" == "package: name='com.terraunlocked' versionCode='169' versionName='0.5.40'"* ]]
+printf 'Verified matching APK certificates and package, with versionCode 168 -> 169.\n'
 sha256sum "$apk"

@@ -50,10 +50,26 @@ class ObjectiveStore(context:Context) {
     var active:String?
         get()=prefs.getString("active",null)
         set(v){prefs.edit().putString("active",v).apply()}
-    // Public destinations are catalog-owned. A client cannot suppress them.
-    // Only user-created private pins can carry legacy local hiding flags.
-    fun isHidden(id:String)=id.startsWith("saved_") && prefs.getBoolean("hidden_"+id,false)
+    // A user can hide a catalogue item locally without altering the catalogue.
+    private var removed=prefs.getStringSet("removed_catalog",emptySet()).orEmpty().toSet()
+    fun hasRemoved()=removed.isNotEmpty()
+    fun removeLocal(id:String):Boolean {
+        if(id.startsWith("saved_"))return deleteCustom(id)
+        removed=removed+id
+        prefs.edit().putStringSet("removed_catalog",removed).apply()
+        if(active==id)active=null
+        return true
+    }
+    fun restoreRemoved(){
+        removed=emptySet()
+        prefs.edit().remove("removed_catalog").apply()
+    }
+    fun isHidden(id:String)=id in removed || id.startsWith("saved_") && prefs.getBoolean("hidden_"+id,false)
     fun hide(id:String,hidden:Boolean=true){
+        if(!hidden && id in removed) {
+            removed=removed-id
+            prefs.edit().putStringSet("removed_catalog",removed).apply()
+        }
         if(hidden && !id.startsWith("saved_"))return
         prefs.edit().putBoolean("hidden_"+id,hidden).apply()
     }
@@ -95,6 +111,19 @@ class ObjectiveStore(context:Context) {
         prefs.edit().putString("custom_places",arr.toString()).apply()
         return item
     }
+    fun enrich(pin:ReconObjective,place:ReconObjective,autoName:Boolean):ReconObjective? {
+        val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
+        for(i in 0 until arr.length()) {
+            val item=arr.getJSONObject(i)
+            if(item.optString("id")!=pin.id)continue
+            if(item.optDouble("lat")!=pin.latitude || item.optDouble("lon")!=pin.longitude)return null
+            if(autoName && item.optString("name")==pin.name)item.put("name",place.name)
+            item.put("brief",place.brief)
+            prefs.edit().putString("custom_places",arr.toString()).apply()
+            return pin.copy(name=item.getString("name"),brief=place.brief)
+        }
+        return null
+    }
     fun moveCustom(id:String,lat:Double,lon:Double):Boolean {
         if(!GpsDisplayPolicy.validCoordinate(lat,lon))return false
         val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
@@ -102,13 +131,14 @@ class ObjectiveStore(context:Context) {
             val item=arr.getJSONObject(i)
             if(item.optString("id")==id){
                 item.put("lat",lat);item.put("lon",lon)
+                item.put("brief","Saved from map")
                 prefs.edit().putString("custom_places",arr.toString()).apply()
                 return true
             }
         }
         return false
     }
-    /** Delete only user-created objectives. Public catalog entries cannot be deleted or hidden by the client. */
+    /** Only personal entries are physically deleted. */
     fun deleteCustom(id:String):Boolean {
         if(!id.startsWith("saved_"))return false
         val source=runCatching{

@@ -38,11 +38,11 @@ internal class GlobalObjectiveStore(context:Context) {
                 val items=decode(j.optJSONArray("items"))
                 if(key.matches(Regex("^(food_)?[2-5]_-?[0-9]+_-?[0-9]+$")) &&
                     (prefs.getInt("dining_schema",0)==2 || !key.startsWith("food_")))
-                    cells[key]=GlobalObjectiveCell(key,if(prefs.getInt("public_evidence_schema",0)==2 && (prefs.getInt("green_schema",0)==1 || key.startsWith("food_")))j.optLong("at") else 0L,items)
+                    cells[key]=GlobalObjectiveCell(key,if(prefs.getInt("public_evidence_schema",0)==3 && (prefs.getInt("green_schema",0)==1 || key.startsWith("food_")))j.optLong("at") else 0L,items)
             }
             val pins=JSONArray(prefs.getString("pinned","[]"))
             decode(pins).take(160).forEach{pinned[it.objective.id]=it}
-            prefs.edit().putInt("dining_schema",2).putInt("green_schema",1).putInt("public_evidence_schema",2).apply()
+            prefs.edit().putInt("dining_schema",2).putInt("green_schema",1).putInt("public_evidence_schema",3).apply()
         }
     }
 
@@ -188,22 +188,33 @@ internal class GlobalObjectiveStore(context:Context) {
         val north=(south+size+.008).coerceAtMost(89.9)
         val east=(west+size+.008).coerceAtMost(179.9)
         val box="${south},${west},${north},${east}"
+        val highlights="""nwr["tourism"~"^(aquarium|museum)$"]["name"]($box);
+            nwr["amenity"~"^(aquarium|museum)$"]["name"]($box);
+            nwr["building"~"^(museum|skyscraper)$"]["name"]($box);
+            way["building"]["architect"]["name"]($box);
+            way["building"]["building:architecture"]["name"]($box);
+            way["building"]["architecture"]["name"]($box);
+            way["building"]["heritage"]["name"]($box);
+            way["building"]["height"]["name"]($box)(if:number(t["height"])>=150);"""
         val query=if(foodOnly)"""[out:json][timeout:20];(
             nwr["amenity"~"^(restaurant|fast_food|cafe|food_court)$"]["name"]($box);
         );out center 220;""".trimIndent() else when(band) {
             2->"""[out:json][timeout:22];(
-                nwr["tourism"~"^(attraction|museum|gallery|zoo|theme_park)$"]["name"]($box);
+                $highlights
+                nwr["tourism"~"^(attraction|gallery|zoo|theme_park)$"]["name"]($box);
                 nwr["historic"~"^(castle|monument|archaeological_site|fort)$"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall)$"]["name"]($box);
             );out center 240;""".trimIndent()
             3->"""[out:json][timeout:22];(
-                nwr["tourism"~"^(attraction|museum|gallery|viewpoint|camp_site|caravan_site)$"]["name"]($box);
+                $highlights
+                nwr["tourism"~"^(attraction|gallery|viewpoint|camp_site|caravan_site)$"]["name"]($box);
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance)$"]["name"]($box);
                 nwr["leisure"~"^(nature_reserve|park|garden)$"]["name"]($box);
             );out center 240;""".trimIndent()
             else->"""[out:json][timeout:22];(
-                nwr["tourism"~"^(attraction|museum|gallery|viewpoint|camp_site|caravan_site|artwork)$"]["name"]($box);
+                $highlights
+                nwr["tourism"~"^(attraction|gallery|viewpoint|camp_site|caravan_site|artwork)$"]["name"]($box);
                 nwr["historic"]["name"]($box);
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
                 nwr["leisure"~"^(nature_reserve|park|garden|sports_centre|stadium)$"]["name"]($box);
@@ -283,7 +294,7 @@ internal class GlobalObjectiveStore(context:Context) {
                 x !in -180.0..180.0 || y !in -90.0..90.0)continue
             val labels=mutableMapOf<String,String>()
             for(key in listOf("historic","heritage","heritage:operator","tourism",
-                "natural","leisure","wikidata","wikipedia","amenity","price:range","price")) {
+                "building","height","architect","building:architecture","architecture","natural","leisure","wikidata","wikipedia","amenity","price:range","price")) {
                 val value=tags.optString(key)
                 if(value.isNotBlank())labels[key]=value
             }
@@ -291,13 +302,15 @@ internal class GlobalObjectiveStore(context:Context) {
             val category=if(green)"NATURE" else GlobalObjectivePolicy.category(labels)
             if(foodOnly && !FoodPricePolicy.isFood(category))continue
             val id=GlobalObjectivePolicy.stableId(type,osmId)
-            val brief="OpenStreetMap • "+(tags.optString("amenity")
+            val baseBrief="OpenStreetMap • "+(tags.optString("amenity")
                 .ifBlank{tags.optString("historic")}
                 .ifBlank{tags.optString("tourism")}
                 .ifBlank{tags.optString("natural")}
                 .ifBlank{tags.optString("leisure")}
                 .ifBlank{tags.optString("landuse")}
                 .ifBlank{"Mapped destination"}).take(65)
+            val brief=if(tags.has("building") && !foodOnly)
+                BuildingNameResolver.details(metadata,baseBrief) else baseBrief
             val access=if(tags.optString("natural")=="beach") {
                 val conditional=tags.has("access:conditional")||tags.has("foot:conditional")||tags.has("fee:conditional")
                 val status=BeachAccessPolicy.classify(tags.optString("access"),tags.optString("fee"),conditional,tags.optString("foot"))

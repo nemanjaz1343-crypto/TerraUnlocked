@@ -9,6 +9,13 @@ import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
 class DestinationBuildingPolicyTest {
+    @Test fun anchorAvoidsAnOpenCourtyard() {
+        val rings=listOf(square(0.0,0.0,10.0),square(2.0,2.0,6.0))
+        val anchor=requireNotNull(DestinationBuildingPolicy.interior(rings))
+        assertEquals(true,DestinationBuildingPolicy.contains(rings,anchor.longitude(),anchor.latitude()))
+        assertNull(DestinationBuildingPolicy.interior(emptyList()))
+    }
+
     @Test fun picksTheSmallestVisiblePartContainingTheDestination() {
         val exterior = building(1, square(0.0, 0.0, 10.0), 8)
         val tower = building(2, square(2.0, 2.0, 4.0), 70)

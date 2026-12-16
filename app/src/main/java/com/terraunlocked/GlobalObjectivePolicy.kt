@@ -114,6 +114,8 @@ internal object GlobalObjectivePolicy {
     fun stableId(type:String,id:Long):String="osm_${type}_${id}"
 
     fun category(tags:Map<String,String>):String=FoodPricePolicy.category(tags)?:when {
+        tags["tourism"]=="aquarium" || tags["amenity"]=="aquarium"->"NATURE"
+        tags["tourism"]=="museum" || tags["amenity"]=="museum" || tags["building"]=="museum"->"ART"
         tags["leisure"] in setOf("sports_centre","stadium")->"SPORT"
         tags["natural"]!=null || tags["leisure"]=="nature_reserve" ||
             tags["leisure"]=="park"->"NATURE"
@@ -134,6 +136,10 @@ internal object GlobalObjectivePolicy {
                 historic in setOf("castle","monument","archaeological_site") ||
                 tourism=="attraction")->2
             hasWiki->3
+            tourism=="aquarium" || tags["amenity"] in setOf("museum","aquarium") ||
+                tags["building"] in setOf("museum","skyscraper") || tags["architect"]!=null ||
+                (tags["height"]?.substringBefore(" ")?.toDoubleOrNull() ?: 0.0)>=150.0->3
+            tags["building:architecture"]!=null || tags["architecture"]!=null->4
             // Many cities have poor wikidata coverage in OSM. Named tourist
             // sights still deserve city-level visibility without a wiki tag.
             tourism in setOf("museum","attraction","gallery","zoo","theme_park") ||

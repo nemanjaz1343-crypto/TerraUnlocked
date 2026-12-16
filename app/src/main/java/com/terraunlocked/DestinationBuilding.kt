@@ -43,6 +43,34 @@ internal object DestinationBuildingPolicy {
     const val MID_HEIGHT = 0.48
     const val NEAR_HEIGHT = 0.64
 
+    // Scan across the footprint when its centre is outside or in a courtyard.
+    fun interior(rings:List<List<Point>>):Point? {
+        val outer=rings.firstOrNull()?.takeIf{it.size>=4} ?: return null
+        val south=outer.minOf{it.latitude()}
+        val north=outer.maxOf{it.latitude()}
+        val lon=(outer.minOf{it.longitude()}+outer.maxOf{it.longitude()})*.5
+        val lat=(north+south)*.5
+        if(contains(rings,lon,lat))return visualAnchor(rings,lon,lat)
+        var best:Point?=null
+        var width=0.0
+        for(i in 1..9) {
+            val y=south+(north-south)*i/10.0
+            val xs=mutableListOf<Double>()
+            for(ring in rings)for(j in 1 until ring.size) {
+                val a=ring[j-1];val b=ring[j]
+                if((a.latitude()>y)!=(b.latitude()>y))
+                    xs.add(a.longitude()+(y-a.latitude())*(b.longitude()-a.longitude())/(b.latitude()-a.latitude()))
+            }
+            xs.sort()
+            for(j in 1 until xs.size step 2) {
+                val x=(xs[j-1]+xs[j])*.5
+                if(xs[j]-xs[j-1]>width && contains(rings,x,y)) {
+                    width=xs[j]-xs[j-1];best=Point.fromLngLat(x,y)
+                }
+            }
+        }
+        return best
+    }
     fun find(features: List<Feature>, longitude: Double, latitude: Double, extruded: Boolean): DestinationBuilding? =
         features.asSequence().mapNotNull { feature ->
             val id = feature.id()?.toLongOrNull()?.takeIf { it > 0L } ?: return@mapNotNull null
