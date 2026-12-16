@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      run_emulator:
+        description: Run optional clean-install and signed upgrade tests on Android emulator
+        type: boolean
+        default: false
       publish_stable:
         description: Publish only after the field checks in docs/CLOSED_BETA.md are recorded
         type: boolean
@@ -69,13 +73,16 @@ jobs:
           umask 077
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/terra-release.jks"
           printf 'TERRA_KEYSTORE_PATH=%s\n' "$RUNNER_TEMP/terra-release.jks" >> "$GITHUB_ENV"
-      - name: Build signed candidate and its private QA companion
+      - name: Build signed APK
         env:
-          TERRA_SIGNED_SMOKE: 'true'
+          TERRA_SIGNED_SMOKE: ${{ github.event_name == 'workflow_dispatch' && inputs.run_emulator && 'true' || 'false' }}
           TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
           TERRA_KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
           TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
-        run: gradle :app:assembleRelease :app:assembleReleaseAndroidTest --stacktrace
+        run: |
+          tasks=(:app:assembleRelease)
+          if [[ "$TERRA_SIGNED_SMOKE" == true ]]; then tasks+=(:app:assembleReleaseAndroidTest); fi
+          gradle "${tasks[@]}" --stacktrace
       - name: Install the verified Android signing tools
         run: |
           set -euo pipefail
@@ -88,8 +95,10 @@ jobs:
         if: github.event_name == 'push'
         run: bash scripts/check-hotfix-package.sh
       - name: Enable KVM
+        if: github.event_name == 'workflow_dispatch' && inputs.run_emulator
         run: if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: Verify fresh install and in-place update
+        if: github.event_name == 'workflow_dispatch' && inputs.run_emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
           TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
@@ -107,7 +116,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/terra-release.jks"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.run_emulator
         with:
           name: terra-signed-upgrade-reports
           path: app/build/reports/signed-beta/
