@@ -223,7 +223,7 @@ internal class GlobalObjectiveStore(context:Context) {
         for(host in listOf("https://overpass.private.coffee/api/interpreter",
             "https://overpass-api.de/api/interpreter")) {
             try {
-                val conn=URL(host).openConnection() as HttpURLConnection
+                val conn=TerraNetwork.open(URL(host))
                 try {
                     conn.requestMethod="POST"
                     conn.doOutput=true
@@ -248,7 +248,7 @@ internal class GlobalObjectiveStore(context:Context) {
             } catch(error:Exception){
                 last=error
                 if(foodOnly)try{
-                    val fallback=URL(host+"?"+payload).openConnection() as HttpURLConnection
+                    val fallback=TerraNetwork.open(URL(host+"?"+payload))
                     try{
                         fallback.connectTimeout=7000;fallback.readTimeout=24000
                         fallback.setRequestProperty("User-Agent","TerraUnlocked Global Objectives")

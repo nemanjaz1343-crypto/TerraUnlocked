@@ -42,6 +42,39 @@ jobs:
           path: app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
 
+  play-preflight:
+    # Compile and inspect the store candidate. No signing secrets, APK/AAB upload,
+    # emulator or public release can be triggered by this preparation pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install Android 16 SDK
+        run: sdkmanager 'platforms;android-36'
+      - name: Compile Play bundle and run unit tests
+        run: gradle -PterraDistribution=play :app:testDebugUnitTest :app:bundleRelease --stacktrace
+      - name: Verify the merged release manifest
+        run: |
+          set -euo pipefail
+          manifest=$(find app/build/intermediates/merged_manifests/release app/build/intermediates/merged_manifest/release -name AndroidManifest.xml 2>/dev/null | head -n1 || true)
+          test -n "$manifest"
+          python3 scripts/verify_play_manifest.py "$manifest"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-play-unit-regression
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
   signed-candidate:
     if: |
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||

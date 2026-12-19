@@ -69,7 +69,7 @@ class TaxiStandStore(context:Context) {
         var lastFailure:Throwable?=null
         for(endpoint in sources) {
             try {
-                val connection=(URL(endpoint).openConnection() as HttpURLConnection).apply {
+                val connection=TerraNetwork.open(URL(endpoint)).apply {
                     requestMethod="POST"
                     doOutput=true
                     connectTimeout=9000

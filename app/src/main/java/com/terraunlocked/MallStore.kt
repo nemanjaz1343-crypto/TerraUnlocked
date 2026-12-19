@@ -186,7 +186,7 @@ internal class MallStore(context:Context) {
         var error:Throwable?=null
         for(host in hosts) {
             try {
-                val connection=(URL(host).openConnection() as HttpURLConnection).apply{
+                val connection=TerraNetwork.open(URL(host)).apply{
                     requestMethod="POST";doOutput=true
                     connectTimeout=9000;readTimeout=30000
                     setRequestProperty("Content-Type",

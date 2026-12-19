@@ -83,7 +83,7 @@ internal object PlaceActivities {
             way["highway"="cycleway"]$around;
         );out tags 120;""".trimIndent()
         val url="https://overpass.private.coffee/api/interpreter?data="+URLEncoder.encode(query,"UTF-8")
-        val conn=URL(url).openConnection() as HttpURLConnection
+        val conn=TerraNetwork.open(URL(url))
         try {
             conn.connectTimeout=5000;conn.readTimeout=18000
             conn.setRequestProperty("User-Agent","TerraUnlocked Place Activities")

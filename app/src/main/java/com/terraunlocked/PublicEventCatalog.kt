@@ -23,7 +23,7 @@ internal class PublicEventCatalog(private val context:Context) {
         now-prefs.getLong("checked",0L)>15L*60000L
     fun requestRefresh(){prefs.edit().remove("checked").apply()}
     fun refresh():List<TerraEvent> {
-        val conn=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/app/src/main/assets/dubai-events.json").openConnection() as HttpURLConnection
+        val conn=TerraNetwork.open(URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/app/src/main/assets/dubai-events.json"))
         val raw=try{
             conn.useCaches=false
             conn.connectTimeout=6000;conn.readTimeout=10000
@@ -43,7 +43,7 @@ internal class PublicEventCatalog(private val context:Context) {
             prefs.edit().putLong("checked",System.currentTimeMillis()).apply()
         }
         runCatching {
-            val global=URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/feeds/global-events.json").openConnection() as HttpURLConnection
+            val global=TerraNetwork.open(URL("https://raw.githubusercontent.com/nemanjaz1343-crypto/TerraUnlocked/main/feeds/global-events.json"))
             val body=try { global.useCaches=false;global.connectTimeout=6000;global.readTimeout=10000; if(global.responseCode!=200)throw java.io.IOException("Global feed unavailable");global.inputStream.bufferedReader().use{it.readText()} } finally {global.disconnect()}
             globalItems=parse(body)
             prefs.edit().putString("global_catalog",body).apply()
