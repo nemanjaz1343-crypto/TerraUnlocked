@@ -38,6 +38,31 @@ jobs:
       - name: Compile independent cloud development APK (do not upload)
         if: github.event_name == 'pull_request'
         run: gradle -PterraCloudDev=true :app:assembleDebug --stacktrace
+      # Only the encrypted bytes are made available as an artifact. The
+      # recipient private key is never present in the repo or the CI runner.
+      - name: Verify and encrypt local-only cloud test package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'terra-release-preparation-20261219' && hashFiles('.github/cloud-dev-delivery-cert.pem') != ''
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          signer=$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          test -n "$signer"
+          aapt="$(dirname "$signer")/aapt"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$apk"
+          "$signer" verify --verbose "$apk"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.terraunlocked.cloudtest'"
+          mkdir -p "$RUNNER_TEMP/terra-encrypted"
+          sha256sum "$apk" | awk '{print $1}' > "$RUNNER_TEMP/terra-encrypted/apk.sha256"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER \
+            -out "$RUNNER_TEMP/terra-encrypted/terra-cloud-dev.apk.cms" .github/cloud-dev-delivery-cert.pem
+      - uses: actions/upload-artifact@v4
+        if: success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'terra-release-preparation-20261219' && hashFiles('.github/cloud-dev-delivery-cert.pem') != ''
+        with:
+          name: terra-cloud-dev-encrypted
+          path: ${{ runner.temp }}/terra-encrypted/
+          retention-days: 1
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -593,8 +593,8 @@ class MainActivity : Activity(), SensorEventListener {
         val chosen=journeyStore.ids().toMutableSet()
         objectiveStore.active?.let{chosen.add(it)}
         val retained=chosen.mapNotNull{previousPlaces[it]}
-        return (explorationSeeds + retained + objectiveStore.customPlaces() + regionalObjectives +
-            currentCloudPack()?.objectives.orEmpty() +
+        return (explorationSeeds + retained + objectiveStore.customPlaces() +
+            currentCloudPack()?.objectives.orEmpty() + regionalObjectives +
             globalObjectiveStore.savedObjectives().filter{it.id in chosen})
             .filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
     }
@@ -707,7 +707,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(o.id.startsWith("cloud_") && ::map.isInitialized &&
             o.id!=objectiveStore.active && o.id !in journeyStore.ids()) {
             val minimum=currentCloudPack()?.byId?.get(o.id)?.minimumZoom ?: 12.5
-            if(map.zoomLevelDouble<minimum)return false
+            if(map.zoomLevelDouble<minOf(minimum,map.maxZoomLevel))return false
         }
         if(KitObjectiveCategory.of(o)=="beach" && !layerVisible("BEACH_ACCESS"))return false
         val category=o.category.uppercase(java.util.Locale.US)
@@ -6633,7 +6633,7 @@ class MainActivity : Activity(), SensorEventListener {
                     .setMessage(listOf(o.brief,g.attribution,g.sourceLicense,o.source).filter{it.isNotBlank()}.joinToString("\n\n"))
                     .setPositiveButton("SHOW ON MAP"){_,_->
                         followUser=false
-                        map.controller.setZoom(maxOf(15.0,g.minimumZoom))
+                        map.controller.setZoom(maxOf(15.0,g.minimumZoom).coerceAtMost(map.maxZoomLevel))
                         map.controller.setCenter(GeoPoint(o.latitude,o.longitude))
                         handler.post{showObjective(o)}
                     }.setNegativeButton("BACK"){_,_->showCloudDestinations(title,goals)}.show()

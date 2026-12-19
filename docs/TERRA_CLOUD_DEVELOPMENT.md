@@ -15,7 +15,7 @@
 3. In Supabase Dashboard > Project Settings > API Keys, copy the **publishable** key (sb_publishable_ prefix). Never enter a database password, service role key, or sb_secret_ key.
 4. In the test app: Settings > Data > Backup / Data > EXPERIENCE PACKS / CLOUD > Connect to TERRA Cloud. Paste the publishable key. Current expected status: CLOUD / CONNECTED — NO PUBLISHED PACKS, and dialog title "Connected · publishing paused".
 5. Press Sync catalog now; switch Offline ON and repeat: it must not make new requests. Switch back OFF. Restart the app; persisted manifest should be available and automatic foreground refresh occurs if due.
-6. No APK/AAB upload or new GitHub Release is part of this PR.
+6. No plaintext APK/AAB upload or new GitHub Release is part of this PR. If a one-time recipient certificate is present, CI verifies the isolated debug APK and uploads only an authenticated AES-256-GCM CMS encrypted artifact for private delivery. The decryption key stays outside GitHub.
 
 ## V1 protocol, no live editorial access
 Manifest GET:
