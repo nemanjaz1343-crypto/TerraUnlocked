@@ -105,12 +105,12 @@ internal class CloudCatalogClient(private val publishableKey:String, private val
             conn.setRequestProperty("apikey",publishableKey)
             conn.setRequestProperty("Accept","application/json")
             if(accessToken!=null)conn.setRequestProperty("Authorization","Bearer "+accessToken)
+            conn.setRequestProperty("User-Agent","TERRA Cloud Preview")
             if(body!=null) {
                 conn.doOutput=true
                 conn.setRequestProperty("Content-Type","application/json")
                 conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
             }
-            conn.setRequestProperty("User-Agent","TERRA Cloud Dev")
             if(conn.responseCode!=200)throw IOException("Cloud HTTP "+conn.responseCode)
             if(conn.contentLengthLong>max)throw IOException("Cloud response too large")
             val output=ByteArrayOutputStream()
