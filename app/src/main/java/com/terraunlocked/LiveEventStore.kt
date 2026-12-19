@@ -98,7 +98,7 @@ internal class LiveEventStore(context:Context) {
             "startDateTime" to iso.format(Instant.ofEpochMilli(now-86400000L)),
             "endDateTime" to iso.format(Instant.ofEpochMilli(now+EventPolicy.WINDOW_MS)))
         val query=params.entries.joinToString("&"){it.key+"="+URLEncoder.encode(it.value,"UTF-8")}
-        val conn=URL("https://app.ticketmaster.com/discovery/v2/events.json?"+query).openConnection() as HttpURLConnection
+        val conn=TerraNetwork.open(URL("https://app.ticketmaster.com/discovery/v2/events.json?"+query))
         val json=try{
             conn.connectTimeout=8000;conn.readTimeout=15000
             if(conn.responseCode!=200)throw java.io.IOException("Event provider HTTP "+conn.responseCode)

@@ -178,11 +178,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showMapCredits() {
-        val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain", "Metro station data / ODbL", "RTA station names and codes")
+        val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain", "Metro station data / ODbL", "RTA station names and codes", "Weather data / Open-Meteo")
         val urls=arrayOf("https://www.openstreetmap.org/copyright",
             "https://openmaptiles.org/docs/terminology/attribution/",
             "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/",
-            "https://metroly.zzxxccvv.com/en/about/data", "https://www.rta.ae/wps/portal/rta/ae/public-transport/metro-stations-map")
+            "https://metroly.zzxxccvv.com/en/about/data", "https://www.rta.ae/wps/portal/rta/ae/public-transport/metro-stations-map", "https://open-meteo.com/")
         android.app.AlertDialog.Builder(this).setTitle("Map sources")
             .setItems(names) {_,index->
                 startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(urls[index])))
@@ -327,6 +327,13 @@ class MainActivity : Activity(), SensorEventListener {
     // Draw only reads this snapshot; networking/cache writes run on a worker.
     private val globalObjectiveStore by lazy{GlobalObjectiveStore(applicationContext)}
     private val objectiveLinkResolver by lazy{ObjectiveLinkResolver(applicationContext)}
+    private val cloudCatalog by lazy{TerraCloudStore(applicationContext)}
+    private val cloudWorker=java.util.concurrent.Executors.newSingleThreadExecutor{
+        task->Thread(task,"terra-cloud-catalog").apply{isDaemon=true}
+    }
+    private var cloudBusy=false
+    private var cloudFailed=false
+    private fun currentCloudPack()=if(BuildConfig.CLOUD_DEVELOPMENT)cloudCatalog.snapshot().pack else null
     private val activityWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,
         java.util.concurrent.TimeUnit.MILLISECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
         java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
@@ -586,7 +593,8 @@ class MainActivity : Activity(), SensorEventListener {
         val chosen=journeyStore.ids().toMutableSet()
         objectiveStore.active?.let{chosen.add(it)}
         val retained=chosen.mapNotNull{previousPlaces[it]}
-        return (explorationSeeds + retained + objectiveStore.customPlaces() + regionalObjectives +
+        return (explorationSeeds + retained + objectiveStore.customPlaces() +
+            currentCloudPack()?.objectives.orEmpty() + regionalObjectives +
             globalObjectiveStore.savedObjectives().filter{it.id in chosen})
             .filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
     }
@@ -696,6 +704,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun objectiveVisible(o:ReconObjective):Boolean {
         if(!PublicExplorationPolicy.allowed(o) || objectiveStore.isHidden(o.id))return false
+        if(o.id.startsWith("cloud_") && ::map.isInitialized &&
+            o.id!=objectiveStore.active && o.id !in journeyStore.ids()) {
+            val minimum=currentCloudPack()?.byId?.get(o.id)?.minimumZoom ?: 12.5
+            if(map.zoomLevelDouble<minOf(minimum,map.maxZoomLevel))return false
+        }
         if(KitObjectiveCategory.of(o)=="beach" && !layerVisible("BEACH_ACCESS"))return false
         val category=o.category.uppercase(java.util.Locale.US)
         return layerVisible(if(category in objectiveLayerCategories)category else "OTHER") &&
@@ -1407,6 +1420,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        offline=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE).getBoolean("offline",false)
+        TerraNetwork.offline=offline
         ExpeditionThemes.load(this)
         MapMarkerPolicy.iconOpacity=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
@@ -1499,7 +1514,7 @@ class MainActivity : Activity(), SensorEventListener {
             rotationPrefs.getBoolean("heading_up",false),compassEnabled)
         compassView=label("N ---°",10,sand)
         weatherView=label("--°",10,sage)
-        val cachedTemperature=weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
+        val cachedTemperature=if(BuildConfig.PLAY_DISTRIBUTION)Int.MIN_VALUE else weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
         expeditionHeader=ExpeditionHeaderView(this,
             onTheme={showKitThemes()},
             onExplore={showObjectives()},
@@ -1559,6 +1574,7 @@ class MainActivity : Activity(), SensorEventListener {
                 applyPitch(next)
             }).apply {
             setTileSource(TileSourceFactory.MAPNIK)
+            setUseDataConnection(!offline)
             
             setMaxZoomLevel((TileSourceFactory.MAPNIK.maximumZoomLevel+2).coerceAtMost(22).toDouble())
             setMultiTouchControls(true)
@@ -2450,9 +2466,12 @@ class MainActivity : Activity(), SensorEventListener {
             }
         })
         val mapArea=FrameLayout(this)
-        val mapCredits=action("ⓘ").apply {
-            contentDescription="Map sources"
-            textSize=15f
+        val mapCredits=action("© OpenStreetMap · OpenMapTiles · OpenFreeMap").apply {
+            contentDescription="Map sources: OpenStreetMap, OpenMapTiles and OpenFreeMap"
+            textSize=10f
+            minWidth=0
+            minimumWidth=0
+            setPadding(dp(6),0,dp(6),0)
             setTextColor(Color.WHITE)
             setOnClickListener {showMapCredits()}
         }
@@ -2503,7 +2522,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(hologramHost,FrameLayout.LayoutParams(-1,-1))
         applyPitch(if(tiltedMap)freePitch else 0.0)
-        mapArea.addView(mapCredits,FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM or Gravity.END).apply {
+        mapArea.addView(mapCredits,FrameLayout.LayoutParams(-2,dp(28),Gravity.BOTTOM or Gravity.END).apply {
             setMargins(dp(8),0,dp(8),dp(8))
         })
         // Tactical grid temporarily disabled.
@@ -2925,9 +2944,7 @@ class MainActivity : Activity(), SensorEventListener {
             if(tappedAt-lastTrackTapElapsed<650L)return@setOnClickListener
             lastTrackTapElapsed=tappedAt
             if(tracking)stopTracking() else {
-                if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)
-                    startTracking()
-                else requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),10)
+                requestTrackingWithDisclosure()
             }
             controls.trackingActive=tracking
             controls.gpsSearching=tracking && fogOverlay.currentPosition==null
@@ -3003,7 +3020,7 @@ class MainActivity : Activity(), SensorEventListener {
                 return false
             }
         })
-        map.setUseDataConnection(true)
+        map.setUseDataConnection(!offline)
         scheduleGlobalObjectiveRefresh(180L)
         loadDubaiTemperature()
         applyMapSource(getSharedPreferences("terra_map_source",Context.MODE_PRIVATE).getInt("selected",0))
@@ -3761,13 +3778,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun fetchMapSuggestions(query:String):List<MapPlaceSuggestion> {
-        val pos=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
-        val lat=pos?.latitude ?: map.mapCenter.latitude
-        val lon=pos?.longitude ?: map.mapCenter.longitude
+        val center=map.mapCenter
+        val lat=TerraNetwork.approximateCoordinate(center.latitude)
+        val lon=TerraNetwork.approximateCoordinate(center.longitude)
         val url="https://photon.komoot.io/api/?q="+
             java.net.URLEncoder.encode(query,"UTF-8")+
             "&limit=12&lang=en&lat="+lat+"&lon="+lon
-        val conn=(java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+        val conn=TerraNetwork.open(java.net.URL(url)).apply {
             connectTimeout=8000
             readTimeout=8000
             setRequestProperty("User-Agent","TerraUnlocked/0.4 (Android; OSM Photon search)")
@@ -3916,6 +3933,10 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 display(emptyList())
+                if(offline) {
+                    if(local.isEmpty())feedback.text="Offline — cached places or coordinates only"
+                    return
+                }
                 if(local.isEmpty())feedback.text="Searching places..."
                 // Debounce requests to the public Photon demo.
                 val delay=maxOf(800L,1000L-(System.currentTimeMillis()-mapSearchLastRequest))
@@ -3951,7 +3972,7 @@ class MainActivity : Activity(), SensorEventListener {
             status.text="MAP / RESOLVING GOOGLE MAPS LINK..."
             Thread {
                 runCatching {
-                    val conn=(java.net.URL(shortLink).openConnection() as java.net.HttpURLConnection).apply {
+                    val conn=TerraNetwork.open(java.net.URL(shortLink.replaceFirst("http:","https:"))).apply {
                         instanceFollowRedirects=true;connectTimeout=7000;readTimeout=7000
                     }
                     val resolved=try {conn.inputStream.use { };conn.url.toString()} finally {conn.disconnect()}
@@ -6060,17 +6081,19 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun loadDubaiTemperature() {
+        // Free weather endpoint is for non-commercial use; leave it disabled in the Play build until a suitable agreement is in place.
+        if(offline || BuildConfig.PLAY_DISTRIBUTION)return
         val now=System.currentTimeMillis()
         if(now-weatherLastFetch<5L*60L*1000L)return
         weatherLastFetch=now
         val loc=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
-        val latitude=loc?.latitude ?: 25.2048
-        val longitude=loc?.longitude ?: 55.2708
+        val latitude=TerraNetwork.approximateCoordinate(loc?.latitude ?: 25.2048)
+        val longitude=TerraNetwork.approximateCoordinate(loc?.longitude ?: 55.2708)
         Thread {
             val result=runCatching {
                 val url="https://api.open-meteo.com/v1/forecast?latitude="+latitude+
                     "&longitude="+longitude+"&current=temperature_2m,weather_code"
-                val conn=(java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                val conn=TerraNetwork.open(java.net.URL(url)).apply {
                     connectTimeout=8000;readTimeout=8000
                     setRequestProperty("User-Agent","TerraUnlocked/Android")
                 }
@@ -6307,10 +6330,25 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun checkForUpdates(silent:Boolean=false) {
+        if(BuildConfig.CLOUD_DEVELOPMENT) {
+            if(!silent)status.text="CLOUD DEV / PUBLIC APK UPDATES DISABLED"
+            return
+        }
+        if(BuildConfig.PLAY_DISTRIBUTION) {
+            if(!silent) {
+                if(offline){status.text="OFFLINE / USE GOOGLE PLAY WHEN ONLINE";return}
+                val market=Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+packageName))
+                runCatching{startActivity(market)}.onFailure{
+                    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id="+packageName)))
+                }
+            }
+            return
+        }
+        if(offline){if(!silent)status.text="OFFLINE / CHECK UPDATES WHEN ONLINE";return}
         if(!silent)status.text="UPDATES / CHECKING..."
         Thread {
             val result=runCatching {
-                val conn=(java.net.URL("https://api.github.com/repos/nemanjaz1343-crypto/TerraUnlocked/releases/latest").openConnection() as java.net.HttpURLConnection).apply {
+                val conn=TerraNetwork.open(java.net.URL("https://api.github.com/repos/nemanjaz1343-crypto/TerraUnlocked/releases/latest")).apply {
                     connectTimeout=12000;readTimeout=12000
                     setRequestProperty("Accept","application/vnd.github+json")
                     setRequestProperty("User-Agent","TerraUnlocked-Android")
@@ -6371,10 +6409,11 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun downloadUpdateApk(url:String) {
+        if(BuildConfig.PLAY_DISTRIBUTION || BuildConfig.CLOUD_DEVELOPMENT || offline)return
         status.text="UPDATES / DOWNLOADING..."
         Thread {
             val outcome=runCatching {
-                val connection=(java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply{
+                val connection=TerraNetwork.open(java.net.URL(url)).apply{
                     connectTimeout=15000;readTimeout=30000
                     instanceFollowRedirects=true
                     setRequestProperty("User-Agent","TerraUnlocked-Android")
@@ -6418,32 +6457,9 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
     }
     private fun preloadOfflineArea() {
-        if(offline){status.text="OFFLINE / SWITCH ONLINE TO CACHE TILES";return}
-        val center=map.mapCenter
-        val lat=Math.toRadians(center.latitude.coerceIn(-85.0,85.0))
-        val lon=center.longitude
-        val tiles=mutableListOf<Long>()
-        for(z in 14..17){
-            val scale=1 shl z
-            val x=((lon+180.0)/360.0*scale).toInt().coerceIn(0,scale-1)
-            val y=((1.0-kotlin.math.ln(kotlin.math.tan(lat)+1.0/kotlin.math.cos(lat))/Math.PI)/2.0*scale).toInt().coerceIn(0,scale-1)
-            val radius=if(z>=16)4 else 2
-            for(dx in -radius..radius)for(dy in -radius..radius){
-                val xx=x+dx;val yy=y+dy
-                if(xx in 0 until scale && yy in 0 until scale)
-                    tiles.add(org.osmdroid.util.MapTileIndex.getTileIndex(z,xx,yy))
-            }
-        }
-        status.text="OFFLINE CACHE / PREPARING ${tiles.size} MAP TILES"
-        var index=0
-        val task=object:Runnable {
-            override fun run(){
-                if(index>=tiles.size){status.text="OFFLINE CACHE / REQUESTED ${tiles.size} TILES";return}
-                repeat(5) {if(index<tiles.size){map.tileProvider.getMapTile(tiles[index]);index++}}
-                handler.postDelayed(this,250L)
-            }
-        }
-        handler.post(task)
+        android.app.AlertDialog.Builder(this).setTitle("OFFLINE MAPS")
+            .setMessage("GPS, your journal and saved exploration can work without TERRA's online data. Downloadable 3D maps are not yet available. Public map tile servers cannot be bulk downloaded; a licensed offline map package is required.")
+            .setPositiveButton("OK",null).show()
     }
 
     private fun confirmExplorationReset() {
@@ -6488,7 +6504,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun explainBackgroundGps() {
         val permission=backgroundGpsGranted()
         val battery=batteryExemptForTracking()
-        val message="TRACK stays active with the display off or after dismissing Terra. Use STOP to end it.\n\n"+
+        val message="TERRA collects precise location to record your journey and reveal visited areas even when the app is closed or the screen is off, while TRACK is active. It stores your GPS history locally. Use STOP to end recording.\n\n"+
             "Background location: "+(if(permission)"GRANTED" else "NEEDS ALLOW ALL THE TIME")+"\n"+
             "Battery optimization: "+(if(battery)"EXEMPT" else "MAY INTERRUPT TRACKING")+"\n\n"+
             "For reliable recording, allow location all the time and set Terra battery use to Unrestricted. "+
@@ -6508,6 +6524,122 @@ class MainActivity : Activity(), SensorEventListener {
             .setNegativeButton("CLOSE",null).show()
     }
 
+    private fun configureCloudCatalog() {
+        if(!BuildConfig.CLOUD_DEVELOPMENT)return
+        val field=EditText(this).apply{
+            hint="sb_publishable_…"
+            setSingleLine(true)
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA CLOUD / DEVELOPMENT")
+            .setMessage("Paste only the Supabase publishable key from Project Settings > API Keys. Never use a database password, secret or service-role key.")
+            .setView(field).setPositiveButton("CONNECT",null)
+            .setNegativeButton("CANCEL",null).create()
+        dialog.setOnShowListener{
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key=field.text.toString().trim()
+                if(!CloudCatalogClient.validKey(key)){field.error="Use sb_publishable_…";return@setOnClickListener}
+                cloudCatalog.setKey(key);dialog.dismiss()
+                syncCloudCatalog(force=true,openAfter=true)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun syncCloudCatalog(force:Boolean=false,openAfter:Boolean=false,packId:String?=null) {
+        if(!BuildConfig.CLOUD_DEVELOPMENT || !cloudCatalog.configured())return
+        if(offline || TerraNetwork.offline) {
+            if(force)status.text="CLOUD / OFFLINE — USING CACHE"
+            if(openAfter)showCloudCatalog()
+            return
+        }
+        if(cloudBusy){if(force)status.text="CLOUD / SYNC IN PROGRESS";return}
+        if(!force && !cloudCatalog.due())return
+        cloudBusy=true
+        if(force)status.text="CLOUD / SYNCING…"
+        cloudWorker.execute {
+            val result=runCatching {
+                if(packId==null)cloudCatalog.refresh(force) else cloudCatalog.install(packId)
+            }
+            handler.post{
+                cloudBusy=false
+                if(isFinishing || isDestroyed)return@post
+                cloudFailed=result.isFailure
+                if(result.isSuccess) {
+                    val snapshot=result.getOrThrow()
+                    refresh();map.invalidate()
+                    refreshOpenObjectives?.invoke()
+                    if(force)status.text=if(snapshot.manifest?.enabled==true)
+                        "CLOUD / CATALOG v"+snapshot.manifest.version
+                        else "CLOUD / CONNECTED — NO PUBLISHED PACKS"
+                } else if(force) {
+                    status.text="CLOUD / SYNC FAILED — CACHE RETAINED"
+                    android.widget.Toast.makeText(this,"Cloud sync failed. Check your publishable key and internet connection.",android.widget.Toast.LENGTH_LONG).show()
+                }
+                if(openAfter && mapResumed)showCloudCatalog()
+            }
+        }
+    }
+
+    private fun showCloudCatalog() {
+        if(!BuildConfig.CLOUD_DEVELOPMENT)return
+        val snapshot=cloudCatalog.snapshot()
+        val manifest=snapshot.manifest
+        val options=mutableListOf<Pair<String,()->Unit>>()
+        options.add((if(cloudCatalog.configured())"Change publishable key" else "Connect to TERRA Cloud") to {configureCloudCatalog()})
+        if(cloudCatalog.configured())options.add("Sync catalog now" to {syncCloudCatalog(force=true,openAfter=true)})
+        snapshot.pack?.let{pack->options.add("Open installed pack · "+pack.info.name to {showCloudPack(pack)})}
+        manifest?.packs?.filter{it.id!=snapshot.pack?.info?.id}?.forEach{p->
+            options.add(p.country+" · "+p.name+" · "+p.objectiveCount+" objectives" to {
+                syncCloudCatalog(force=true,openAfter=true,packId=p.id)
+            })
+        }
+        val detail=when {
+            !cloudCatalog.configured()->"Not configured"
+            offline->"Offline · using cached catalog"
+            cloudBusy->"Sync in progress"
+            cloudFailed->"Last sync failed · cached data"
+            manifest==null->"Not yet connected"
+            !manifest.enabled->"Connected · publishing paused"
+            else->"Catalog v"+manifest.version+" · "+manifest.packs.size+" packs"
+        }
+        android.app.AlertDialog.Builder(this).setTitle("EXPERIENCE PACKS / "+detail)
+            .setItems(options.map{it.first}.toTypedArray()){_,i->options[i].second()}
+            .setNegativeButton("CLOSE",null).show()
+    }
+
+    private fun showCloudPack(pack:CloudPack) {
+        val items=mutableListOf<Pair<String,()->Unit>>()
+        for(experience in pack.experiences)items.add(experience.name+" · "+experience.destinationIds.size+" objectives" to {
+            val goals=experience.destinationIds.mapNotNull{pack.byId["cloud_"+it]}
+            showCloudDestinations(experience.name,goals)
+        })
+        items.add("All destinations · "+pack.destinations.size to {showCloudDestinations(pack.info.name,pack.destinations)})
+        android.app.AlertDialog.Builder(this).setTitle(pack.info.name)
+            .setItems(items.map{it.first}.toTypedArray()){_,i->items[i].second()}
+            .setNegativeButton("BACK"){_,_->showCloudCatalog()}.show()
+    }
+
+    private fun showCloudDestinations(title:String,goals:List<CloudDestination>) {
+        if(goals.isEmpty()) {
+            android.app.AlertDialog.Builder(this).setTitle(title).setMessage("No destinations in this experience.")
+                .setPositiveButton("CLOSE",null).show();return
+        }
+        android.app.AlertDialog.Builder(this).setTitle(title)
+            .setItems(goals.map{g->(if(objectiveStore.completed(g.objective.id))"✓ " else "")+g.objective.name}.toTypedArray()){_,i->
+                val g=goals[i];val o=g.objective
+                android.app.AlertDialog.Builder(this).setTitle(o.name)
+                    .setMessage(listOf(o.brief,g.attribution,g.sourceLicense,o.source).filter{it.isNotBlank()}.joinToString("\n\n"))
+                    .setPositiveButton("SHOW ON MAP"){_,_->
+                        followUser=false
+                        map.controller.setZoom(maxOf(15.0,g.minimumZoom).coerceAtMost(map.maxZoomLevel))
+                        map.controller.setCenter(GeoPoint(o.latitude,o.longitude))
+                        handler.post{showObjective(o)}
+                    }.setNegativeButton("BACK"){_,_->showCloudDestinations(title,goals)}.show()
+            }.setNegativeButton("CLOSE",null).show()
+    }
+
     private fun showDataMenu() {
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(12),dp(12),dp(12));background=tacticalPanel()
@@ -6515,10 +6647,12 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(label("▣ DATA / SOURCES & BACKUP",14,sand))
         fun option(name:String,fn:()->Unit) {panel.addView(action(name).apply {setOnClickListener {fn()}})}
         option("CHECK FOR UPDATES") {checkForUpdates()}
+        if(BuildConfig.CLOUD_DEVELOPMENT)option("EXPERIENCE PACKS / CLOUD") {showCloudCatalog()}
         option("REPORT A PROBLEM") {
             startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(
                 "https://github.com/nemanjaz1343-crypto/TerraUnlocked/issues/new")))
         }
+        option("PRIVACY / NETWORK DATA") {showPrivacyAndNetwork()}
         option("BACKGROUND GPS PERMISSION") {explainBackgroundGps()}
         option("GPS DIAGNOSTICS / EXPORT CSV") {
             android.app.AlertDialog.Builder(this).setTitle("TERRA / GPS DIAGNOSTICS")
@@ -6576,6 +6710,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun maybeRecoverPaths() {
         val now=System.currentTimeMillis()
+        if(!getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE).getBoolean("auto_recovery",false))return
         if(recoveryRunning || offline || records.size<3 ||
             records.size<lastRecoveryPointCount+10)return
         if(now-lastRecoveryScan<480000L)return
@@ -6584,7 +6719,8 @@ class MainActivity : Activity(), SensorEventListener {
         scanSmartPaths(silent=true)
     }
     private fun scanSmartPaths(silent:Boolean=false) {
-        if(recoveryRunning || offline)return
+        if(recoveryRunning)return
+        if(offline){if(!silent)status.text="OFFLINE / ONLINE RECOVERY DISABLED";return}
         recoveryRunning=true
         if(!silent)status.text="SMART PATH / SCANNING OSM..."
         val snapshot=records.toList()
@@ -6635,7 +6771,7 @@ class MainActivity : Activity(), SensorEventListener {
         val tabBar=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
         panel.addView(tabBar,LinearLayout.LayoutParams(-1,dp(40)))
         // Quick updater stays visible in FIELD, DISPLAY and DATA tabs.
-        // Keep the existing update checker and install flow unchanged.
+        // Route Play builds exclusively through Google Play; standalone builds retain GitHub updates.
         panel.addView(action("↻  CHECK FOR UPDATES").apply {
             applyExpeditionStyle(this,true)
             textSize=11f
@@ -6661,7 +6797,12 @@ class MainActivity : Activity(), SensorEventListener {
                     (if(discoveryProfile.enabled)"PROFILE ON / SHOW ALL" else "PROFILE OFF / ENABLE") to {
                         setProfileEnabled(!discoveryProfile.enabled)
                     },
-                    "⌁  RECOVER GPS" to {scanSmartPaths()},
+                    "⌁  RECOVER GPS" to {
+                        android.app.AlertDialog.Builder(this).setTitle("ONLINE GPS RECOVERY")
+                            .setMessage("Recovery requests nearby road geometry from OpenStreetMap Overpass using the visible map region. Your recorded track and timestamps are processed locally; inferred paths never count as verified exploration.")
+                            .setPositiveButton("CONTINUE"){_,_->scanSmartPaths()}
+                            .setNegativeButton("CANCEL",null).show()
+                    },
                     "×  CLEAR PREVIEW" to {inferredPaths=emptyList();refresh()},
                     "◈  STATISTICS" to {showExplorationStats()},
                     "◷  TIME MACHINE" to {showTimeMachine()}
@@ -6690,13 +6831,16 @@ class MainActivity : Activity(), SensorEventListener {
                 else->listOf(
                     "OFFLINE  ${if(offline) "ON" else "OFF"}" to {
                         offline=!offline
+                        TerraNetwork.offline=offline
+                        getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE)
+                            .edit().putBoolean("offline",offline).apply()
                         map.setUseDataConnection(!offline)
-                    if(!offline){forceEventRefresh=true;scheduleEventRefresh(0L)}
+                        if(!offline){scheduleGlobalObjectiveRefresh(0L);scheduleEventRefresh(0L);loadDubaiTemperature();syncCloudCatalog()}
                         updateVectorBasemap()
-                        status.text=if(offline)"OFFLINE / LOCAL TILES ONLY"
+                        status.text=if(offline)"OFFLINE / LIMITED MAP DATA"
                             else "ONLINE / MAP TILES ENABLED"
                     },
-                    "CACHE AREA" to {preloadOfflineArea()},
+                    "OFFLINE MAP INFO" to {preloadOfflineArea()},
                     "BACKUP / DATA" to {showDataMenu()},
                     "Map sources" to {showMapCredits()},
                     "RESET EXPLORATION" to {confirmExplorationReset()}
@@ -7430,6 +7574,33 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int) {}
+    private fun requestTrackingWithDisclosure() {
+        val prefs=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE)
+        fun proceed(){
+            if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)
+                startTracking()
+            else requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),10)
+        }
+        if(prefs.getBoolean("tracking_disclosed_v1",false)){proceed();return}
+        android.app.AlertDialog.Builder(this).setTitle("TERRA / LOCATION & RECORDING")
+            .setMessage("TERRA collects precise location to reveal your explored territory and record your journey, even when the app is closed or the screen is off while TRACK is enabled. Recorded GPS history is stored on your device. Online map and discovery services may receive the viewed region and network metadata. You can stop tracking at any time from the app or notification. Location is optional.")
+            .setPositiveButton("CONTINUE"){_,_->
+                prefs.edit().putBoolean("tracking_disclosed_v1",true).apply()
+                proceed()
+            }.setNegativeButton("NOT NOW",null).show()
+    }
+
+    private fun showPrivacyAndNetwork() {
+        val prefs=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE)
+        val auto=prefs.getBoolean("auto_recovery",false)
+        android.app.AlertDialog.Builder(this).setTitle("TERRA / PRIVACY & NETWORK")
+            .setMessage("Your GPS history, journal and photos are stored on your device. Export only to a destination you trust. Online maps, place search, regional weather, optional events and updates use external services, which may receive your IP address, map region or search text. Settings > Data > Offline stops new TERRA HTTP requests and requests offline mode from map SDKs; in-flight requests and system location/network services may still operate. Full offline 3D maps are not yet available. Automatic GPS recovery is optional and requests road geometry for the visible map region." + if(BuildConfig.CLOUD_DEVELOPMENT) "\n\nCloud development downloads the catalog and selected pack using a publishable key; the host receives IP address and requested pack ID, not your GPS history or journal." else "")
+            .setPositiveButton(if(auto)"DISABLE AUTO RECOVERY" else "ENABLE AUTO RECOVERY"){_,_->
+                prefs.edit().putBoolean("auto_recovery",!auto).apply()
+                status.text=if(auto)"AUTO RECOVERY / OFF" else "AUTO RECOVERY / ON"
+            }.setNegativeButton("CLOSE",null).show()
+    }
+
     private fun startTracking() {
         if(TerraArchive.importInProgress ||
             getSharedPreferences("terra_restore_transaction_v1",Context.MODE_PRIVATE)
@@ -7564,7 +7735,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onResume()
         mapResumed=true
         if(!::map.isInitialized)return
-        forceEventRefresh=true
+        // Resume from cached event data; the existing TTL determines network refresh.
         handler.removeCallbacks(eventClock)
         handler.post(eventClock)
         map.onResume()
@@ -7582,6 +7753,7 @@ class MainActivity : Activity(), SensorEventListener {
         loadDubaiTemperature()
         scheduleGlobalObjectiveRefresh(180L)
         scheduleEventRefresh(0L)
+        syncCloudCatalog()
         handler.postDelayed(solarTick,60000L)
         tracking=TrackingService.running
         val interrupted=!tracking &&
@@ -7626,9 +7798,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val updatePrefs=getSharedPreferences("terra_updates",Context.MODE_PRIVATE)
         val now=System.currentTimeMillis()
-        if(now-updatePrefs.getLong("last_check",0L)>24L*60L*60L*1000L) {
+        if(!BuildConfig.PLAY_DISTRIBUTION && !BuildConfig.CLOUD_DEVELOPMENT && !offline && now-updatePrefs.getLong("last_check",0L)>24L*60L*60L*1000L) {
             updatePrefs.edit().putLong("last_check",now).apply()
-            handler.postDelayed({if(!isFinishing)checkForUpdates(silent=true)},4000L)
+            handler.postDelayed({if(!isFinishing && !isDestroyed && mapResumed && !offline)checkForUpdates(silent=true)},4000L)
         }
     }
     @Suppress("DEPRECATION")
@@ -7693,6 +7865,7 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(simulationStep)
         handler.removeCallbacks(globalRefreshTask)
         globalObjectiveWorker.shutdown()
+        cloudWorker.shutdownNow()
         activityWorker.shutdownNow()
         objectivePhotoWorker.shutdownNow()
         handler.removeCallbacks(eventRefreshTask)

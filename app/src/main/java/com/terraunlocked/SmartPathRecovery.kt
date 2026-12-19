@@ -45,7 +45,7 @@ object SmartPathRecovery {
         var body:String?=null
         for(host in sources) {
             try {
-                val conn=(URL(host).openConnection() as HttpURLConnection).apply {
+                val conn=TerraNetwork.open(URL(host)).apply {
                     requestMethod="POST"
                     doOutput=true
                     connectTimeout=9000

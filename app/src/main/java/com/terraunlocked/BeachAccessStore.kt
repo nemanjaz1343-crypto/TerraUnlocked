@@ -163,7 +163,7 @@ internal class BeachAccessStore(context:Context) {
             "https://overpass-api.de/api/interpreter" to true,
             "https://overpass.kumi.systems/api/interpreter" to false)) {
             val result=runCatching {
-                val conn=URL(if(post)host else "$host?$data").openConnection() as HttpURLConnection
+                val conn=TerraNetwork.open(URL(if(post)host else "$host?$data"))
                 try {
                     conn.requestMethod=if(post)"POST" else "GET"
                     conn.doOutput=post
@@ -199,7 +199,7 @@ internal class BeachAccessStore(context:Context) {
     }
 
     private fun fetchKnownWay(id:Long):JSONObject? {
-        val conn=URL("https://api.openstreetmap.org/api/0.6/way/$id/full.json").openConnection() as HttpURLConnection
+        val conn=TerraNetwork.open(URL("https://api.openstreetmap.org/api/0.6/way/$id/full.json"))
         try {
             conn.connectTimeout=5000
             conn.readTimeout=9000

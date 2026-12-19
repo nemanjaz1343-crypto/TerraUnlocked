@@ -52,7 +52,8 @@ internal class GlobalObjectiveStore(context:Context) {
         for(i in 0 until array.length().coerceAtMost(360)) {
             val j=array.optJSONObject(i)?:continue
             val id=j.optString("id")
-            if(!id.startsWith("osm_") && !id.startsWith("world_"))continue
+            val cloud=id.startsWith("cloud_") && CloudCatalogCodec.idPattern.matches(id.removePrefix("cloud_"))
+            if(!id.startsWith("osm_") && !id.startsWith("world_") && !cloud)continue
             val name=j.optString("name").take(100)
             val lat=j.optDouble("lat",Double.NaN)
             val lon=j.optDouble("lon",Double.NaN)
@@ -67,6 +68,11 @@ internal class GlobalObjectiveStore(context:Context) {
                 if(parts.size!=2||parts[0] !in listOf("node","way","relation") ||
                     parts[1].toLongOrNull()==null)continue
                 "https://www.openstreetmap.org/${parts[0]}/${parts[1]}"
+            }else if(cloud) {
+                val raw=j.optString("source")
+                val url=runCatching{URL(raw)}.getOrNull()
+                if(url==null || url.protocol!="https" || url.host.isBlank() || url.userInfo!=null)continue
+                raw
             }else ""
             out.add(GlobalObjectiveItem(ReconObjective(id,name,category,
                 lat,lon,j.optString("brief","Mapped landmark").take(180),
@@ -82,7 +88,7 @@ internal class GlobalObjectiveStore(context:Context) {
             arr.put(JSONObject().put("id",o.id).put("name",o.name)
                 .put("lat",o.latitude).put("lon",o.longitude)
                 .put("category",o.category).put("brief",o.brief)
-                .put("tier",item.tier).put("beach_access",o.beachAccess.orEmpty())
+                .put("tier",item.tier).put("source",o.source).put("beach_access",o.beachAccess.orEmpty())
                 .put("amenities",JSONArray(o.amenities.toList())))
         }
     }
@@ -116,7 +122,9 @@ internal class GlobalObjectiveStore(context:Context) {
     }
 
     @Synchronized fun remember(objective:ReconObjective) {
-        if(!objective.id.startsWith("osm_") || !PublicExplorationPolicy.allowed(objective))return
+        val cloud=objective.id.startsWith("cloud_") &&
+            CloudCatalogCodec.idPattern.matches(objective.id.removePrefix("cloud_"))
+        if((!objective.id.startsWith("osm_") && !cloud) || !PublicExplorationPolicy.allowed(objective))return
         if(pinned[objective.id]?.objective==objective)return
         val matched=cells.values.asSequence().flatMap{it.items.asSequence()}
             .firstOrNull{it.objective.id==objective.id}
@@ -223,7 +231,7 @@ internal class GlobalObjectiveStore(context:Context) {
         for(host in listOf("https://overpass.private.coffee/api/interpreter",
             "https://overpass-api.de/api/interpreter")) {
             try {
-                val conn=URL(host).openConnection() as HttpURLConnection
+                val conn=TerraNetwork.open(URL(host))
                 try {
                     conn.requestMethod="POST"
                     conn.doOutput=true
@@ -248,7 +256,7 @@ internal class GlobalObjectiveStore(context:Context) {
             } catch(error:Exception){
                 last=error
                 if(foodOnly)try{
-                    val fallback=URL(host+"?"+payload).openConnection() as HttpURLConnection
+                    val fallback=TerraNetwork.open(URL(host+"?"+payload))
                     try{
                         fallback.connectTimeout=7000;fallback.readTimeout=24000
                         fallback.setRequestProperty("User-Agent","TerraUnlocked Global Objectives")

@@ -73,7 +73,7 @@ internal class ObjectiveLinkResolver(context:Context) {
     fun refresh(o:ReconObjective):Link {
         val osm=ObjectiveLinkPolicy.osmElementId(o.id)?:return cached(o)
         val url=URL("https://api.openstreetmap.org/api/0.6/${osm.first}/${osm.second}.json")
-        val conn=(url.openConnection() as HttpURLConnection).apply {
+        val conn=TerraNetwork.open(url).apply {
             connectTimeout=4000
             readTimeout=5500
             setRequestProperty("User-Agent","TerraUnlocked/0.4 (objective source links)")

@@ -24,8 +24,8 @@ internal object BuildingNameResolver {
     fun resolvePlace(lat:Double,lon:Double):ReconObjective? {
         if(!GpsDisplayPolicy.validCoordinate(lat,lon))return null
         val query="[out:json][timeout:8];way[\"building\"](around:160,$lat,$lon);out geom 180;"
-        val conn=URL("https://overpass.private.coffee/api/interpreter?data="+
-            URLEncoder.encode(query,"UTF-8")).openConnection() as HttpURLConnection
+        val conn=TerraNetwork.open(URL("https://overpass.private.coffee/api/interpreter?data="+
+            URLEncoder.encode(query,"UTF-8")))
         return try {
             conn.connectTimeout=4000;conn.readTimeout=10000
             conn.setRequestProperty("User-Agent","TerraUnlocked Building Name")
