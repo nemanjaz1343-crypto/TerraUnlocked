@@ -1,0 +1,1 @@
+-- Hosted project auto-RLS event trigger remains enabled. Restrict direct execution only.\nrevoke execute on function public.rls_auto_enable() from public, anon, authenticated;\n

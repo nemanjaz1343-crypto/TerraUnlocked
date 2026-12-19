@@ -24,6 +24,7 @@ internal object MapMarkerPolicy {
     fun eventVisible(zoom:Double,imminent:Boolean)=zoom>=if(imminent)9.5 else 12.0
     fun objectiveVisible(zoom:Double,id:String,priority:Boolean)=when {
         priority->true
+        id.startsWith("cloud_")->true // Pack controls its own minimum zoom
         id.startsWith("world_")->zoom>=5.5
         id.startsWith("saved_")->zoom>=11.0
         id.startsWith("osm_")->zoom>=13.5

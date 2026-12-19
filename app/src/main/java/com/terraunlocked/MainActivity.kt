@@ -327,6 +327,13 @@ class MainActivity : Activity(), SensorEventListener {
     // Draw only reads this snapshot; networking/cache writes run on a worker.
     private val globalObjectiveStore by lazy{GlobalObjectiveStore(applicationContext)}
     private val objectiveLinkResolver by lazy{ObjectiveLinkResolver(applicationContext)}
+    private val cloudCatalog by lazy{TerraCloudStore(applicationContext)}
+    private val cloudWorker=java.util.concurrent.Executors.newSingleThreadExecutor{
+        task->Thread(task,"terra-cloud-catalog").apply{isDaemon=true}
+    }
+    private var cloudBusy=false
+    private var cloudFailed=false
+    private fun currentCloudPack()=if(BuildConfig.CLOUD_DEVELOPMENT)cloudCatalog.snapshot().pack else null
     private val activityWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,
         java.util.concurrent.TimeUnit.MILLISECONDS,java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
         java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
@@ -587,6 +594,7 @@ class MainActivity : Activity(), SensorEventListener {
         objectiveStore.active?.let{chosen.add(it)}
         val retained=chosen.mapNotNull{previousPlaces[it]}
         return (explorationSeeds + retained + objectiveStore.customPlaces() + regionalObjectives +
+            currentCloudPack()?.objectives.orEmpty() +
             globalObjectiveStore.savedObjectives().filter{it.id in chosen})
             .filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
     }
@@ -696,6 +704,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun objectiveVisible(o:ReconObjective):Boolean {
         if(!PublicExplorationPolicy.allowed(o) || objectiveStore.isHidden(o.id))return false
+        if(o.id.startsWith("cloud_") && ::map.isInitialized &&
+            o.id!=objectiveStore.active && o.id !in journeyStore.ids()) {
+            val minimum=currentCloudPack()?.byId?.get(o.id)?.minimumZoom ?: 12.5
+            if(map.zoomLevelDouble<minimum)return false
+        }
         if(KitObjectiveCategory.of(o)=="beach" && !layerVisible("BEACH_ACCESS"))return false
         val category=o.category.uppercase(java.util.Locale.US)
         return layerVisible(if(category in objectiveLayerCategories)category else "OTHER") &&
@@ -6317,6 +6330,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun checkForUpdates(silent:Boolean=false) {
+        if(BuildConfig.CLOUD_DEVELOPMENT) {
+            if(!silent)status.text="CLOUD DEV / PUBLIC APK UPDATES DISABLED"
+            return
+        }
         if(BuildConfig.PLAY_DISTRIBUTION) {
             if(!silent) {
                 if(offline){status.text="OFFLINE / USE GOOGLE PLAY WHEN ONLINE";return}
@@ -6392,7 +6409,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun downloadUpdateApk(url:String) {
-        if(BuildConfig.PLAY_DISTRIBUTION || offline)return
+        if(BuildConfig.PLAY_DISTRIBUTION || BuildConfig.CLOUD_DEVELOPMENT || offline)return
         status.text="UPDATES / DOWNLOADING..."
         Thread {
             val outcome=runCatching {
@@ -6507,6 +6524,122 @@ class MainActivity : Activity(), SensorEventListener {
             .setNegativeButton("CLOSE",null).show()
     }
 
+    private fun configureCloudCatalog() {
+        if(!BuildConfig.CLOUD_DEVELOPMENT)return
+        val field=EditText(this).apply{
+            hint="sb_publishable_…"
+            setSingleLine(true)
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA CLOUD / DEVELOPMENT")
+            .setMessage("Paste only the Supabase publishable key from Project Settings > API Keys. Never use a database password, secret or service-role key.")
+            .setView(field).setPositiveButton("CONNECT",null)
+            .setNegativeButton("CANCEL",null).create()
+        dialog.setOnShowListener{
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key=field.text.toString().trim()
+                if(!CloudCatalogClient.validKey(key)){field.error="Use sb_publishable_…";return@setOnClickListener}
+                cloudCatalog.setKey(key);dialog.dismiss()
+                syncCloudCatalog(force=true,openAfter=true)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun syncCloudCatalog(force:Boolean=false,openAfter:Boolean=false,packId:String?=null) {
+        if(!BuildConfig.CLOUD_DEVELOPMENT || !cloudCatalog.configured())return
+        if(offline || TerraNetwork.offline) {
+            if(force)status.text="CLOUD / OFFLINE — USING CACHE"
+            if(openAfter)showCloudCatalog()
+            return
+        }
+        if(cloudBusy){if(force)status.text="CLOUD / SYNC IN PROGRESS";return}
+        if(!force && !cloudCatalog.due())return
+        cloudBusy=true
+        if(force)status.text="CLOUD / SYNCING…"
+        cloudWorker.execute {
+            val result=runCatching {
+                if(packId==null)cloudCatalog.refresh(force) else cloudCatalog.install(packId)
+            }
+            handler.post{
+                cloudBusy=false
+                if(isFinishing || isDestroyed)return@post
+                cloudFailed=result.isFailure
+                if(result.isSuccess) {
+                    val snapshot=result.getOrThrow()
+                    refresh();map.invalidate()
+                    refreshOpenObjectives?.invoke()
+                    if(force)status.text=if(snapshot.manifest?.enabled==true)
+                        "CLOUD / CATALOG v"+snapshot.manifest.version
+                        else "CLOUD / CONNECTED — NO PUBLISHED PACKS"
+                } else if(force) {
+                    status.text="CLOUD / SYNC FAILED — CACHE RETAINED"
+                    android.widget.Toast.makeText(this,"Cloud sync failed. Check your publishable key and internet connection.",android.widget.Toast.LENGTH_LONG).show()
+                }
+                if(openAfter && mapResumed)showCloudCatalog()
+            }
+        }
+    }
+
+    private fun showCloudCatalog() {
+        if(!BuildConfig.CLOUD_DEVELOPMENT)return
+        val snapshot=cloudCatalog.snapshot()
+        val manifest=snapshot.manifest
+        val options=mutableListOf<Pair<String,()->Unit>>()
+        options.add((if(cloudCatalog.configured())"Change publishable key" else "Connect to TERRA Cloud") to {configureCloudCatalog()})
+        if(cloudCatalog.configured())options.add("Sync catalog now" to {syncCloudCatalog(force=true,openAfter=true)})
+        snapshot.pack?.let{pack->options.add("Open installed pack · "+pack.info.name to {showCloudPack(pack)})}
+        manifest?.packs?.filter{it.id!=snapshot.pack?.info?.id}?.forEach{p->
+            options.add(p.country+" · "+p.name+" · "+p.objectiveCount+" objectives" to {
+                syncCloudCatalog(force=true,openAfter=true,packId=p.id)
+            })
+        }
+        val detail=when {
+            !cloudCatalog.configured()->"Not configured"
+            offline->"Offline · using cached catalog"
+            cloudBusy->"Sync in progress"
+            cloudFailed->"Last sync failed · cached data"
+            manifest==null->"Not yet connected"
+            !manifest.enabled->"Connected · publishing paused"
+            else->"Catalog v"+manifest.version+" · "+manifest.packs.size+" packs"
+        }
+        android.app.AlertDialog.Builder(this).setTitle("EXPERIENCE PACKS / "+detail)
+            .setItems(options.map{it.first}.toTypedArray()){_,i->options[i].second()}
+            .setNegativeButton("CLOSE",null).show()
+    }
+
+    private fun showCloudPack(pack:CloudPack) {
+        val items=mutableListOf<Pair<String,()->Unit>>()
+        for(experience in pack.experiences)items.add(experience.name+" · "+experience.destinationIds.size+" objectives" to {
+            val goals=experience.destinationIds.mapNotNull{pack.byId["cloud_"+it]}
+            showCloudDestinations(experience.name,goals)
+        })
+        items.add("All destinations · "+pack.destinations.size to {showCloudDestinations(pack.info.name,pack.destinations)})
+        android.app.AlertDialog.Builder(this).setTitle(pack.info.name)
+            .setItems(items.map{it.first}.toTypedArray()){_,i->items[i].second()}
+            .setNegativeButton("BACK"){_,_->showCloudCatalog()}.show()
+    }
+
+    private fun showCloudDestinations(title:String,goals:List<CloudDestination>) {
+        if(goals.isEmpty()) {
+            android.app.AlertDialog.Builder(this).setTitle(title).setMessage("No destinations in this experience.")
+                .setPositiveButton("CLOSE",null).show();return
+        }
+        android.app.AlertDialog.Builder(this).setTitle(title)
+            .setItems(goals.map{g->(if(objectiveStore.completed(g.objective.id))"✓ " else "")+g.objective.name}.toTypedArray()){_,i->
+                val g=goals[i];val o=g.objective
+                android.app.AlertDialog.Builder(this).setTitle(o.name)
+                    .setMessage(listOf(o.brief,g.attribution,g.sourceLicense,o.source).filter{it.isNotBlank()}.joinToString("\n\n"))
+                    .setPositiveButton("SHOW ON MAP"){_,_->
+                        followUser=false
+                        map.controller.setZoom(maxOf(15.0,g.minimumZoom))
+                        map.controller.setCenter(GeoPoint(o.latitude,o.longitude))
+                        handler.post{showObjective(o)}
+                    }.setNegativeButton("BACK"){_,_->showCloudDestinations(title,goals)}.show()
+            }.setNegativeButton("CLOSE",null).show()
+    }
+
     private fun showDataMenu() {
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(12),dp(12),dp(12));background=tacticalPanel()
@@ -6514,6 +6647,7 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(label("▣ DATA / SOURCES & BACKUP",14,sand))
         fun option(name:String,fn:()->Unit) {panel.addView(action(name).apply {setOnClickListener {fn()}})}
         option("CHECK FOR UPDATES") {checkForUpdates()}
+        if(BuildConfig.CLOUD_DEVELOPMENT)option("EXPERIENCE PACKS / CLOUD") {showCloudCatalog()}
         option("REPORT A PROBLEM") {
             startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(
                 "https://github.com/nemanjaz1343-crypto/TerraUnlocked/issues/new")))
@@ -6701,7 +6835,7 @@ class MainActivity : Activity(), SensorEventListener {
                         getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE)
                             .edit().putBoolean("offline",offline).apply()
                         map.setUseDataConnection(!offline)
-                        if(!offline){scheduleGlobalObjectiveRefresh(0L);scheduleEventRefresh(0L);loadDubaiTemperature()}
+                        if(!offline){scheduleGlobalObjectiveRefresh(0L);scheduleEventRefresh(0L);loadDubaiTemperature();syncCloudCatalog()}
                         updateVectorBasemap()
                         status.text=if(offline)"OFFLINE / LIMITED MAP DATA"
                             else "ONLINE / MAP TILES ENABLED"
@@ -7460,7 +7594,7 @@ class MainActivity : Activity(), SensorEventListener {
         val prefs=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE)
         val auto=prefs.getBoolean("auto_recovery",false)
         android.app.AlertDialog.Builder(this).setTitle("TERRA / PRIVACY & NETWORK")
-            .setMessage("Your GPS history, journal and photos are stored on your device. Export only to a destination you trust. Online maps, place search, regional weather, optional events and updates use external services, which may receive your IP address, map region or search text. Settings > Data > Offline stops new TERRA HTTP requests and requests offline mode from map SDKs; in-flight requests and system location/network services may still operate. Full offline 3D maps are not yet available. Automatic GPS recovery is optional and requests road geometry for the visible map region.")
+            .setMessage("Your GPS history, journal and photos are stored on your device. Export only to a destination you trust. Online maps, place search, regional weather, optional events and updates use external services, which may receive your IP address, map region or search text. Settings > Data > Offline stops new TERRA HTTP requests and requests offline mode from map SDKs; in-flight requests and system location/network services may still operate. Full offline 3D maps are not yet available. Automatic GPS recovery is optional and requests road geometry for the visible map region." + if(BuildConfig.CLOUD_DEVELOPMENT) "\n\nCloud development downloads the catalog and selected pack using a publishable key; the host receives IP address and requested pack ID, not your GPS history or journal." else "")
             .setPositiveButton(if(auto)"DISABLE AUTO RECOVERY" else "ENABLE AUTO RECOVERY"){_,_->
                 prefs.edit().putBoolean("auto_recovery",!auto).apply()
                 status.text=if(auto)"AUTO RECOVERY / OFF" else "AUTO RECOVERY / ON"
@@ -7619,6 +7753,7 @@ class MainActivity : Activity(), SensorEventListener {
         loadDubaiTemperature()
         scheduleGlobalObjectiveRefresh(180L)
         scheduleEventRefresh(0L)
+        syncCloudCatalog()
         handler.postDelayed(solarTick,60000L)
         tracking=TrackingService.running
         val interrupted=!tracking &&
@@ -7663,7 +7798,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val updatePrefs=getSharedPreferences("terra_updates",Context.MODE_PRIVATE)
         val now=System.currentTimeMillis()
-        if(!BuildConfig.PLAY_DISTRIBUTION && !offline && now-updatePrefs.getLong("last_check",0L)>24L*60L*60L*1000L) {
+        if(!BuildConfig.PLAY_DISTRIBUTION && !BuildConfig.CLOUD_DEVELOPMENT && !offline && now-updatePrefs.getLong("last_check",0L)>24L*60L*60L*1000L) {
             updatePrefs.edit().putLong("last_check",now).apply()
             handler.postDelayed({if(!isFinishing && !isDestroyed && mapResumed && !offline)checkForUpdates(silent=true)},4000L)
         }
@@ -7730,6 +7865,7 @@ class MainActivity : Activity(), SensorEventListener {
         handler.removeCallbacks(simulationStep)
         handler.removeCallbacks(globalRefreshTask)
         globalObjectiveWorker.shutdown()
+        cloudWorker.shutdownNow()
         activityWorker.shutdownNow()
         objectivePhotoWorker.shutdownNow()
         handler.removeCallbacks(eventRefreshTask)
