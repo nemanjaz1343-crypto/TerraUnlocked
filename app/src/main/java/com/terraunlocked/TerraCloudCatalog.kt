@@ -89,19 +89,27 @@ internal object CloudCatalogCodec {
 
 /** Only a publishable key is accepted. The host is fixed, redirects are
  * rejected, and neither an account token nor GPS data is sent to this API. */
-internal class CloudCatalogClient(private val publishableKey:String) {
+internal class CloudCatalogClient(private val publishableKey:String, private val accessToken:String?=null) {
     companion object {
+        const val PROJECT_KEY="sb_publishable_SJNuq9vRz8bJHqtN4dS1PA_4HpO_OJl"
         const val HOST="https://ujipuxmzlnjhwmxmmdso.supabase.co"
         fun validKey(key:String)=key.matches(Regex("^sb_publishable_[A-Za-z0-9_-]{10,180}$"))
     }
     init {require(validKey(publishableKey)){"A Supabase publishable key is required"}}
-    private fun get(path:String,max:Int):String {
-        val conn=TerraNetwork.open(URL(HOST+"/rest/v1/"+path))
+    private fun get(path:String,max:Int):String=request("/rest/v1/"+path,max)
+    private fun request(path:String,max:Int,body:JSONObject?=null):String {
+        val conn=TerraNetwork.open(URL(HOST+path))
         try {
-            conn.requestMethod="GET";conn.instanceFollowRedirects=false
+            conn.requestMethod=if(body==null)"GET" else "POST";conn.instanceFollowRedirects=false
             conn.connectTimeout=6000;conn.readTimeout=12000
             conn.setRequestProperty("apikey",publishableKey)
             conn.setRequestProperty("Accept","application/json")
+            if(accessToken!=null)conn.setRequestProperty("Authorization","Bearer "+accessToken)
+            if(body!=null) {
+                conn.doOutput=true
+                conn.setRequestProperty("Content-Type","application/json")
+                conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+            }
             conn.setRequestProperty("User-Agent","TERRA Cloud Dev")
             if(conn.responseCode!=200)throw IOException("Cloud HTTP "+conn.responseCode)
             if(conn.contentLengthLong>max)throw IOException("Cloud response too large")
@@ -118,13 +126,28 @@ internal class CloudCatalogClient(private val publishableKey:String) {
             return output.toString("UTF-8")
         } finally {conn.disconnect()}
     }
+    fun signIn(email:String,password:String):String {
+        val response=JSONObject(request("/auth/v1/token?grant_type=password",64*1024,
+            JSONObject().put("email",email).put("password",password)))
+        return response.getString("access_token").also { token ->
+            require(token.length in 20..16384)
+            val admin=CloudCatalogClient(publishableKey,token)
+            require(admin.get("rpc/terra_studio_access",1024).trim()=="true"){"Studio access denied"}
+        }
+    }
+    fun privateUpdate():JSONObject? {
+        require(accessToken!=null)
+        val rows=JSONArray(get("terra_private_updates?id=eq.android&select=version_code,version_name,library_file_id",4096))
+        return if(rows.length()==0)null else rows.getJSONObject(0)
+    }
     fun manifest():JSONObject=CloudCatalogCodec.single(get(
-        "terra_cloud_manifest?id=eq.catalog&select=schema_version,catalog_version,enabled,packs",
+        if(accessToken!=null)"terra_studio_preview_manifest?select=schema_version,catalog_version,enabled,packs"
+        else "terra_cloud_manifest?id=eq.catalog&select=schema_version,catalog_version,enabled,packs",
         CloudCatalogCodec.MAX_MANIFEST_BYTES))
     fun pack(version:Long,id:String):JSONObject {
         require(version>0 && CloudCatalogCodec.idPattern.matches(id))
         return CloudCatalogCodec.single(get(
-            "terra_cloud_pack_payload?catalog_version=eq."+version+"&pack_id=eq."+id+"&select=payload",
+            (if(accessToken!=null)"terra_studio_preview_payload" else "terra_cloud_pack_payload")+"?catalog_version=eq."+version+"&pack_id=eq."+id+"&select=payload",
             CloudCatalogCodec.MAX_PACK_BYTES+4096)).getJSONObject("payload")
     }
 }
@@ -133,7 +156,8 @@ internal class CloudCatalogClient(private val publishableKey:String) {
  * the last good snapshot. A confirmed disabled/removed pack is withdrawn.
  * Writes happen on the catalog worker; draw/UI reads immutable cached data. */
 internal class TerraCloudStore(context:Context) {
-    private val prefs=context.applicationContext.getSharedPreferences("terra_cloud_dev_v1",Context.MODE_PRIVATE)
+    private val prefs=context.applicationContext.getSharedPreferences(if(BuildConfig.PRIVATE_TEST)"terra_private_preview_v1" else "terra_cloud_dev_v1",Context.MODE_PRIVATE)
+    @Volatile private var sessionToken:String?=null
     private var manifestJson=prefs.getString("manifest",null)
     private var packJson=prefs.getString("pack",null)
     private var packId=prefs.getString("pack_id",null)
@@ -149,7 +173,19 @@ internal class TerraCloudStore(context:Context) {
     }.getOrElse{CloudSnapshot(null,null,0)}
 
     fun snapshot():CloudSnapshot=current
-    fun configured()=CloudCatalogClient.validKey(prefs.getString("publishable_key","").orEmpty())
+    fun configured()=if(BuildConfig.PRIVATE_TEST)sessionToken!=null else CloudCatalogClient.validKey(prefs.getString("publishable_key","").orEmpty())
+    fun signIn(email:String,password:String) {
+        require(BuildConfig.PRIVATE_TEST)
+        sessionToken=CloudCatalogClient(CloudCatalogClient.PROJECT_KEY).signIn(email,password)
+        attemptedAt=0L
+    }
+    fun privateUpdate()=client().privateUpdate()
+    @Synchronized fun signOut() {
+        sessionToken=null
+        prefs.edit().clear().commit()
+        manifestJson=null;packJson=null;packId=null
+        current=CloudSnapshot(null,null,0);attemptedAt=0L
+    }
     fun due(now:Long=System.currentTimeMillis()):Boolean=
         configured() && (now-current.checkedAt>=30*60*1000L || now<current.checkedAt) &&
             (now-attemptedAt>=5*60*1000L || now<attemptedAt)
@@ -158,7 +194,9 @@ internal class TerraCloudStore(context:Context) {
         prefs.edit().putString("publishable_key",key).apply()
         attemptedAt=0L
     }
-    private fun client()=CloudCatalogClient(prefs.getString("publishable_key","").orEmpty())
+    private fun client()=if(BuildConfig.PRIVATE_TEST)
+        CloudCatalogClient(CloudCatalogClient.PROJECT_KEY,sessionToken?:error("Sign in to TERRA Studio"))
+        else CloudCatalogClient(prefs.getString("publishable_key","").orEmpty())
 
     @Synchronized fun refresh(force:Boolean=false):CloudSnapshot {
         if(!force && !due())return current

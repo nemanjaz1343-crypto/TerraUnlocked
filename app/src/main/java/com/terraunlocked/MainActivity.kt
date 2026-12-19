@@ -6329,7 +6329,51 @@ class MainActivity : Activity(), SensorEventListener {
             else status.text=name+" / NOT SET"
         }
     }
+    private fun checkPrivateUpdates(silent:Boolean=false) {
+        if(offline){if(!silent)status.text="OFFLINE / CHECK UPDATES WHEN ONLINE";return}
+        if(!cloudCatalog.configured()) {
+            if(!silent)configureCloudCatalog()
+            return
+        }
+        if(!silent)status.text="PRIVATE UPDATES / CHECKING..."
+        cloudWorker.execute {
+            val result=runCatching{cloudCatalog.privateUpdate()}
+            handler.post {
+                if(isFinishing || isDestroyed)return@post
+                if(result.isFailure) {
+                    if(!silent) {
+                        status.text="PRIVATE UPDATES / CHECK FAILED"
+                        android.app.AlertDialog.Builder(this).setTitle("PRIVATE UPDATES")
+                            .setMessage("Check your connection or sign in again to TERRA Studio.")
+                            .setPositiveButton("SIGN IN"){_,_->configureCloudCatalog()}
+                            .setNegativeButton("CLOSE",null).show()
+                    }
+                    return@post
+                }
+                val update=result.getOrNull()
+                if(update==null || update.optLong("version_code",0L)<=BuildConfig.VERSION_CODE.toLong()) {
+                    if(!silent) {
+                        status.text="PRIVATE UPDATES / UP TO DATE"
+                        android.app.AlertDialog.Builder(this).setTitle("PRIVATE CHANNEL / UP TO DATE")
+                            .setMessage("Installed: "+BuildConfig.VERSION_NAME+"\nNo newer private APK is listed. Use Experience Packs to sync content.")
+                            .setPositiveButton("OK",null).show()
+                    }
+                    return@post
+                }
+                val id=update.optString("library_file_id")
+                if(!id.matches(Regex("^libfile_[A-Za-z0-9_-]{10,200}$")))return@post
+                status.text="PRIVATE UPDATE / "+update.optString("version_name")
+                android.app.AlertDialog.Builder(this).setTitle("PRIVATE TERRA UPDATE")
+                    .setMessage("New version: "+update.optString("version_name")+"\nOpen your private ChatGPT Library to download the signed APK. Android will verify its signature.")
+                    .setPositiveButton("OPEN PRIVATE APK"){_,_->
+                        startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://chatgpt.com/library?file_id="+id+"&account_id=personal")))
+                    }.setNegativeButton("LATER",null).show()
+            }
+        }
+    }
+
     private fun checkForUpdates(silent:Boolean=false) {
+        if(BuildConfig.PRIVATE_TEST){checkPrivateUpdates(silent);return}
         if(BuildConfig.CLOUD_DEVELOPMENT) {
             if(!silent)status.text="CLOUD DEV / PUBLIC APK UPDATES DISABLED"
             return
@@ -6526,6 +6570,41 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun configureCloudCatalog() {
         if(!BuildConfig.CLOUD_DEVELOPMENT)return
+        if(BuildConfig.PRIVATE_TEST) {
+            if(offline){status.text="OFFLINE / SIGN IN WHEN ONLINE";return}
+            val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(6),dp(20),dp(6))}
+            val email=EditText(this).apply{hint="TERRA Studio email";setSingleLine(true)
+                inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS}
+            val password=EditText(this).apply{hint="Studio password";setSingleLine(true)
+                inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
+            form.addView(email);form.addView(password)
+            val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA STUDIO / PRIVATE PREVIEW")
+                .setMessage("Sign in with your Studio account. Draft packs remain private. The password is not saved.")
+                .setView(form).setPositiveButton("SIGN IN",null).setNegativeButton("CANCEL",null).create()
+            dialog.setOnShowListener{
+                dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val address=email.text.toString().trim()
+                    val secret=password.text.toString()
+                    if(address.isBlank() || secret.isBlank()){password.error="Enter your Studio credentials";return@setOnClickListener}
+                    password.text.clear();dialog.dismiss()
+                    status.text="STUDIO / SIGNING IN..."
+                    cloudWorker.execute {
+                        val result=runCatching{cloudCatalog.signIn(address,secret)}
+                        handler.post {
+                            if(isFinishing || isDestroyed)return@post
+                            if(result.isSuccess)syncCloudCatalog(force=true,openAfter=true)
+                            else {
+                                status.text="STUDIO / SIGN IN FAILED"
+                                android.widget.Toast.makeText(this,"Could not sign in. Check Studio access and credentials.",android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            }
+            dialog.show()
+            return
+        }
         val field=EditText(this).apply{
             hint="sb_publishable_…"
             setSingleLine(true)
@@ -6575,7 +6654,7 @@ class MainActivity : Activity(), SensorEventListener {
                         else "CLOUD / CONNECTED — NO PUBLISHED PACKS"
                 } else if(force) {
                     status.text="CLOUD / SYNC FAILED — CACHE RETAINED"
-                    android.widget.Toast.makeText(this,"Cloud sync failed. Check your publishable key and internet connection.",android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(this,if(BuildConfig.PRIVATE_TEST)"Preview sync failed. Check your internet or sign in again." else "Cloud sync failed. Check your publishable key and internet connection.",android.widget.Toast.LENGTH_LONG).show()
                 }
                 if(openAfter && mapResumed)showCloudCatalog()
             }
@@ -6587,7 +6666,10 @@ class MainActivity : Activity(), SensorEventListener {
         val snapshot=cloudCatalog.snapshot()
         val manifest=snapshot.manifest
         val options=mutableListOf<Pair<String,()->Unit>>()
-        options.add((if(cloudCatalog.configured())"Change publishable key" else "Connect to TERRA Cloud") to {configureCloudCatalog()})
+        options.add((if(BuildConfig.PRIVATE_TEST) "Sign in to TERRA Studio" else if(cloudCatalog.configured())"Change publishable key" else "Connect to TERRA Cloud") to {configureCloudCatalog()})
+        if(BuildConfig.PRIVATE_TEST)options.add("Sign out and clear private preview cache" to {
+            cloudWorker.execute { cloudCatalog.signOut();handler.post { if(!isDestroyed&&!isFinishing){refresh();showCloudCatalog()} } }
+        })
         if(cloudCatalog.configured())options.add("Sync catalog now" to {syncCloudCatalog(force=true,openAfter=true)})
         snapshot.pack?.let{pack->options.add("Open installed pack · "+pack.info.name to {showCloudPack(pack)})}
         manifest?.packs?.filter{it.id!=snapshot.pack?.info?.id}?.forEach{p->
@@ -6596,13 +6678,13 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         val detail=when {
-            !cloudCatalog.configured()->"Not configured"
+            !cloudCatalog.configured()->if(BuildConfig.PRIVATE_TEST)"Sign in to private preview" else "Not configured"
             offline->"Offline · using cached catalog"
             cloudBusy->"Sync in progress"
             cloudFailed->"Last sync failed · cached data"
             manifest==null->"Not yet connected"
             !manifest.enabled->"Connected · publishing paused"
-            else->"Catalog v"+manifest.version+" · "+manifest.packs.size+" packs"
+            else->(if(BuildConfig.PRIVATE_TEST)"Private preview v" else "Catalog v")+manifest.version+" · "+manifest.packs.size+" packs"
         }
         android.app.AlertDialog.Builder(this).setTitle("EXPERIENCE PACKS / "+detail)
             .setItems(options.map{it.first}.toTypedArray()){_,i->options[i].second()}
@@ -6647,7 +6729,7 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(label("▣ DATA / SOURCES & BACKUP",14,sand))
         fun option(name:String,fn:()->Unit) {panel.addView(action(name).apply {setOnClickListener {fn()}})}
         option("CHECK FOR UPDATES") {checkForUpdates()}
-        if(BuildConfig.CLOUD_DEVELOPMENT)option("EXPERIENCE PACKS / CLOUD") {showCloudCatalog()}
+        if(BuildConfig.CLOUD_DEVELOPMENT)option(if(BuildConfig.PRIVATE_TEST)"EXPERIENCE PACKS / PRIVATE PREVIEW" else "EXPERIENCE PACKS / CLOUD") {showCloudCatalog()}
         option("REPORT A PROBLEM") {
             startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(
                 "https://github.com/nemanjaz1343-crypto/TerraUnlocked/issues/new")))

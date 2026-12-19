@@ -1,0 +1,68 @@
+name: TERRA Private Test (encrypted delivery only)
+on:
+  push:
+    branches: [terra-private-test-20261219]
+jobs:
+  build:
+    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-private-test-20261219'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Regression tests
+        run: gradle -PterraPrivateTest=true :app:testDebugUnitTest --stacktrace
+      - name: Build privately signed update
+        env:
+          KEYSTORE_B64: ${{ secrets.TERRA_KEYSTORE_BASE64 }}
+          TERRA_KEYSTORE_PASSWORD: ${{ secrets.TERRA_KEYSTORE_PASSWORD }}
+          TERRA_KEY_ALIAS: ${{ secrets.TERRA_KEY_ALIAS }}
+          TERRA_KEY_PASSWORD: ${{ secrets.TERRA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$TERRA_KEYSTORE_PASSWORD" && test -n "$TERRA_KEY_ALIAS" && test -n "$TERRA_KEY_PASSWORD"
+          export TERRA_KEYSTORE_PATH="$RUNNER_TEMP/terra-release.jks"
+          trap 'rm -f "$TERRA_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$TERRA_KEYSTORE_PATH"
+          gradle -PterraPrivateTest=true :app:assembleRelease --stacktrace
+      - name: Verify installed-version signing identity and encrypt APK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          signer=$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          test -n "$signer"
+          aapt="$(dirname "$signer")/aapt"
+          apk=app/build/outputs/apk/release/app-release.apk
+          curl -fLsS --retry 3 --max-time 90 https://github.com/nemanjaz1343-crypto/TerraUnlocked/releases/download/v0.5.42/TerraUnlocked-v0.5.42.apk -o "$RUNNER_TEMP/previous.apk"
+          "$signer" verify --verbose "$apk"
+          cert() { "$signer" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ { print $NF }'; }
+          previous_signer=$(cert "$RUNNER_TEMP/previous.apk")
+          [[ -n "$previous_signer" && "$previous_signer" == "$(cert "$apk")" ]]
+          "$aapt" dump badging "$RUNNER_TEMP/previous.apk" | grep -F "package: name='com.terraunlocked' versionCode='171' versionName='0.5.42'"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.terraunlocked' versionCode='172' versionName='0.5.43'"
+          mkdir -p "$RUNNER_TEMP/terra-encrypted"
+          sha256sum "$apk" | awk '{print $1}' > "$RUNNER_TEMP/terra-encrypted/apk.sha256"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$RUNNER_TEMP/terra-encrypted/terra-private.apk.cms" .github/private-update-delivery-cert.pem
+          echo "Verified versionCode 171 -> 172; identical Android signing certificate."
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: terra-private-signed-encrypted
+          path: ${{ runner.temp }}/terra-encrypted/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-private-tests
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore

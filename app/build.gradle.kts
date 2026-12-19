@@ -9,6 +9,8 @@ val isPlayDistribution = terraDistribution == "play"
 // Local-only test build can coexist with the signed public app. Never expose
 // development catalog access in the store or release distribution.
 val isCloudDev = providers.gradleProperty("terraCloudDev").orElse("false").get().toBooleanStrict()
+val isPrivateTest = providers.gradleProperty("terraPrivateTest").orElse("false").get().toBooleanStrict()
+require(!isPrivateTest || !isPlayDistribution) { "Private testing is not a Play distribution" }
 require(!isCloudDev || !isPlayDistribution) { "Cloud development is not a Play distribution" }
 android {
     namespace = "com.terraunlocked"
@@ -40,7 +42,7 @@ android {
             }
         }
         getByName("release") {
-            buildConfigField("boolean", "CLOUD_DEVELOPMENT", "false")
+            buildConfigField("boolean", "CLOUD_DEVELOPMENT", isPrivateTest.toString())
             if (!System.getenv("TERRA_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("stableRelease")
             }
@@ -54,8 +56,9 @@ android {
         targetSdk = if (isPlayDistribution) 36 else 35
         buildConfigField("boolean", "PLAY_DISTRIBUTION", isPlayDistribution.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 171
-        versionName = "0.5.42"
+        buildConfigField("boolean", "PRIVATE_TEST", isPrivateTest.toString())
+        versionCode = 172
+        versionName = "0.5.43"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
