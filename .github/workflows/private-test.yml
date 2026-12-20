@@ -48,11 +48,11 @@ jobs:
           previous_signer=$(cert "$RUNNER_TEMP/previous.apk")
           [[ -n "$previous_signer" && "$previous_signer" == "$(cert "$apk")" ]]
           "$aapt" dump badging "$RUNNER_TEMP/previous.apk" | grep -F "package: name='com.terraunlocked' versionCode='171' versionName='0.5.42'"
-          "$aapt" dump badging "$apk" | grep -F "package: name='com.terraunlocked' versionCode='172' versionName='0.5.43'"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.terraunlocked' versionCode='173' versionName='0.5.44'"
           mkdir -p "$RUNNER_TEMP/terra-encrypted"
           sha256sum "$apk" | awk '{print $1}' > "$RUNNER_TEMP/terra-encrypted/apk.sha256"
           openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$RUNNER_TEMP/terra-encrypted/terra-private.apk.cms" .github/private-update-delivery-cert.pem
-          echo "Verified versionCode 171 -> 172; identical Android signing certificate."
+          echo "Verified versionCode 171 -> 173; identical Android signing certificate."
       - uses: actions/upload-artifact@v4
         if: success()
         with:

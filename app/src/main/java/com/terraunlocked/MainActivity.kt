@@ -178,7 +178,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showMapCredits() {
-        val names=arrayOf("© OpenStreetMap contributors", "© OpenMapTiles", "OpenFreeMap", "Mapzen terrain", "Metro station data / ODbL", "RTA station names and codes", "Weather data / Open-Meteo")
+        val names=arrayOf("© OpenStreetMap contributors · ODbL", "© OpenMapTiles · CC BY 4.0", "OpenFreeMap (map tiles)", "Mapzen / AWS terrain tiles", "Metro station data / ODbL", "RTA station names and codes", "Weather data / Open-Meteo")
         val urls=arrayOf("https://www.openstreetmap.org/copyright",
             "https://openmaptiles.org/docs/terminology/attribution/",
             "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/",
@@ -2466,9 +2466,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
         })
         val mapArea=FrameLayout(this)
-        val mapCredits=action("© OpenStreetMap · OpenMapTiles · OpenFreeMap").apply {
+        val mapCredits=action("© OpenStreetMap contributors · © OpenMapTiles").apply {
             contentDescription="Map sources: OpenStreetMap, OpenMapTiles and OpenFreeMap"
-            textSize=10f
+            textSize=11f
             minWidth=0
             minimumWidth=0
             setPadding(dp(6),0,dp(6),0)
@@ -2522,9 +2522,17 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(hologramHost,FrameLayout.LayoutParams(-1,-1))
         applyPitch(if(tiltedMap)freePitch else 0.0)
-        mapArea.addView(mapCredits,FrameLayout.LayoutParams(-2,dp(28),Gravity.BOTTOM or Gravity.END).apply {
+        mapArea.addView(mapCredits,FrameLayout.LayoutParams(-2,dp(48),Gravity.BOTTOM or Gravity.END).apply {
             setMargins(dp(8),0,dp(8),dp(8))
         })
+        mapCredits.postDelayed({
+            if(mapCredits.isAttachedToWindow) {
+                mapCredits.text="ⓘ"
+                mapCredits.textSize=19f
+                mapCredits.layoutParams=mapCredits.layoutParams.apply{width=dp(48)}
+                mapCredits.contentDescription="Map sources and data licences"
+            }
+        },6500L)
         // Tactical grid temporarily disabled.
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
@@ -3566,7 +3574,8 @@ class MainActivity : Activity(), SensorEventListener {
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(10),dp(10),dp(10),dp(10))
-            setBackgroundColor(ExpeditionThemes.current.surface)
+            background=tacticalPanel()
+            clipToOutline=true
         }
         panel.addView(label(terms.journal+" / "+visibleJournalNotes().size,12,sand))
         for(kind in listOf("CHECKPOINT","POI")) {
@@ -3587,7 +3596,7 @@ class MainActivity : Activity(), SensorEventListener {
         poiPopup?.dismiss()
         poiPopup=PopupWindow(panel,dp(230),-2,true).apply {
             isOutsideTouchable=true
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ExpeditionThemes.current.surface))
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             showAtLocation(map,Gravity.START or Gravity.CENTER_VERTICAL,dp(8),0)
         }
     }
@@ -3740,11 +3749,8 @@ class MainActivity : Activity(), SensorEventListener {
         previewBar?.visibility=View.GONE
         refresh()
     }
-    private fun tacticalPanel():GradientDrawable = GradientDrawable().apply {
-        cornerRadius=dp(11).toFloat()
-        setColor(ExpeditionThemes.current.surface)
-        setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold,95))
-    }
+    private fun tacticalPanel():GradientDrawable =
+        KitChrome.panel(ExpeditionThemes.current,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
     private data class MapPlaceSuggestion(
         val title:String,val subtitle:String,val lat:Double,val lon:Double,
         val objective:ReconObjective?=null
@@ -4447,30 +4453,33 @@ class MainActivity : Activity(), SensorEventListener {
             showAtLocation(map,Gravity.TOP or Gravity.START,dp(8),dp(84))
         }
     }
+    private var proofGpsPending=false
     private fun requestObjectiveProofPhoto(o:ReconObjective) {
         if(!PublicExplorationPolicy.allowed(o)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         // Completed destinations can receive a new verified photo. The old
         // photograph and original completion remain intact until save succeeds.
-        if(objectivePhotoTargetId!=null)return
+        if(objectivePhotoTargetId!=null || proofGpsPending)return
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
             objectivePhotoPermissionId=o.id
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),12)
             return
         }
+        proofGpsPending=true
         status.text=terms.single+" / VERIFYING LIVE GPS..."
         // Never use map center, an old location, or a manually placed marker as proof.
         val token=com.google.android.gms.tasks.CancellationTokenSource()
         client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,token.token)
             .addOnSuccessListener {fix->
+                proofGpsPending=false
                 if(isFinishing || isDestroyed)return@addOnSuccessListener
-                if(fix==null || !fix.hasAccuracy() || fix.accuracy>35f ||
+                if(fix==null || !fix.hasAccuracy() || !fix.accuracy.isFinite() || fix.accuracy<=0f || fix.accuracy>CheckInPolicy.MAX_ACCURACY_METRES ||
                     !fix.latitude.isFinite() || !fix.longitude.isFinite()) {
                     status.text=terms.single+" / GPS ACCURACY REQUIRED (35m OR BETTER)"
                     showGpsProofHelp(o,"Your GPS accuracy is not yet within 35m.")
                     return@addOnSuccessListener
                 }
                 val fixAgeMillis=(android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1000000L
-                if(fixAgeMillis<0L || fixAgeMillis>30000L) {
+                if(fixAgeMillis<0L || fixAgeMillis>CheckInPolicy.MAX_FIX_AGE_MS) {
                     status.text=terms.single+" / WAIT FOR A FRESH GPS FIX"
                     showGpsProofHelp(o,"The location reading is too old.")
                     return@addOnSuccessListener
@@ -4478,9 +4487,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val distance=FloatArray(1)
                 android.location.Location.distanceBetween(
                     fix.latitude,fix.longitude,o.latitude,o.longitude,distance)
-                if(distance[0]>100f) {
-                    status.text=terms.single+" LOCKED / "+distance[0].toInt()+"m AWAY / NEED 100m"
-                    showGpsProofHelp(o,"You are currently outside the 100m check-in range.")
+                if(CheckInPolicy.state(distance[0],fix.accuracy,fixAgeMillis)!=CheckInPolicy.State.READY) {
+                    status.text=terms.single+" LOCKED / "+distance[0].toInt()+"m AWAY / NEED 200m"
+                    showGpsProofHelp(o,"You are currently outside the 200m check-in range.")
                     return@addOnSuccessListener
                 }
                 val values=android.content.ContentValues().apply {
@@ -4508,6 +4517,7 @@ class MainActivity : Activity(), SensorEventListener {
                     status.text=terms.single+" / CAMERA UNAVAILABLE"
                 }
             }.addOnFailureListener {
+                proofGpsPending=false
                 status.text=terms.single+" / LIVE GPS UNAVAILABLE"
             }
     }
@@ -4632,9 +4642,9 @@ class MainActivity : Activity(), SensorEventListener {
     private fun hostObjectiveCard(body:View) {
         hologramCard=body
         val compact=compactHologram
-        val width=if(compact)minOf(hologramCardWidth(),dp(240),(map.width*.76f).toInt())
-            else minOf(dp(312),map.width-dp(32))
-        val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.CENTER
+        val width=if(compact)minOf(dp(300),map.width-dp(16))
+            else minOf(dp(352),map.width-dp(24))
+        val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         body.clipToOutline=true
         hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2,gravity))
         body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
@@ -4642,7 +4652,8 @@ class MainActivity : Activity(), SensorEventListener {
         if(!compact)body.visibility=View.VISIBLE
         if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
             body.alpha=0f
-            body.animate().alpha(1f).setDuration(180L).start()
+            if(!compact)body.translationY=dp(8).toFloat()
+            body.animate().alpha(1f).translationY(0f).setDuration(200L).start()
         }
         refresh()
     }
@@ -4709,6 +4720,74 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    private fun checkInDistance(o:ReconObjective):Float?=fogOverlay.currentPosition?.let {position->
+        val result=FloatArray(1)
+        android.location.Location.distanceBetween(position.latitude,position.longitude,o.latitude,o.longitude,result)
+        result[0]
+    }
+
+    private fun checkInControl(o:ReconObjective,compact:Boolean=false):TextView {
+        val palette=ExpeditionThemes.current
+        val button=label("",if(compact)12 else 15,palette.light).apply {
+            gravity=Gravity.CENTER
+            minimumHeight=dp(48)
+            setPadding(dp(10),dp(6),dp(10),dp(6))
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            setOnClickListener {
+                if(compact){expandObjective(o);return@setOnClickListener}
+                requestObjectiveProofPhoto(o)
+            }
+        }
+        var previous:CheckInPolicy.State?=null
+        var lastCaption=""
+        var lastLocate=0L
+        val ticker=object:Runnable {
+            override fun run() {
+                if(!button.isAttachedToWindow || isDestroyed)return
+                if(!mapResumed){button.postDelayed(this,1000L);return}
+                val distance=checkInDistance(o)
+                val now=System.currentTimeMillis()
+                val state=CheckInPolicy.state(distance,fogOverlay.positionAccuracy,
+                    now-lastKnownFixTime,objectiveStore.completed(o.id))
+                val ready=state==CheckInPolicy.State.READY
+                val title=when(state) {
+                    CheckInPolicy.State.VISITED->if(compact)"Visited" else "Visited · update photo"
+                    CheckInPolicy.State.READY->if(compact)"Check in" else "Check in  ·  Take photo"
+                    CheckInPolicy.State.OUT_OF_RANGE->if(compact)"Check in" else "Check in  ·  ${distance?.toInt()} m / 200 m"
+                    else->if(compact)"Check in" else "Check in  ·  Waiting for GPS"
+                }
+                if(title!=lastCaption){button.text=title;lastCaption=title}
+                if(state!=previous) {
+                    button.background=KitChrome.checkIn(palette,dp(KitChrome.ACTION_RADIUS_DP).toFloat(),
+                        ready || state==CheckInPolicy.State.VISITED)
+                    button.setTextColor(if(ready || state==CheckInPolicy.State.VISITED)KitChrome.READY_COLOR else palette.light)
+                    button.contentDescription=title
+                    if(ready && mapResumed) {
+                        button.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                            button.animate().cancel();button.alpha=.70f
+                            button.animate().alpha(1f).setDuration(220L).start()
+                        }
+                    }
+                    previous=state
+                }
+                // Use the existing bounded foreground location acquisition; do
+                // not start tracking or reveal territory for a check-in.
+                if(!compact && !tracking && mapResumed && state!=CheckInPolicy.State.VISITED &&
+                    now-lastLocate>=15000L && locateToken==null && !proofGpsPending &&
+                    objectivePhotoTargetId==null) {
+                    lastLocate=now;locateOnce(false)
+                }
+                button.postDelayed(this,1000L)
+            }
+        }
+        button.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View){button.post(ticker)}
+            override fun onViewDetachedFromWindow(v:View){button.removeCallbacks(ticker);button.animate().cancel()}
+        })
+        return button
+    }
+
     private fun showCompactObjective(o:ReconObjective,detail:String,openDetails:()->Unit) {
         objectiveBubble?.dismiss()
         closeHologramCard()
@@ -4720,7 +4799,7 @@ class MainActivity : Activity(), SensorEventListener {
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
             setPadding(dp(12),dp(6),dp(5),dp(6))
-            background=KitChrome.capsule(theme,false,dp(12).toFloat())
+            background=KitChrome.panel(theme,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
             isClickable=true
             visibility=View.INVISIBLE
         }
@@ -4751,12 +4830,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(photo!=null)body.addView(photo,LinearLayout.LayoutParams(dp(48),dp(48)).apply{rightMargin=dp(8)})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         if(!o.category.startsWith("EVENT_") && knownObjectives().any{it.id==o.id}) {
-            body.addView(placeIcon(R.drawable.tu_clip,"Attach photo, video or audio") {
-                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("ATTACH MEDIA")
-                        .setItems(arrayOf("Photo","Video","Audio")){_,which->
-                            chooseObjectiveMedia(o,listOf("PHOTO","VIDEO","VOICE")[which])
-                        }.setNegativeButton("CANCEL",null).show()
-            },LinearLayout.LayoutParams(dp(40),dp(44)))
+            body.addView(checkInControl(o,true),LinearLayout.LayoutParams(-2,dp(48)))
         }
         body.addView(placeIcon(R.drawable.tu_right,"Open place details",click=openDetails),
             LinearLayout.LayoutParams(dp(40),dp(44)).apply{leftMargin=dp(4)})
@@ -4779,17 +4853,16 @@ class MainActivity : Activity(), SensorEventListener {
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(12),dp(12),dp(12),dp(12))
-            background=GradientDrawable().apply {
-                cornerRadius=dp(20).toFloat()
-                setColor(palette.surface)
-                setStroke(dp(1),subtleOutline(palette.accent,90))
-            }
+            background=KitChrome.panel(palette,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
             foreground=null
             clipChildren=true
             clipToPadding=true
             isClickable=true
             visibility=View.INVISIBLE
         }
+        body.addView(View(this).apply {
+            background=GradientDrawable().apply{cornerRadius=dp(2).toFloat();setColor(subtleOutline(palette.muted,150))}
+        },LinearLayout.LayoutParams(dp(32),dp(4)).apply{gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(10)})
         val info=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(0,0,dp(3),dp(4))
@@ -4798,7 +4871,7 @@ class MainActivity : Activity(), SensorEventListener {
         // child can consume the space reserved for the fixed action footer.
         val roll=object:ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(minOf((map.height*.79f).toInt(),dp(490))-dp(134)).coerceAtLeast(1)
+                val cap=(minOf((map.height*.79f).toInt(),dp(530))-dp(190)).coerceAtLeast(1)
                 val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)cap
                     else minOf(cap,View.MeasureSpec.getSize(h))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
@@ -4818,14 +4891,14 @@ class MainActivity : Activity(), SensorEventListener {
                 if(saved)"SAVED" else when(KitObjectiveCategory.of(o)) {
                     "beach"->"BEACH";"park"->"PARK / GREEN AREA";else->FoodPricePolicy.label(o.category)
                 },
-                if(completed)"COMPLETE" else if(objectiveStore.active==o.id)"ACTIVE" else null,
+                if(completed)"VISITED" else if(objectiveStore.active==o.id)"ACTIVE" else null,
                 if(stopIndex>=0)"STOP "+(stopIndex+1) else null).joinToString(" / ")
         }
         updateCardStatus()
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
         header.minimumHeight=dp(18)
         info.addView(header)
-        info.addView(label(o.name,17,palette.light).apply {
+        info.addView(label(o.name,20,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             setPadding(0,dp(3),0,dp(12))
         })
@@ -4872,21 +4945,8 @@ class MainActivity : Activity(), SensorEventListener {
                 setTypeface(Typeface.DEFAULT,Typeface.BOLD);setPadding(0,dp(5),0,dp(3))
             })
         }
-        val within=lastKnownFixTime>0L &&
-            System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
-            fogOverlay.currentPosition?.let {
-                GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=100.0
-            }==true
-        right.addView(label(if(completed)"✓  Complete" else if(within)"✓  Within 100 m" else "○  Within 100 m",12,
-            if(completed || within)palette.secondary else palette.light))
-        val accurate=lastKnownFixTime>0L &&
-            System.currentTimeMillis()-lastKnownFixTime in 0L..25000L &&
-            fogOverlay.positionAccuracy>0f && fogOverlay.positionAccuracy<=35f
-        right.addView(label(if(completed || accurate)"✓  GPS ≤35 m" else "○  GPS ≤35 m",12,
-            if(completed || accurate)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,0)})
-        right.addView(label(if(completed)"✓  Photo verified" else "○  Photo required",12,
-            if(completed)palette.secondary else palette.light).apply {setPadding(0,dp(5),0,dp(5))})
-        right.addView(label(if(completed)"COMPLETED" else if(objectiveStore.active==o.id)"DESTINATION SET" else "DESTINATION NOT SET",10,palette.accent))
+        right.addView(label(if(completed)"Photo verified" else "Photo required · 200 m",12,
+            if(completed)KitChrome.READY_COLOR else palette.light))
         left.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
             setPadding(0,dp(5),0,dp(5))
         })
@@ -4946,9 +5006,9 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(5),0,dp(5),0)
             stateListAnimator=null
             background=GradientDrawable().apply {
-                cornerRadius=dp(7).toFloat()
+                cornerRadius=dp(KitChrome.ACTION_RADIUS_DP).toFloat()
                 setColor(if(primary)palette.raised else palette.moss)
-                setStroke(dp(1),if(primary)palette.accent else subtleOutline(palette.muted,130))
+                setStroke(dp(1),if(primary)palette.accent else subtleOutline(palette.muted,75))
             }
             setOnClickListener {click()}
         }
@@ -4974,9 +5034,14 @@ class MainActivity : Activity(), SensorEventListener {
                 LinearLayout.LayoutParams(0,dp(48),1f).apply{leftMargin=dp(2);rightMargin=dp(2)})
         }
         button(actions,R.drawable.tu_down,"Collapse location details"){showObjective(o)}
-        button(actions,R.drawable.tu_pin,if(active)"CLEAR DESTINATION" else "SET DESTINATION",active,click=toggleActive)
-        button(actions,if(stopIndex>=0)R.drawable.tu_minus else R.drawable.tu_add,
-            if(stopIndex>=0)"REMOVE FROM ADVENTURE" else "ADD TO ADVENTURE",stopIndex>=0) {
+        fun namedAction(title:String,description:String,click:()->Unit) {
+            actions.addView(action(title).apply {
+                textSize=11f;maxLines=2;contentDescription=description
+                setOnClickListener{click()}
+            },LinearLayout.LayoutParams(0,dp(48),2f).apply{leftMargin=dp(2);rightMargin=dp(2)})
+        }
+        namedAction(if(active)"Clear route" else "Navigate","Set or clear destination",toggleActive)
+        namedAction(if(stopIndex>=0)"Remove stop" else "Adventure","Add or remove adventure stop") {
             journeyStore.addOrRemove(o.id,validObjectiveIds());showObjectiveDetails(o)
         }
         button(actions,R.drawable.tu_route,"Open adventures"){closeHologramCard();showOperations()}
@@ -4992,9 +5057,9 @@ class MainActivity : Activity(), SensorEventListener {
                         status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
                     }
                     button(actions,R.drawable.tu_trash,"Remove objective",danger=true){confirmDeleteObjective(o)}
+        body.addView(checkInControl(o),LinearLayout.LayoutParams(-1,dp(56)).apply{topMargin=dp(8)})
         body.addView(actions,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
         val media=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;contentDescription="Attach media"}
-        button(media,R.drawable.tu_flag,if(completed)"Update verified check-in photo" else "Verified photo check-in",completed,click=photoAction)
         button(media,R.drawable.tu_camera,"Photo"){chooseObjectiveMedia(o,"PHOTO")}
         button(media,R.drawable.tu_video,"Video"){chooseObjectiveMedia(o,"VIDEO")}
         button(media,R.drawable.tu_mic,"Audio"){chooseObjectiveMedia(o,"VOICE")}
@@ -5055,8 +5120,6 @@ class MainActivity : Activity(), SensorEventListener {
             photoPanel.addView(thumb,LinearLayout.LayoutParams(-1,dp(116)))
             val photoStatus=label("CHECK-IN PHOTO",10,palette.muted)
             photoPanel.addView(photoStatus)
-            val update=cardButton("UPDATE PHOTO",false,photoAction)
-            photoPanel.addView(update,LinearLayout.LayoutParams(-1,dp(36)))
             info.addView(photoPanel,2)
             hostObjectiveCard(body)
             bindObjectivePhoto(o,body,thumb,560,onLoaded={name->
@@ -5074,7 +5137,6 @@ class MainActivity : Activity(), SensorEventListener {
                 }
             },onMissing={
                 photoStatus.text="NO SAVED PHOTO"
-                update.text="ADD PHOTO"
             })
             return
         }
@@ -5969,10 +6031,7 @@ class MainActivity : Activity(), SensorEventListener {
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(13),dp(10),dp(13),dp(10))
-            background=GradientDrawable().apply {
-                setColor(colors.surface);cornerRadius=dp(14).toFloat()
-                setStroke(uiStroke(),subtleOutline(colors.accent,110))
-            }
+            background=KitChrome.panel(colors,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
         }
         panel.addView(label(station.name,14,colors.light).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)})
         val details=mutableListOf(DubaiMetroCatalog.lines(station),DubaiMetroCatalog.code(station))
@@ -7265,7 +7324,7 @@ class MainActivity : Activity(), SensorEventListener {
                         } else status.text=terms.single+" COMPLETED / GPS + PHOTO VERIFIED"
                     }.onSuccess {
                         // UI failure must never delete a successfully stored image.
-                        runCatching {refresh();if(wasCompleted)showObjectiveDetails(objective)}
+                        runCatching {refresh();showObjectiveDetails(objective)}
                     }.onFailure {
                         file.delete()
                         notes.clear();notes.addAll(fieldNotes.load())
@@ -7762,10 +7821,7 @@ class MainActivity : Activity(), SensorEventListener {
         minWidth=0
         minimumWidth=0
         setPadding(dp(6),dp(3),dp(6),dp(3))
-        background=GradientDrawable().apply {
-            cornerRadius=dp(7).toFloat()
-            setColor(ExpeditionThemes.current.moss)
-        }
+        background=KitChrome.capsule(ExpeditionThemes.current,false,dp(KitChrome.ACTION_RADIUS_DP).toFloat())
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grants)

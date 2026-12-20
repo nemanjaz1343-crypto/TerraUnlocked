@@ -118,7 +118,8 @@ internal object GlobalObjectivePolicy {
         tags["leisure"] in setOf("water_park","escape_game","amusement_arcade") || tags["sport"] in setOf("climbing","scuba_diving","surfing","kayaking") -> "SPORT"
         tags["tourism"]=="aquarium" || tags["amenity"]=="aquarium"->"NATURE"
         tags["tourism"]=="museum" || tags["amenity"]=="museum" || tags["building"]=="museum"->"ART"
-        tags["leisure"] in setOf("sports_centre","stadium")->"SPORT"
+        tags["leisure"] in setOf("sports_centre","stadium","fitness_centre","swimming_pool","pitch") ||
+            tags["sport"] in setOf("swimming","tennis","basketball","football","soccer","fitness","padel","volleyball")->"SPORT"
         tags["natural"]!=null || tags["leisure"]=="nature_reserve" ||
             tags["leisure"]=="park"->"NATURE"
         tags["historic"]!=null || tags["heritage"]!=null->"HERITAGE"

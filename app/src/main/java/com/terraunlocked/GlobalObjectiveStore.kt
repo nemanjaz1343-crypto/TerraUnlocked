@@ -223,6 +223,8 @@ internal class GlobalObjectiveStore(context:Context) {
                 nwr["natural"~"^(peak|waterfall|cave_entrance|beach)$"]["name"]($box);
                 nwr["leisure"~"^(nature_reserve|park|garden|sports_centre|stadium)$"]["name"]($box);
                 nwr["amenity"="cinema"]["name"]($box);
+                nwr["leisure"~"^(fitness_centre|swimming_pool|pitch)$"]["name"]($box);
+                nwr["sport"~"^(swimming|tennis|basketball|football|soccer|fitness|padel|volleyball)$"]["name"]($box);
              );out center 260;""".trimIndent()
         }
         val payload="data="+URLEncoder.encode(query,"UTF-8")
