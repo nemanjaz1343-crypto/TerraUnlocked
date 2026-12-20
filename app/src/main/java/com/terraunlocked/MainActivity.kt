@@ -1578,6 +1578,25 @@ class MainActivity : Activity(), SensorEventListener {
         })
         mapChrome.add(statusRow)
         root.addView(statusRow,LinearLayout.LayoutParams(-1,dp(23)))
+        // Display initial attribution adjacent to, never on top of, the map.
+        // OSM permits automatic collapse after five seconds; the full sources
+        // and licence links remain permanently accessible in Settings > Data.
+        val startupCredit=label("© OpenStreetMap contributors · © OpenMapTiles · OpenFreeMap",9,sand).apply {
+            setBackgroundColor(ExpeditionThemes.current.dark)
+            gravity=Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(8),dp(2),dp(8),dp(2))
+            maxLines=2
+            contentDescription="Map data credits. Full licences in Settings, Data, Map sources."
+            setOnClickListener{showMapCredits()}
+        }
+        val hideCredit=Runnable{startupCredit.visibility=View.GONE}
+        startupCredit.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) {
+                if(v.visibility==View.VISIBLE)v.postDelayed(hideCredit,5500L)
+            }
+            override fun onViewDetachedFromWindow(v:View){v.removeCallbacks(hideCredit)}
+        })
+        root.addView(startupCredit,LinearLayout.LayoutParams(-1,-2))
         map = FreeRotationMapView(this,
             canRotate={mapRotationMode==MapRotationMode.FREE && mode=="VIEW"},
             canTilt={vectorBasemap?.isAvailable()==true},
@@ -2485,15 +2504,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
         })
         val mapArea=FrameLayout(this)
-        val mapCredits=action("© OpenStreetMap contributors · © OpenMapTiles").apply {
-            contentDescription="Map sources: OpenStreetMap, OpenMapTiles and OpenFreeMap"
-            textSize=11f
-            minWidth=0
-            minimumWidth=0
-            setPadding(dp(6),0,dp(6),0)
-            setTextColor(Color.WHITE)
-            setOnClickListener {showMapCredits()}
-        }
         basemapLabels=BasemapLabels.restore(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getString("basemap_labels",null))
         vectorBasemap=try {
@@ -2542,19 +2552,6 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(hologramHost,FrameLayout.LayoutParams(-1,-1))
         applyPitch(if(tiltedMap)freePitch else 0.0)
-        mapArea.addView(mapCredits,FrameLayout.LayoutParams(-2,dp(36),Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            setMargins(dp(8),dp(46),dp(8),0)
-        })
-        mapCredits.postDelayed({
-            if(mapCredits.isAttachedToWindow) {
-                mapCredits.text="ⓘ"
-                mapCredits.textSize=19f
-                mapCredits.layoutParams=FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM or Gravity.END).apply {
-                    setMargins(dp(8),0,dp(8),dp(8))
-                }
-                mapCredits.contentDescription="Map sources and data licences"
-            }
-        },6500L)
         // Tactical grid temporarily disabled.
         // Always-visible ruler overlay with clear and exit actions. It does not
         // change saved map data and only occupies a small strip above the map.
