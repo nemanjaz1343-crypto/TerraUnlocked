@@ -314,24 +314,20 @@ internal class BuildingHologramView(
             outline.fillType=Path.FillType.EVEN_ODD
             paint.style=Paint.Style.FILL
             paint.color=fillInk
-            paint.alpha=((if(night)34 else 47)*alpha*phase.roof).toInt()
+            paint.alpha=((if(night)72 else 70)*alpha*phase.roof).toInt()
             canvas.drawPath(outline,paint)
         }
-        stroke(dp(if(night)5f else 3f), alpha * phase.roof * if(night).24f else .10f)
-        canvas.drawPath(outline, paint)
-        stroke(dp(if(night)1.45f else 1.8f), alpha * phase.roof * .94f)
-        canvas.drawPath(outline, paint)
-        scene.area?.let {drawArea(canvas,camera,it,alpha*phase.roof)}
-        val rise=if(camera.pitch<5.0)dp(28f) else dp(40f)
-        val selectedTip=projectedTip(camera,scene,roof,(roof.y-rise).coerceAtLeast(dp(12f)))
-        if(interactive)selectedMarkerHit=selectedTip
-        kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
-            dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha),isVisited(o.id))
-        val ground=camera.project(scene.building?.anchor?.latitude() ?: o.latitude,scene.building?.anchor?.longitude() ?: o.longitude,0.0) ?: roof
-        stroke(dp(4f),alpha*phase.roof*.16f)
-        canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
-        stroke(dp(1.3f),alpha*phase.roof*.56f)
-        canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
+        // The selection is a surface tint, not an extra geometric HUD.
+        // Keep mapped area boundaries only for non-building destinations.
+        val buildingSelected=scene.building!=null
+        if(!buildingSelected) {
+            scene.area?.let {drawArea(canvas,camera,it,alpha*phase.roof)}
+            val rise=if(camera.pitch<5.0)dp(28f) else dp(40f)
+            val selectedTip=projectedTip(camera,scene,roof,(roof.y-rise).coerceAtLeast(dp(12f)))
+            if(interactive)selectedMarkerHit=selectedTip
+            kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
+                dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha),isVisited(o.id))
+        }
         if(centeredCard)return
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
         if(panel!=null) {
@@ -348,10 +344,10 @@ internal class BuildingHologramView(
             panel.translationX=x
             panel.translationY=top
             panel.visibility=VISIBLE
-            drawBeam(canvas,roof,tip,HologramPoint(x+panel.width/2f,attachment),1f,alpha)
+            if(!buildingSelected)drawBeam(canvas,roof,tip,HologramPoint(x+panel.width/2f,attachment),1f,alpha)
             return
         }
-        if (phase.beam <= 0f) return
+        if (buildingSelected || phase.beam <= 0f) return
 
         val label = TextUtils.ellipsize(o.name.uppercase(java.util.Locale.ROOT), text,
             (width - dp(44f)).coerceAtLeast(1f), TextUtils.TruncateAt.END).toString()
