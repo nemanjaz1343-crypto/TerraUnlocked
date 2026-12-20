@@ -1102,7 +1102,7 @@ class MainActivity : Activity(), SensorEventListener {
             } else if(intent.getBooleanExtra("weak",false)) {
                 showPositionPreview(point,accuracy,fixTime,followUser)
             }
-            if(followUser && !weak && mode=="VIEW") {
+            if(followUser && !weak && mode=="VIEW" && android.os.SystemClock.elapsedRealtime()>=locateCameraUntil) {
                 val viewCenter=map.mapCenter
                 val distance=FloatArray(1)
                 android.location.Location.distanceBetween(viewCenter.latitude,viewCenter.longitude,
@@ -2963,24 +2963,21 @@ class MainActivity : Activity(), SensorEventListener {
                 return@setOnClickListener
             }
             followUser=true
+            followButton.text="LOCATE ●"
             val age=System.currentTimeMillis()-lastKnownFixTime
-            val fresh=lastKnownFixTime>0L && age in 0L..120000L
-            val point=if(fresh)fogOverlay.currentPosition else null
-            if(point!=null && age<=25000L) {
-                val next=LocateZoomPolicy.next(map.zoomLevelDouble,
-                    map.maxZoomLevel.toDouble())
-                map.controller.setZoom(next)
-                map.controller.animateTo(point)
-                status.text="LOCATE / FOLLOW ACTIVE / ZOOM %.1f".format(
-                    java.util.Locale.US,next)
+            val point=fogOverlay.currentPosition
+            if(point!=null && lastKnownFixTime>0L && age in 0L..25000L) {
+                zoomToUser(point)
+                status.text="LOCATE / FOLLOW ACTIVE"
             } else {
                 val approximate=fogOverlay.livePreview()
                 if(approximate!=null) {
-                    map.controller.animateTo(approximate)
+                    zoomToUser(approximate,fogOverlay.previewAccuracy)
                     status.text="APPROXIMATE / ±${fogOverlay.previewAccuracy.toInt()}m / NO REVEAL"
                 }
-                if(!tracking)locateOnce()
-                else if(approximate==null && point!=null)map.controller.animateTo(point)
+                // Also request a bounded fresh fix when tracking is in low-power rest.
+                // This camera action does not start tracking or reveal territory.
+                locateOnce()
             }
         }
         markButton.setOnClickListener {
@@ -5657,6 +5654,15 @@ class MainActivity : Activity(), SensorEventListener {
         locateTimeout=null
     }
 
+    private var locateCameraUntil=0L
+    private fun zoomToUser(point:GeoPoint,previewAccuracy:Float?=null) {
+        if(!followUser || MapTouchPolicy.drawsWithRawTouch(mode))return
+        val target=LocateZoomPolicy.next(map.zoomLevelDouble,map.maxZoomLevel,previewAccuracy)
+        map.controller.stopAnimation(false)
+        locateCameraUntil=android.os.SystemClock.elapsedRealtime()+650L
+        map.controller.animateTo(point,target,520L)
+    }
+
     private fun locateOnce(recenter:Boolean=true) {
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=
             PackageManager.PERMISSION_GRANTED) {
@@ -5679,6 +5685,7 @@ class MainActivity : Activity(), SensorEventListener {
         cancelLocate()
         val generation=locateGeneration
         if(recenter && fogOverlay.livePreview()==null)status.text="LOCATE / SEARCHING FOR POSITION"
+        var previewZoomed=recenter && fogOverlay.livePreview()!=null
         fun accept(fix:android.location.Location?,source:String) {
             if(generation!=locateGeneration || !mapResumed || isFinishing || isDestroyed ||
                 fix==null || !fix.hasAccuracy())return
@@ -5690,8 +5697,14 @@ class MainActivity : Activity(), SensorEventListener {
             val trusted=source in setOf("GNSS","FUSED_HIGH") &&
                 GpsDisplayPolicy.accepts(false,fix.accuracy,measuredAt,now,lastKnownFixTime)
             if(!trusted) {
-                if(showPositionPreview(GeoPoint(fix.latitude,fix.longitude),fix.accuracy,measuredAt,recenter))
+                val point=GeoPoint(fix.latitude,fix.longitude)
+                if(showPositionPreview(point,fix.accuracy,measuredAt,false)) {
+                    if(recenter && !previewZoomed && followUser) {
+                        previewZoomed=true
+                        zoomToUser(point,fix.accuracy)
+                    }
                     if(!tracking)status.text="APPROXIMATE / ±${fogOverlay.previewAccuracy.toInt()}m / NO REVEAL"
+                }
                 return
             }
             cancelLocate()
@@ -5706,9 +5719,7 @@ class MainActivity : Activity(), SensorEventListener {
                 .putLong("lonBits",java.lang.Double.doubleToRawLongBits(fix.longitude))
                 .putFloat("accuracy",fix.accuracy).apply()
             if(recenter && followUser && !MapTouchPolicy.drawsWithRawTouch(mode)) {
-                val next=LocateZoomPolicy.next(map.zoomLevelDouble,map.maxZoomLevel.toDouble())
-                map.controller.setZoom(next)
-                map.controller.animateTo(position)
+                zoomToUser(position)
             }
             if(!tracking)status.text="POSITION FOUND / ±"+fix.accuracy.toInt()+"m / NOT RECORDING"
             refresh()
