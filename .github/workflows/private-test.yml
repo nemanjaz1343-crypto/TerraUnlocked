@@ -2,6 +2,9 @@ name: TERRA Private Test (encrypted delivery only)
 on:
   push:
     branches: [terra-private-test-20261219]
+concurrency:
+  group: terra-private-signed
+  cancel-in-progress: true
 jobs:
   build:
     if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-private-test-20261219'

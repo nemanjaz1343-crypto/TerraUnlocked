@@ -340,8 +340,8 @@ internal object ExplorationFocus {
         return t["historic"]!=null || t["heritage"]!=null || t["building"]=="skyscraper" ||
             t["building"]=="museum" || t["architect"]!=null || t["building:architecture"]!=null ||
             t["architecture"]!=null || (t["height"]?.substringBefore(" ")?.toDoubleOrNull() ?: 0.0)>=150 ||
-            t["sport"] in setOf("climbing","scuba_diving","surfing","kayaking") ||
-            t["leisure"] in setOf("sports_centre","recreation_ground")
+            t["sport"] in setOf("climbing","scuba_diving","surfing","kayaking","swimming","tennis","basketball","football","soccer","fitness","padel","volleyball") ||
+            t["leisure"] in setOf("sports_centre","recreation_ground","fitness_centre","swimming_pool","pitch")
     }
     fun suggest(o:ReconObjective):Boolean {
         if(o.id.startsWith("saved_") || o.category=="SAVED" || o.category.startsWith("EVENT_"))return true
