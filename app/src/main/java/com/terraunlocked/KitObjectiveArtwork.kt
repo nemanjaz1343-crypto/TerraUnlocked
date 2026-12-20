@@ -36,18 +36,43 @@ internal class KitObjectiveArtwork(context:Context) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bounds=RectF()
 
-    private val star=Path().apply {
-        for(i in 0 until 10) {
-            val a=i*Math.PI/5-Math.PI/2
-            val r=if(i%2==0)1f else .46f
-            val x=(kotlin.math.cos(a)*r).toFloat();val y=(kotlin.math.sin(a)*r).toFloat()
-            if(i==0)moveTo(x,y) else lineTo(x,y)
+    private val diamond=Path().apply {
+        moveTo(0f,-1f);lineTo(1f,0f);lineTo(0f,1f);lineTo(-1f,0f);close()
+    }
+    private val check=Path().apply {
+        moveTo(-.48f,.02f);lineTo(-.12f,.38f);lineTo(.52f,-.38f)
+    }
+    private val objectiveKinds=setOf("landmark","tower","attraction")
+    private fun diamondMarker(canvas:Canvas,x:Float,y:Float,r:Float,alpha:Int,visited:Boolean) {
+        canvas.save()
+        canvas.translate(x,y)
+        canvas.scale(r,r)
+        paint.style=Paint.Style.FILL
+        paint.color=if(visited)Color.rgb(13,55,43) else Color.rgb(22,32,43)
+        paint.alpha=alpha
+        canvas.drawPath(diamond,paint)
+        paint.color=if(visited)Color.rgb(80,237,157) else ExpeditionThemes.current.gold
+        paint.alpha=alpha
+        paint.style=Paint.Style.STROKE
+        paint.strokeWidth=.15f
+        paint.strokeJoin=Paint.Join.ROUND
+        paint.strokeCap=Paint.Cap.ROUND
+        canvas.drawPath(diamond,paint)
+        if(visited) {
+            paint.strokeWidth=.19f
+            canvas.drawPath(check,paint)
         }
-        close()
+        paint.style=Paint.Style.FILL
+        canvas.restore()
     }
 
     fun draw(canvas:Canvas,category:String,x:Float,y:Float,size:Float,alpha:Int=255,visited:Boolean=false) {
         val key=category.takeIf {it in KitObjectiveCategory.names} ?: "attraction"
+        val opacity=alpha.coerceIn(0,255)
+        if(key in objectiveKinds) {
+            diamondMarker(canvas,x,y,size*.31f,opacity,visited)
+            return
+        }
         val bitmap=sprites.getOrPut(key) {
             assets.open("design-kit/$key-native.png").use {
                 checkNotNull(BitmapFactory.decodeStream(it)) {"Invalid Design Kit sprite: $key"}
@@ -55,19 +80,9 @@ internal class KitObjectiveArtwork(context:Context) {
         }
         val half=size*.5f
         bounds.set(x-half,y-half,x+half,y+half)
-        paint.alpha=alpha.coerceIn(0,255)
+        paint.alpha=opacity
         canvas.drawBitmap(bitmap,null,bounds,paint)
-        if(visited) {
-            // Native green completion star, legible in every map palette.
-            canvas.save()
-            canvas.translate(x,y)
-            val r=size*.29f
-            canvas.scale(r,r)
-            paint.color=Color.rgb(13,55,43);paint.alpha=alpha;paint.style=Paint.Style.FILL
-            canvas.drawCircle(0f,0f,1.12f,paint)
-            paint.color=Color.rgb(80,237,157);paint.alpha=alpha
-            canvas.drawPath(star,paint)
-            canvas.restore()
-        }
+        // Preserve category-specific beach/park/activity artwork and add a small completion mark.
+        if(visited)diamondMarker(canvas,x+size*.24f,y+size*.24f,size*.19f,opacity,true)
     }
 }

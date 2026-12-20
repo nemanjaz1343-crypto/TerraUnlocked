@@ -179,11 +179,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private fun showMapCredits() {
-        val names=arrayOf("© OpenStreetMap contributors · ODbL", "© OpenMapTiles · CC BY 4.0", "OpenFreeMap (map tiles)", "Mapzen / AWS terrain tiles", "Metro station data / ODbL", "RTA station names and codes", "Weather data / Open-Meteo")
+        val names=arrayOf("© OpenStreetMap contributors · ODbL", "© OpenMapTiles · CC BY 4.0", "OpenFreeMap (map tiles)", "Mapzen / AWS terrain tiles", "Transit coordinates · ODbL (Metroly / OSM)", "Weather data / Open-Meteo", "Events · UAE Agenda (CC BY-NC 4.0)")
         val urls=arrayOf("https://www.openstreetmap.org/copyright",
             "https://openmaptiles.org/docs/terminology/attribution/",
             "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/",
-            "https://metroly.zzxxccvv.com/en/about/data", "https://www.rta.ae/wps/portal/rta/ae/public-transport/metro-stations-map", "https://open-meteo.com/")
+            "https://metroly.zzxxccvv.com/en/about/data", "https://open-meteo.com/", "https://uaeagenda.com/developers")
         terraDialog().setTitle("Map sources")
             .setItems(names) {_,index->
                 startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(urls[index])))
@@ -208,7 +208,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         hologramCard=null
         if(!keepSelection) {
-            dismissedHologramId=hologramSelection?.id ?: objectiveStore.active
+            dismissedHologramId=objectiveStore.active ?: hologramSelection?.id
             hologramSelection=null
         }
         compactHologram=false
@@ -225,7 +225,14 @@ class MainActivity : Activity(), SensorEventListener {
         val hasPreview=previewLocation!=null || pendingObjective!=null
         popup?.dismiss()
         if(hasPreview)clearMapPreview()
-        if(hasSelection)closeHologramCard(false)
+        if(hasSelection) {
+            // Deselect immediately, but preserve the existing navigation route.
+            closeHologramCard(false,restoreCamera=false)
+            restoreCardCamera(false)
+            vectorBasemap?.selectDestination(null)
+            buildingHologram?.clearSelection()
+            map.invalidate()
+        }
         return hasSelection || popup!=null || hasPreview
     }
 
@@ -2124,7 +2131,7 @@ class MainActivity : Activity(), SensorEventListener {
                         camera.latitude,camera.longitude,it.latitude,it.longitude))
                 }
                 val all=GlobalObjectivePolicy.distinct(emptyList(),ordered)
-                val destinationId=hologramSelection?.id ?: pendingId ?: activeId?.takeUnless {it==dismissedHologramId}
+                val destinationId=SpatialLayoutPolicy.selectionId(hologramSelection?.id,pendingId,activeId,dismissedHologramId)
                 val buildingDestination=if(mode=="VIEW" && movingObjectiveId==null && destinationId!=null) {
                     hologramSelection ?: all.firstOrNull {it.id==destinationId}
                 } else null
@@ -4651,8 +4658,9 @@ class MainActivity : Activity(), SensorEventListener {
     private fun hostObjectiveCard(body:View) {
         hologramCard=body
         val compact=compactHologram
-        val width=if(compact)minOf(dp(300),map.width-dp(16))
-            else minOf(dp(352),map.width-dp(24))
+        val widthDp=map.width/resources.displayMetrics.density
+        val width=if(compact)dp(SpatialLayoutPolicy.compactWidthDp(widthDp))
+            else dp(SpatialLayoutPolicy.detailWidthDp(widthDp))
         val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         body.clipToOutline=true
         val short=!compact && SpatialLayoutPolicy.scrollWholeSheet(map.height/resources.displayMetrics.density)
@@ -4660,7 +4668,7 @@ class MainActivity : Activity(), SensorEventListener {
             isFillViewport=false;isVerticalScrollBarEnabled=false
             clipToPadding=true;addView(body,FrameLayout.LayoutParams(-1,-2))
         } else body
-        val height=if(short)(map.height-dp(SpatialLayoutPolicy.BOTTOM_RESERVE_DP+8)).coerceAtLeast(1) else -2
+        val height=if(short)dp(SpatialLayoutPolicy.detailHeightDp(map.height/resources.displayMetrics.density)) else -2
         hologramHost.addView(holder,FrameLayout.LayoutParams(width.coerceAtLeast(1),height,gravity).apply {
             if(!compact)bottomMargin=dp(SpatialLayoutPolicy.BOTTOM_RESERVE_DP)
         })
@@ -4814,44 +4822,32 @@ class MainActivity : Activity(), SensorEventListener {
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
-            setPadding(dp(12),dp(6),dp(5),dp(6))
-            background=KitChrome.panel(theme,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
+            setPadding(dp(9),dp(4),dp(3),dp(4))
+            background=KitChrome.panel(theme,dp(16).toFloat(),interfaceTransparency)
             isClickable=true
             visibility=View.INVISIBLE
         }
         val contents=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            minimumHeight=dp(44)
+            minimumHeight=dp(38)
             gravity=Gravity.CENTER_VERTICAL
             contentDescription="Details for "+o.name
             setOnClickListener {openDetails()}
         }
-        contents.addView(label(o.name,13,theme.light).apply {
+        contents.addView(label(o.name,12,theme.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
-            maxLines=2
+            maxLines=1
             ellipsize=android.text.TextUtils.TruncateAt.END
         })
         val distance=fogOverlay.currentPosition?.let {
             val metres=GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)
             if(metres<1000)"${metres.toInt()} m" else "%.1f km".format(java.util.Locale.US,metres/1000)
         }
-        contents.addView(label(listOfNotNull(detail,distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1})
-        val completed=objectiveStore.completed(o.id)
-        val photo=if(completed)android.widget.ImageView(this).apply {
-            scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
-            visibility=View.GONE
-            contentDescription="Completed place photo"
-            setOnClickListener {openDetails()}
-        } else null
-        if(photo!=null)body.addView(photo,LinearLayout.LayoutParams(dp(48),dp(48)).apply{rightMargin=dp(8)})
+        contents.addView(label(listOfNotNull(detail,distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
-        if(!o.category.startsWith("EVENT_") && knownObjectives().any{it.id==o.id}) {
-            body.addView(checkInControl(o,true),LinearLayout.LayoutParams(-2,dp(48)))
-        }
         body.addView(placeIcon(R.drawable.tu_right,"Open place details",click=openDetails),
-            LinearLayout.LayoutParams(dp(40),dp(44)).apply{leftMargin=dp(4)})
+            LinearLayout.LayoutParams(dp(34),dp(38)).apply{leftMargin=dp(3)})
         hostObjectiveCard(body)
-        photo?.let{bindObjectivePhoto(o,body,it,180)}
     }
 
     private fun showObjectiveDetails(o:ReconObjective) {
@@ -4868,7 +4864,7 @@ class MainActivity : Activity(), SensorEventListener {
         // row fully visible while longer information can scroll naturally.
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(12),dp(12),dp(12),dp(12))
+            setPadding(dp(10),dp(9),dp(10),dp(9))
             background=KitChrome.panel(palette,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
             foreground=null
             clipChildren=true
@@ -4917,9 +4913,9 @@ class MainActivity : Activity(), SensorEventListener {
         header.addView(placeIcon(R.drawable.tu_down,"Collapse location details"){showObjective(o)},
             LinearLayout.LayoutParams(dp(44),dp(44)))
         info.addView(header)
-        info.addView(label(o.name,20,palette.light).apply {
+        info.addView(label(o.name,18,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            setPadding(0,dp(3),0,dp(12))
+            setPadding(0,dp(2),0,dp(8))
         })
         val left=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val right=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
@@ -6024,7 +6020,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=KitChrome.panel(colors,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
         }
         panel.addView(label(station.name,14,colors.light).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)})
-        val details=mutableListOf(DubaiMetroCatalog.lines(station),DubaiMetroCatalog.code(station))
+        val details=mutableListOf(DubaiMetroCatalog.lines(station))
         fogOverlay.currentPosition?.let {origin->
             val d=GlobalObjectivePolicy.distanceMetres(origin.latitude,origin.longitude,station.lat,station.lon)
             details.add(if(d>=1000)"%.1f km".format(d/1000.0) else "%.0f m".format(d))

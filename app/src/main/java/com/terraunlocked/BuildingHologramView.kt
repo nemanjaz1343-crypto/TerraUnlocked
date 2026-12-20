@@ -221,12 +221,18 @@ internal class BuildingHologramView(
         if (current != null || previous != null) invalidate()
     }
 
+    fun clearSelection() {
+        current=null;previous=null;labelHit=null;roofHit=null;selectedMarkerHit=null
+        markerLayoutDirty=true;eventLayoutDirty=true
+        invalidate()
+    }
+
     fun hit(x: Float, y: Float): ReconObjective? {
         val roof = roofHit
         return current?.objective?.takeIf {
             labelHit?.contains(x, y) == true ||
                 selectedMarkerHit?.let {hypot(x-it.x,y-it.y)<=dp(24f)}==true ||
-                roof != null && hypot(x - roof.x, y - roof.y) < dp(20f)
+                roof != null && current?.building==null && hypot(x - roof.x, y - roof.y) < dp(12f)
         }
     }
 
@@ -332,7 +338,7 @@ internal class BuildingHologramView(
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
         if(panel!=null) {
             val bottomLimit=(height-panel.height-dp(16f)).coerceAtLeast(dp(8f))
-            val gap=if(camera.pitch<5.0)dp(32f) else dp(52f)
+            val gap=if(camera.pitch<5.0)dp(18f) else dp(27f)
             val topLimit=dp(52f).coerceAtMost(bottomLimit)
             val preferred=roof.y-gap-panel.height
             val below=preferred<topLimit && roof.y<topLimit+panel.height &&
@@ -344,7 +350,10 @@ internal class BuildingHologramView(
             panel.translationX=x
             panel.translationY=top
             panel.visibility=VISIBLE
-            if(!buildingSelected)drawBeam(canvas,roof,tip,HologramPoint(x+panel.width/2f,attachment),1f,alpha)
+            // Single quiet hairline from the actual roof/site to the attached compact card.
+            val end=HologramPoint((x+panel.width/2f),attachment)
+            stroke(dp(1.05f),alpha*.62f)
+            canvas.drawLine(roof.x,roof.y,end.x,end.y,paint)
             return
         }
         if (buildingSelected || phase.beam <= 0f) return
@@ -460,20 +469,20 @@ internal class BuildingHologramView(
             val state=group.events.minOf{EventPolicy.signal(it,now).ordinal}
             if(state==EventPolicy.Signal.EXPIRED.ordinal)continue
             val x=group.point.x;val y=group.point.y
-            if(state<=EventPolicy.Signal.TOMORROW.ordinal) {
+            if(group.events.any{EventPolicy.upcoming(it,now)} && MapMarkerPolicy.pulseEnabled) {
                 pulsing=true
                 val live=state==EventPolicy.Signal.LIVE.ordinal
-                signalPaint.color=if(live)Color.rgb(54,246,205) else Color.rgb(255,193,76)
-                signalPaint.alpha=(alpha*.9f).toInt()
+                signalPaint.color=when {live->Color.rgb(54,246,205);state==EventPolicy.Signal.TOMORROW.ordinal->Color.rgb(255,193,76);else->Color.rgb(153,127,255)}
+                signalPaint.alpha=(alpha*if(state<=EventPolicy.Signal.TOMORROW.ordinal).9f else .58f).toInt()
                 signalPaint.strokeWidth=dp(1.6f)
                 canvas.drawCircle(x,y,size*.52f,signalPaint)
-                signalPaint.alpha=(alpha*(1f-phase)*.65f).toInt()
+                signalPaint.alpha=(alpha*(1f-phase)*if(state<=EventPolicy.Signal.TOMORROW.ordinal).65f else .38f).toInt()
                 signalPaint.strokeWidth=dp(2.4f)
                 canvas.drawCircle(x,y,size*(.55f+phase*.29f),signalPaint)
             }
             kitArt.draw(canvas,"event",x,y,size,alpha)
         }
-        if(animate && pulsing && isShown)postDelayed(pulseFrame,80L)
+        if(animate && pulsing && isShown)postDelayed(pulseFrame,100L)
     }
 
     private fun drawArea(canvas:Canvas,camera:HologramCamera,area:DestinationArea,alpha:Float) {

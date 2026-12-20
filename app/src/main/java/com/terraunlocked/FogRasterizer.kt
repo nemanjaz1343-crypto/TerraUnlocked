@@ -47,13 +47,13 @@ internal data class FogRasterOutput(val mask:Bitmap,val route:Bitmap)
 
 /** No Android UI thread operations are allowed inside render(). */
 internal object FogRasterizer {
-    private const val MASK_DIV=6f
     private const val ROUTE_DIV=3f
 
     fun render(data:FogRasterInput):FogRasterOutput {
         val pad=data.pad
-        val mw=((data.width+2*pad)/MASK_DIV).toInt().coerceAtLeast(1)
-        val mh=((data.height+2*pad)/MASK_DIV).toInt().coerceAtLeast(1)
+        val divisor=FogCachePolicy.rasterDivisor(data.radiusPx,data.width,data.height,pad)
+        val mw=((data.width+2*pad)/divisor).toInt().coerceAtLeast(1)
+        val mh=((data.height+2*pad)/divisor).toInt().coerceAtLeast(1)
         val rw=((data.width+2*pad)/ROUTE_DIV).toInt().coerceAtLeast(1)
         val rh=((data.height+2*pad)/ROUTE_DIV).toInt().coerceAtLeast(1)
         val bmp=Bitmap.createBitmap(mw,mh,Bitmap.Config.ARGB_8888)
@@ -71,19 +71,19 @@ internal object FogRasterizer {
             strokeWidth=(2.5f/ROUTE_DIV).coerceAtLeast(.85f)
             strokeCap=Paint.Cap.ROUND
         }
-        val r=(data.radiusPx/MASK_DIV).coerceAtLeast(.5f)
+        val r=(data.radiusPx/divisor).coerceAtLeast(.24f)
         for(i in data.points.indices) {
             val p=data.points[i]
-            val x=(p.x+pad)/MASK_DIV
-            val y=(p.y+pad)/MASK_DIV
+            val x=(p.x+pad)/divisor
+            val y=(p.y+pad)/divisor
             paint.style=Paint.Style.FILL
             c.drawCircle(x,y,r,paint)
             if(i>0 && p.joinPrevious) {
                 val prior=data.points[i-1]
                 paint.style=Paint.Style.STROKE
                 paint.strokeWidth=r*2f
-                c.drawLine((prior.x+pad)/MASK_DIV,
-                    (prior.y+pad)/MASK_DIV,x,y,paint)
+                c.drawLine((prior.x+pad)/divisor,
+                    (prior.y+pad)/divisor,x,y,paint)
                 routes.drawLine((prior.x+pad)/ROUTE_DIV,
                     (prior.y+pad)/ROUTE_DIV,
                     (p.x+pad)/ROUTE_DIV,(p.y+pad)/ROUTE_DIV,routeInk)
@@ -104,8 +104,8 @@ internal object FogRasterizer {
         }
         for(i in data.points.indices) {
             val p=data.points[i]
-            val px=(p.x+pad)/MASK_DIV
-            val py=(p.y+pad)/MASK_DIV
+            val px=(p.x+pad)/divisor
+            val py=(p.y+pad)/divisor
             // Repeated fixes in the same small raster cell have the same visual footprint.
             val spacing=(r*.22f).coerceAtLeast(1f)
             if(!sampled.add(key(floor(px/spacing).toInt(),floor(py/spacing).toInt())))continue
@@ -118,8 +118,8 @@ internal object FogRasterizer {
                 // identical points in a cell; bridges only need local samples.
                 for(index in buckets[key(gx,gy)].orEmpty()) {
                     val previous=data.points[index]
-                    val qx=(previous.x+pad)/MASK_DIV
-                    val qy=(previous.y+pad)/MASK_DIV
+                    val qx=(previous.x+pad)/divisor
+                    val qy=(previous.y+pad)/divisor
                     val dx=px-qx;val dy=py-qy
                     val distance=dx*dx+dy*dy
                     if(distance>minDistance && distance<=maxDistance)
@@ -131,10 +131,10 @@ internal object FogRasterizer {
             else bucket[i%8]=i
         }
         for(line in data.manualLines) {
-            val x=(line.x1+pad)/MASK_DIV
-            val y=(line.y1+pad)/MASK_DIV
-            val xx=(line.x2+pad)/MASK_DIV
-            val yy=(line.y2+pad)/MASK_DIV
+            val x=(line.x1+pad)/divisor
+            val y=(line.y1+pad)/divisor
+            val xx=(line.x2+pad)/divisor
+            val yy=(line.y2+pad)/divisor
             paint.style=Paint.Style.STROKE
             paint.strokeWidth=r*2f
             c.drawLine(x,y,xx,yy,paint)
@@ -152,7 +152,7 @@ internal object FogRasterizer {
         bmp.getPixels(pixels,0,mw,0,0,mw,mh)
         val intermediate=IntArray(mw*mh)
         // A minimum blur of 3 erased tiny reveals completely at wide zoom.
-        val blur=FogCachePolicy.blurRadius(data.radiusPx,data.atmospheric)
+        val blur=FogCachePolicy.blurRadius(data.radiusPx,data.atmospheric,divisor)
         for(y in 0 until mh) {
             val offset=y*mw
             var sum=0
@@ -181,7 +181,7 @@ internal object FogRasterizer {
                 // A wider, rounded fade hides the old raster's rectangular
                 // footprint during large zoom changes and rotated views.
                 val edge=minOf(x,y,mw-1-x,mh-1-y)
-                val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,edge,18)
+                val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,edge,(108f/divisor).toInt())
                 pixels[offset+x]=(fogAlpha shl 24) or 0x00FFFFFF
                 if(leave>=0)sums[x]-=intermediate[leave*mw+x]
                 if(enter<mh)sums[x]+=intermediate[enter*mw+x]
@@ -216,14 +216,25 @@ internal object FogCachePolicy {
         return t*t*(3f-2f*t)
     }
 
-    fun blurRadius(radiusPx:Float,atmospheric:Boolean=false):Int =
-        if(atmospheric && radiusPx>=18f)(radiusPx*.95f/6f).toInt().coerceIn(2,28)
-        else (radiusPx*.65f/6f).toInt().coerceIn(0,16)
+    // More samples at city/world scale, where the old 6px grid became visibly jagged.
+    // Bound the worker allocation to about 1.1 million mask pixels.
+    fun rasterDivisor(radiusPx:Float,width:Int,height:Int,pad:Int):Float {
+        val target=if(radiusPx<18f)2.8f else 4f
+        val total=(width+2.0*pad)*(height+2.0*pad)
+        return maxOf(target,kotlin.math.sqrt(total/1_100_000.0).toFloat())
+    }
+    fun blurRadius(radiusPx:Float,atmospheric:Boolean=false,divisor:Float=6f):Int =
+        if(atmospheric && radiusPx>=18f)(radiusPx*.95f/divisor).toInt().coerceIn(2,36)
+        else (radiusPx*.65f/divisor).toInt().coerceIn(0,16)
 
     // Broad smoothstep instead of the previous steep threshold. Preserve
     // tiny marks at city/world scale and the existing classic mode.
     fun revealAlpha(coverage:Float,radiusPx:Float,atmospheric:Boolean):Int {
-        if(!atmospheric || radiusPx<18f)return ((coverage-30f)*4.6f).toInt().coerceIn(0,255)
+        if(!atmospheric || radiusPx<18f) {
+            if(radiusPx<4f)return (coverage*1.15f).toInt().coerceIn(0,255)
+            val t=((coverage-8f)/178f).coerceIn(0f,1f)
+            return (255f*t*t*(3f-2f*t)).toInt().coerceIn(0,255)
+        }
         val t=((coverage-8f)/170f).coerceIn(0f,1f)
         return (255f*t*t*(3f-2f*t)).toInt().coerceIn(0,255)
     }

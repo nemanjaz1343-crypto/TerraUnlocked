@@ -18,6 +18,13 @@ class SpatialLayoutPolicyTest {
             assertTrue(content+SpatialLayoutPolicy.FOOTER_RESERVE_DP+SpatialLayoutPolicy.BOTTOM_RESERVE_DP<=height)
         }
     }
+    @Test fun detailCardIsBoundedAndCompactCardIsSmall() {
+        assertEquals(284,SpatialLayoutPolicy.detailWidthDp(360f))
+        assertTrue(SpatialLayoutPolicy.detailHeightDp(700f)<=462)
+        assertEquals(218,SpatialLayoutPolicy.compactWidthDp(360f))
+        assertNull(SpatialLayoutPolicy.selectionId(null,null,"route","route"))
+        assertEquals("selected",SpatialLayoutPolicy.selectionId("selected",null,"route","route"))
+    }
     @Test fun shortLandscapeUsesWholeSheetScrolling() {
         assertTrue(SpatialLayoutPolicy.scrollWholeSheet(280f))
         assertTrue(SpatialLayoutPolicy.scrollWholeSheet(160f))
