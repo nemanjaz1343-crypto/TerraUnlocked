@@ -57,8 +57,8 @@ android {
         buildConfigField("boolean", "PLAY_DISTRIBUTION", isPlayDistribution.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PRIVATE_TEST", isPrivateTest.toString())
-        versionCode = 173
-        versionName = "0.5.44"
+        versionCode = 174
+        versionName = "0.5.45"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
