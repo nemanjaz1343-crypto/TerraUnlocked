@@ -66,12 +66,13 @@ class MainActivity : Activity(), SensorEventListener {
     private var markJournalDrawer:View?=null
 
     private fun updateMapChrome() {
-        val opacity=1f-interfaceTransparency/100f
+        val opacity=1f
         mapChrome.forEach {
             it.alpha=opacity
             it.visibility=if(mapControlsHidden)View.GONE else View.VISIBLE
         }
-        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE ||
+            (hologramCard!=null && !compactHologram))View.GONE else View.VISIBLE
         mapControlsToggle?.apply {
             text=if(mapControlsHidden)"⌃" else "⌄"
             contentDescription=if(mapControlsHidden)"Show map controls" else "Hide map controls"
@@ -183,7 +184,7 @@ class MainActivity : Activity(), SensorEventListener {
             "https://openmaptiles.org/docs/terminology/attribution/",
             "https://openfreemap.org/", "https://www.mapzen.com/blog/elevation/",
             "https://metroly.zzxxccvv.com/en/about/data", "https://www.rta.ae/wps/portal/rta/ae/public-transport/metro-stations-map", "https://open-meteo.com/")
-        android.app.AlertDialog.Builder(this).setTitle("Map sources")
+        terraDialog().setTitle("Map sources")
             .setItems(names) {_,index->
                 startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(urls[index])))
             }.setNegativeButton("Close",null).show()
@@ -201,7 +202,10 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun closeHologramCard(keepSelection:Boolean=true,restoreCamera:Boolean=true) {
         objectiveActionsMenu?.dismiss()
-        hologramCard?.let{hologramHost.removeView(it)}
+        hologramCard?.let{card->
+            val holder=card.parent as? View
+            hologramHost.removeView(if(holder is ScrollView && holder.parent===hologramHost)holder else card)
+        }
         hologramCard=null
         if(!keepSelection) {
             dismissedHologramId=hologramSelection?.id ?: objectiveStore.active
@@ -430,7 +434,7 @@ class MainActivity : Activity(), SensorEventListener {
             inputType=android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle("EVENTS / LIVE SOURCE")
             .setMessage("Dubai public event catalog is enabled without an API key. Optional Ticketmaster access adds live results near the visible map. The map region, not your GPS history, is sent to that provider.")
             .setView(input)
@@ -564,12 +568,12 @@ class MainActivity : Activity(), SensorEventListener {
         val all=eventPlaces.filter{EventPolicy.upcoming(it,now) && layerVisible(it.category)}
             .sortedBy{it.start}
         if(all.isEmpty()){
-            android.app.AlertDialog.Builder(this).setTitle("EVENTS / NEXT 7 DAYS")
+            terraDialog().setTitle("EVENTS / NEXT 7 DAYS")
                 .setMessage("No upcoming events loaded. Check the event filters and refresh the source.")
                 .setPositiveButton("OK",null).show()
             return
         }
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle(all.size.toString()+" EVENTS / NEXT 7 DAYS")
             .setItems(all.map{it.title+" · "+it.dateLabel+" / "+it.venue}.toTypedArray()){_,which->
                 val e=all[which]
@@ -739,11 +743,8 @@ class MainActivity : Activity(), SensorEventListener {
         val panel=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
             setPadding(dp(12),dp(10),dp(12),dp(12))
-            background=GradientDrawable().apply{
-                cornerRadius=dp(12).toFloat()
-                setColor(Color.rgb(20,31,24))
-                setStroke(uiStroke(),subtleOutline(Color.rgb(189,156,92)))
-            }
+            background=tacticalPanel()
+            clipToOutline=true
         }
         panel.addView(label("Map Layers",15,sand).apply{
             setTypeface(Typeface.SERIF,Typeface.BOLD)
@@ -2522,14 +2523,16 @@ class MainActivity : Activity(), SensorEventListener {
         }
         mapArea.addView(hologramHost,FrameLayout.LayoutParams(-1,-1))
         applyPitch(if(tiltedMap)freePitch else 0.0)
-        mapArea.addView(mapCredits,FrameLayout.LayoutParams(-2,dp(48),Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(dp(8),0,dp(8),dp(8))
+        mapArea.addView(mapCredits,FrameLayout.LayoutParams(-2,dp(36),Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dp(8),dp(46),dp(8),0)
         })
         mapCredits.postDelayed({
             if(mapCredits.isAttachedToWindow) {
                 mapCredits.text="ⓘ"
                 mapCredits.textSize=19f
-                mapCredits.layoutParams=mapCredits.layoutParams.apply{width=dp(48)}
+                mapCredits.layoutParams=FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM or Gravity.END).apply {
+                    setMargins(dp(8),0,dp(8),dp(8))
+                }
                 mapCredits.contentDescription="Map sources and data licences"
             }
         },6500L)
@@ -2715,11 +2718,8 @@ class MainActivity : Activity(), SensorEventListener {
         val drawerPanel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(13),dp(12),dp(13),dp(12))
-            background=GradientDrawable().apply {
-                cornerRadius=dp(10).toFloat()
-                setColor(Color.rgb(22,27,20))
-                setStroke(uiStroke(),subtleOutline(Color.rgb(205,170,101)))
-            }
+            background=tacticalPanel()
+            clipToOutline=true
         }
         drawerPanel.addView(label(terms.journal,16,sand).apply {
             setTypeface(Typeface.SERIF,Typeface.BOLD)
@@ -3079,7 +3079,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun chooseObjectiveMedia(o:ReconObjective,kind:String) {
         val caption=when(kind){"PHOTO"->"Photo";"VIDEO"->"Video";else->"Audio"}
-        android.app.AlertDialog.Builder(this).setTitle("ATTACH "+caption.uppercase(java.util.Locale.US))
+        terraDialog().setTitle("ATTACH "+caption.uppercase(java.util.Locale.US))
             .setItems(arrayOf(if(kind=="PHOTO")"Take photo" else "Record "+caption.lowercase(java.util.Locale.US), "Choose existing file")){_,which->
                 attachObjectiveMedia(o,kind,which==1)
             }.setNegativeButton("CANCEL",null).show()
@@ -3127,7 +3127,7 @@ class MainActivity : Activity(), SensorEventListener {
                     when {
                         SnapCapture.isPhoto(filename)->{
                             val bitmap=loadOrientedPhoto(File(filesDir,filename),1200)
-                            if(bitmap!=null)android.app.AlertDialog.Builder(this@MainActivity)
+                            if(bitmap!=null)terraDialog()
                                 .setTitle(o.name).setView(android.widget.ImageView(this@MainActivity).apply{
                                     setImageBitmap(bitmap);adjustViewBounds=true
                                 }).setPositiveButton("CLOSE",null).show()
@@ -3138,7 +3138,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
             })
         }
-        android.app.AlertDialog.Builder(this).setTitle(o.name+" / MEDIA")
+        terraDialog().setTitle(o.name+" / MEDIA")
             .setView(ScrollView(this).apply{addView(panel)})
             .setPositiveButton("CLOSE",null).show()
     }
@@ -3154,10 +3154,10 @@ class MainActivity : Activity(), SensorEventListener {
             else if(snapPhotoFixToken==null)showSnapPlacement()
             return
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("SNAP / QUICK CAPTURE")
-            .setItems(arrayOf("▣  TAKE PHOTO","▸  RECORD SHORT VIDEO",
-                "●  RECORD VOICE MEMO")) {_,which->
+        terraDialog()
+            .setTitle("Quick capture")
+            .setItems(arrayOf("Take a photo","Record a video",
+                "Record a voice memo")) {_,which->
                 when(which) {
                     0->launchSnapCamera("PHOTO")
                     1->launchSnapCamera("VIDEO")
@@ -3324,7 +3324,7 @@ class MainActivity : Activity(), SensorEventListener {
         val loc=fogOverlay.currentPosition
         val fresh=SnapCapture.canUseMyLocation(System.currentTimeMillis(),
             lastKnownFixTime,fogOverlay.positionAccuracy,loc!=null)
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle("SNAP / CHOOSE LOCATION")
             .setMessage(draft.title+" captured. Choose where to save it in "+
                 terms.journal+". No pin will be created until you choose.")
@@ -3414,7 +3414,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showMapPhotoOptions(where:GeoPoint) {
         if(!GpsDisplayPolicy.validCoordinate(where.latitude,where.longitude))return
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle("PHOTO / FIELD LOCATION")
             .setItems(arrayOf("TAKE PHOTO", "ATTACH FROM GALLERY")) {_,choice->
                 attachmentPoint=where
@@ -3521,7 +3521,7 @@ class MainActivity : Activity(), SensorEventListener {
             text="Set as destination";isChecked=true
         }
         panel.addView(follow)
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("ADD OBJECTIVE")
+        val dialog=terraDialog().setTitle("ADD OBJECTIVE")
             .setView(panel).setNegativeButton("CANCEL",null).setPositiveButton("SAVE",null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -3635,7 +3635,7 @@ class MainActivity : Activity(), SensorEventListener {
             setTextColor(ink);setHintTextColor(sepia);textSize=14f
         }
         layout.addView(title);layout.addView(detail)
-        val dialog=android.app.AlertDialog.Builder(this)
+        val dialog=terraDialog()
             .setView(layout).setNegativeButton("CANCEL",null)
             .setPositiveButton("SAVE") { _,_ ->
                 notes.add(FieldNote(where.latitude,where.longitude,
@@ -3645,7 +3645,6 @@ class MainActivity : Activity(), SensorEventListener {
                 status.text="MARKER SAVED"
                 refresh()
             }.show()
-        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
     }
 
     private fun photoFiles(note:FieldNote):List<String> =
@@ -4126,7 +4125,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun saveJourneyPlan() {
         if(journeyDraft.isEmpty() && journeyStore.ids().isNotEmpty()) {
-            android.app.AlertDialog.Builder(this)
+            terraDialog()
                 .setTitle("REMOVE SAVED "+terms.journey+"?")
                 .setMessage("Only the stop list will be removed. Completed places and exploration are kept.")
                 .setNegativeButton("KEEP",null)
@@ -4254,7 +4253,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         render()
         val pauseTitle=if(journeyStore.enabled)"PAUSE SAVED PLAN" else "RESUME SAVED PLAN"
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle(terms.journey+" / STOP ORDER")
             .setView(root)
             .setNeutralButton(pauseTitle) {_,_->
@@ -4304,11 +4303,8 @@ class MainActivity : Activity(), SensorEventListener {
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(12),dp(11),dp(12),dp(11))
-            background=GradientDrawable().apply {
-                cornerRadius=dp(13).toFloat()
-                setColor(ExpeditionThemes.current.surface)
-                setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold))
-            }
+            background=tacticalPanel()
+            clipToOutline=true
         }
         panel.addView(label("◎ "+terms.plural+" / "+ExpeditionThemes.current.label.uppercase(),14,sand))
         if(objectiveStore.hasRemoved())panel.addView(action("Restore removed map places").apply {
@@ -4524,7 +4520,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun confirmDeleteObjective(o:ReconObjective) {
         val saved=o.id.startsWith("saved_")
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle(if(saved)"Delete objective?" else "Remove from map?")
             .setMessage(o.name+"\n\n"+(if(saved)"Your saved pin will be deleted." else "You can restore this place from the objectives list.")+
                 " Photos and notes will be kept.")
@@ -4579,7 +4575,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showKitThemes() {
         val modes=ExpeditionThemes.all()
         val row=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(9),dp(14),dp(12))}
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA STYLE").setView(row)
+        val dialog=terraDialog().setTitle("TERRA STYLE").setView(row)
             .setNegativeButton("CLOSE",null).create()
         modes.forEach {theme->
             row.addView(action(theme.label.uppercase()).apply {
@@ -4646,7 +4642,15 @@ class MainActivity : Activity(), SensorEventListener {
             else minOf(dp(352),map.width-dp(24))
         val gravity=if(compact)Gravity.TOP or Gravity.START else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         body.clipToOutline=true
-        hologramHost.addView(body,FrameLayout.LayoutParams(width.coerceAtLeast(1),-2,gravity))
+        val short=!compact && SpatialLayoutPolicy.scrollWholeSheet(map.height/resources.displayMetrics.density)
+        val holder=if(short)ScrollView(this).apply {
+            isFillViewport=false;isVerticalScrollBarEnabled=false
+            clipToPadding=true;addView(body,FrameLayout.LayoutParams(-1,-2))
+        } else body
+        val height=if(short)(map.height-dp(SpatialLayoutPolicy.BOTTOM_RESERVE_DP+8)).coerceAtLeast(1) else -2
+        hologramHost.addView(holder,FrameLayout.LayoutParams(width.coerceAtLeast(1),height,gravity).apply {
+            if(!compact)bottomMargin=dp(SpatialLayoutPolicy.BOTTOM_RESERVE_DP)
+        })
         body.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->buildingHologram?.invalidate()}
         buildingHologram?.attachCard(if(compact)body else null,centered=!compact)
         if(!compact)body.visibility=View.VISIBLE
@@ -4709,11 +4713,10 @@ class MainActivity : Activity(), SensorEventListener {
             isSelected=selected
             scaleType=android.widget.ImageView.ScaleType.CENTER
             setPadding(0,0,0,0)
-            setColorFilter(when {danger->Color.rgb(250,144,129);selected->colors.dark;else->colors.light})
-            val tile=GradientDrawable().apply {
-                cornerRadius=dp(14).toFloat()
-                setColor(if(selected)colors.accent else if(danger)subtleOutline(Color.RED,24) else colors.raised)
-            }
+            setColorFilter(when {danger->Color.rgb(250,144,129);selected->colors.accent;else->colors.light})
+            val tile=if(danger)GradientDrawable().apply{
+                cornerRadius=dp(KitChrome.ACTION_RADIUS_DP).toFloat();setColor(subtleOutline(Color.RED,45))
+            }else KitChrome.capsule(colors,selected,dp(KitChrome.ACTION_RADIUS_DP).toFloat())
             background=android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(subtleOutline(colors.accent,80)),tile,null)
             setOnClickListener {click()}
@@ -4752,9 +4755,9 @@ class MainActivity : Activity(), SensorEventListener {
                 val ready=state==CheckInPolicy.State.READY
                 val title=when(state) {
                     CheckInPolicy.State.VISITED->if(compact)"Visited" else "Visited · update photo"
-                    CheckInPolicy.State.READY->if(compact)"Check in" else "Check in  ·  Take photo"
-                    CheckInPolicy.State.OUT_OF_RANGE->if(compact)"Check in" else "Check in  ·  ${distance?.toInt()} m / 200 m"
-                    else->if(compact)"Check in" else "Check in  ·  Waiting for GPS"
+                    CheckInPolicy.State.READY->if(compact)"Check in" else "Take a photo"
+                    CheckInPolicy.State.OUT_OF_RANGE->if(compact)"Check in" else "Check in · ${distance?.toInt()} m away"
+                    else->if(compact)"Check in" else "Waiting for GPS · Retry"
                 }
                 if(title!=lastCaption){button.text=title;lastCaption=title}
                 if(state!=previous) {
@@ -4871,7 +4874,9 @@ class MainActivity : Activity(), SensorEventListener {
         // child can consume the space reserved for the fixed action footer.
         val roll=object:ScrollView(this) {
             override fun onMeasure(w:Int,h:Int) {
-                val cap=(minOf((map.height*.79f).toInt(),dp(530))-dp(190)).coerceAtLeast(1)
+                val heightDp=map.height/resources.displayMetrics.density
+                val cap=if(SpatialLayoutPolicy.scrollWholeSheet(heightDp))dp(490)
+                    else dp(SpatialLayoutPolicy.informationHeightDp(heightDp)).coerceAtLeast(1)
                 val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)cap
                     else minOf(cap,View.MeasureSpec.getSize(h))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
@@ -4896,33 +4901,17 @@ class MainActivity : Activity(), SensorEventListener {
         }
         updateCardStatus()
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
-        header.minimumHeight=dp(18)
+        header.addView(placeIcon(R.drawable.tu_down,"Collapse location details"){showObjective(o)},
+            LinearLayout.LayoutParams(dp(44),dp(44)))
         info.addView(header)
         info.addView(label(o.name,20,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             setPadding(0,dp(3),0,dp(12))
         })
-        val columns=LinearLayout(this).apply {
-            orientation=LinearLayout.HORIZONTAL
-            gravity=Gravity.TOP
-            setBaselineAligned(false)
-        }
-        val left=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(0,0,dp(8),0)
-        }
-        val right=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(9),0,0,0)
-        }
-        columns.addView(left,LinearLayout.LayoutParams(0,-2,1.2f))
-        columns.addView(View(this).apply {
-            setBackgroundColor(subtleOutline(palette.muted,70))
-        },LinearLayout.LayoutParams(dp(1),-1))
-        columns.addView(right,LinearLayout.LayoutParams(0,-2,1f))
-        info.addView(columns,LinearLayout.LayoutParams(-1,-2))
-        left.addView(label("INFO",10,palette.muted).apply {setPadding(0,0,0,dp(6))})
-        right.addView(label("CHECK-IN",10,palette.accent).apply {setPadding(0,0,0,dp(6))})
+        val left=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
+        val right=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
+        info.addView(left,LinearLayout.LayoutParams(-1,-2))
+        info.addView(right,LinearLayout.LayoutParams(-1,-2))
         val district=when(o.id){
             "almas","jltpark"->"Jumeirah Lakes Towers"
             "marinamall","marinawalk","pier7","skydive"->"Dubai Marina"
@@ -4939,15 +4928,15 @@ class MainActivity : Activity(), SensorEventListener {
             else "%.1f km".format(java.util.Locale.US,result[0]/1000f)
         }
         left.addView(districtLabel)
-        distance?.let {left.addView(label("Distance  "+it,12,palette.light))}
+        distance?.let {left.addView(label("Last known distance · "+it,12,palette.muted))}
         PlaceActivities.beachLabel(o)?.let {access->
             left.addView(label(access,11,palette.accent).apply {
                 setTypeface(Typeface.DEFAULT,Typeface.BOLD);setPadding(0,dp(5),0,dp(3))
             })
         }
-        right.addView(label(if(completed)"Photo verified" else "Photo required · 200 m",12,
-            if(completed)KitChrome.READY_COLOR else palette.light))
-        left.addView(label(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o),12,palette.light).apply {
+        val brief=(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o))
+            .removePrefix("OpenStreetMap • ").replace(Regex("""(\d+)\.\d{3,} m""")){it.groupValues[1]+" m"}
+        left.addView(label(brief,13,palette.light).apply {
             setPadding(0,dp(5),0,dp(5))
         })
         val expandedInfo=LinearLayout(this).apply {
@@ -4999,72 +4988,52 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
 
-        fun cardButton(caption:String,primary:Boolean=false,click:()->Unit)=action(caption).apply {
-            maxLines=2
-            textSize=12f
-            contentDescription=caption
-            setPadding(dp(5),0,dp(5),0)
-            stateListAnimator=null
-            background=GradientDrawable().apply {
-                cornerRadius=dp(KitChrome.ACTION_RADIUS_DP).toFloat()
-                setColor(if(primary)palette.raised else palette.moss)
-                setStroke(dp(1),if(primary)palette.accent else subtleOutline(palette.muted,75))
-            }
-            setOnClickListener {click()}
-        }
         val actions=LinearLayout(this).apply {
-            orientation=LinearLayout.HORIZONTAL
-            gravity=Gravity.CENTER_VERTICAL
-            clipChildren=false
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
         }
         val active=objectiveStore.active==o.id
-        val toggleActive:()->Unit={
-            val remove=objectiveStore.active==o.id
-            objectiveStore.active=if(remove)null else o.id
-            status.text=if(remove)"DESTINATION CLEARED / "+o.name.take(30)
-                else "DESTINATION SET / "+o.name.take(30)
+        fun namedAction(title:String,description:String,weight:Float=1f,click:()->Unit) {
+            actions.addView(action(title).apply {
+                textSize=12f;maxLines=2;contentDescription=description
+                setOnClickListener{click()}
+            },LinearLayout.LayoutParams(0,dp(48),weight).apply{leftMargin=dp(2);rightMargin=dp(2)})
+        }
+        namedAction(if(active)"Clear route" else "Navigate","Set or clear destination",1.2f) {
+            objectiveStore.active=if(active)null else o.id
+            status.text=if(active)"DESTINATION CLEARED" else "DESTINATION SET / "+o.name.take(30)
             showObjectiveDetails(o)
         }
-        val photoAction:()->Unit={
-            closeHologramCard()
-            requestObjectiveProofPhoto(o)
-        }
-        fun button(row:LinearLayout,icon:Int,description:String,selected:Boolean=false,danger:Boolean=false,click:()->Unit) {
-            row.addView(placeIcon(icon,description,selected,danger,click),
-                LinearLayout.LayoutParams(0,dp(48),1f).apply{leftMargin=dp(2);rightMargin=dp(2)})
-        }
-        button(actions,R.drawable.tu_down,"Collapse location details"){showObjective(o)}
-        fun namedAction(title:String,description:String,click:()->Unit) {
-            actions.addView(action(title).apply {
-                textSize=11f;maxLines=2;contentDescription=description
-                setOnClickListener{click()}
-            },LinearLayout.LayoutParams(0,dp(48),2f).apply{leftMargin=dp(2);rightMargin=dp(2)})
-        }
-        namedAction(if(active)"Clear route" else "Navigate","Set or clear destination",toggleActive)
-        namedAction(if(stopIndex>=0)"Remove stop" else "Adventure","Add or remove adventure stop") {
+        namedAction(if(stopIndex>=0)"Remove stop" else "Adventure","Add or remove adventure stop",1.2f) {
             journeyStore.addOrRemove(o.id,validObjectiveIds());showObjectiveDetails(o)
         }
-        button(actions,R.drawable.tu_route,"Open adventures"){closeHologramCard();showOperations()}
-        if(saved)button(actions,R.drawable.tu_move,"Move pin") {
-                        closeHologramCard(false,restoreCamera=false)
-                        restoreCardCamera(false)
-                        movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
-                        movingPreview=GeoPoint(o.latitude,o.longitude)
-                        mode="MOVE";followUser=false
-                        map.controller.animateTo(GeoPoint(o.latitude,o.longitude))
-                        movePinBar?.visibility=View.VISIBLE
-                        pinMoveReticle?.invalidate()
-                        status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
-                    }
-                    button(actions,R.drawable.tu_trash,"Remove objective",danger=true){confirmDeleteObjective(o)}
-        body.addView(checkInControl(o),LinearLayout.LayoutParams(-1,dp(56)).apply{topMargin=dp(8)})
+        namedAction("More","More place actions",.8f) {
+            val options=mutableListOf<Pair<String,()->Unit>>()
+            options.add("Attach a photo" to {chooseObjectiveMedia(o,"PHOTO")})
+            options.add("Attach a video" to {chooseObjectiveMedia(o,"VIDEO")})
+            options.add("Record audio" to {chooseObjectiveMedia(o,"VOICE")})
+            if(mediaNote(o)!=null)options.add("View saved media" to {showObjectiveMedia(o)})
+            options.add("Open adventures" to {closeHologramCard();showOperations()})
+            if(saved)options.add("Move pin" to {
+                closeHologramCard(false,restoreCamera=false)
+                restoreCardCamera(false)
+                movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
+                movingPreview=GeoPoint(o.latitude,o.longitude)
+                mode="MOVE";followUser=false
+                map.controller.animateTo(GeoPoint(o.latitude,o.longitude))
+                movePinBar?.visibility=View.VISIBLE;pinMoveReticle?.invalidate()
+                status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
+            })
+            options.add("Remove objective" to {confirmDeleteObjective(o)})
+            terraDialog().setTitle(o.name).setItems(options.map{it.first}.toTypedArray()){_,index->
+                options[index].second.invoke()
+            }.setNegativeButton("Cancel",null).show()
+        }
+        body.addView(label(if(completed)"Visited · photo verified" else "Check in · photo required · 200 m",11,
+            if(completed)KitChrome.READY_COLOR else palette.muted).apply {
+            setPadding(dp(3),dp(5),dp(3),dp(5))
+        })
+        body.addView(checkInControl(o),LinearLayout.LayoutParams(-1,dp(52)))
         body.addView(actions,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
-        val media=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;contentDescription="Attach media"}
-        button(media,R.drawable.tu_camera,"Photo"){chooseObjectiveMedia(o,"PHOTO")}
-        button(media,R.drawable.tu_video,"Video"){chooseObjectiveMedia(o,"VIDEO")}
-        button(media,R.drawable.tu_mic,"Audio"){chooseObjectiveMedia(o,"VOICE")}
-        mediaNote(o)?.let {note->button(media,R.drawable.tu_gallery,"Media ("+note.attachments.size+")"){showObjectiveMedia(o)}}
-        body.addView(media,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(5)})
 
         if(!saved) {
             fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
@@ -5128,7 +5097,7 @@ class MainActivity : Activity(), SensorEventListener {
                         val bitmap=loadOrientedPhoto(File(filesDir,name),1200)
                         handler.post {
                             if(isDestroyed || hologramCard!==body){bitmap?.recycle();return@post}
-                            if(bitmap!=null)android.app.AlertDialog.Builder(this)
+                            if(bitmap!=null)terraDialog()
                                 .setTitle(o.name).setView(android.widget.ImageView(this).apply {
                                     setImageBitmap(bitmap);adjustViewBounds=true
                                 }).setPositiveButton("CLOSE",null).show()
@@ -5223,7 +5192,7 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(search,LinearLayout.LayoutParams(-1,-2).apply {setMargins(0,dp(8),0,dp(10))})
         val list=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         panel.addView(android.widget.ScrollView(this).apply {addView(list)},LinearLayout.LayoutParams(-1,minOf(dp(350),(map.height*.48f).toInt().coerceAtLeast(dp(96)))))
-        val dialog=android.app.AlertDialog.Builder(this).setView(panel).create()
+        val dialog=terraDialog().setView(panel).create()
         panel.addView(action("Close").apply {
             applyExpeditionStyle(this)
             setOnClickListener {dialog.dismiss()}
@@ -5272,7 +5241,6 @@ class MainActivity : Activity(), SensorEventListener {
         })
         populate("")
         dialog.show()
-        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
     }
     private fun showExisting(note:FieldNote) {
         if(!GpsDisplayPolicy.validCoordinate(note.latitude,note.longitude))return
@@ -5373,7 +5341,7 @@ class MainActivity : Activity(), SensorEventListener {
                 setImageBitmap(loadOrientedPhoto(File(filesDir,filename),280))
                 setOnClickListener {
                     val bitmap=loadOrientedPhoto(File(filesDir,filename))
-                    if(bitmap!=null)android.app.AlertDialog.Builder(this@MainActivity)
+                    if(bitmap!=null)terraDialog()
                         .setView(android.widget.ImageView(this@MainActivity).apply {setImageBitmap(bitmap);adjustViewBounds=true})
                         .setNegativeButton("CLOSE",null)
                         .setNeutralButton("REMOVE") {_,_->
@@ -5397,7 +5365,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         lateinit var dialog:android.app.AlertDialog
         fun deleteMedia(filename:String) {
-            android.app.AlertDialog.Builder(this)
+            terraDialog()
                 .setTitle("REMOVE ATTACHMENT?")
                 .setMessage("Permanently remove this local recording from the pin?")
                 .setNegativeButton("KEEP",null)
@@ -5467,10 +5435,9 @@ class MainActivity : Activity(), SensorEventListener {
             isFillViewport=false
             // Opaque background fixes the transparent dialog that appeared
             // after returning from voice memo recording or media attachments.
-            setBackgroundColor(ExpeditionThemes.current.surface)
             addView(panel)
         }
-        dialog=android.app.AlertDialog.Builder(this).setView(journalScroll)
+        dialog=terraDialog().setView(journalScroll)
             .setNegativeButton("CLOSE",null)
             .setPositiveButton("SAVE") {_,_->updateNote()}
             .setNeutralButton("DELETE") {_,_->
@@ -5514,8 +5481,6 @@ class MainActivity : Activity(), SensorEventListener {
             }
         })
         dialog.show()
-        dialog.window?.setBackgroundDrawable(
-            android.graphics.drawable.ColorDrawable(Color.rgb(239,219,180)))
     }
     /** Record first, review sound and waveform, then explicitly save. */
     private fun startVoice(where:GeoPoint?,forSnap:Boolean=false) {
@@ -5668,11 +5633,9 @@ class MainActivity : Activity(), SensorEventListener {
             status.text="VOICE MEMO / SAVED"
             showExisting(updated)
         }
-        dialog=android.app.AlertDialog.Builder(this).setView(panel)
+        dialog=terraDialog().setView(panel)
             .setCancelable(false).create()
         dialog.show()
-        dialog.window?.setBackgroundDrawable(
-            android.graphics.drawable.ColorDrawable(ExpeditionThemes.current.surface))
         startTake()
     }
     /**
@@ -5819,7 +5782,7 @@ class MainActivity : Activity(), SensorEventListener {
         root.addView(enabled)
         root.addView(label("Optional. Change or disable anytime. Profile is stored locally; tracking is independent.",11,sage))
         val scroll=android.widget.ScrollView(this).apply{addView(root)}
-        val dialog=android.app.AlertDialog.Builder(this)
+        val dialog=terraDialog()
             .setTitle("YOUR TERRA PROFILE")
             .setView(scroll)
             .setPositiveButton("SAVE"){_,_->
@@ -5861,7 +5824,7 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(0,dp(8),0,dp(13))
         })
         val scroll=ScrollView(this).apply {addView(welcome)}
-        val dialog=android.app.AlertDialog.Builder(this).setView(scroll).create()
+        val dialog=terraDialog().setView(scroll).create()
         fun start(customize:Boolean) {
             prefs.edit().putBoolean("seen",true).apply()
             dialog.dismiss()
@@ -5881,11 +5844,10 @@ class MainActivity : Activity(), SensorEventListener {
         },LinearLayout.LayoutParams(-1,-2))
         dialog.setOnCancelListener {prefs.edit().putBoolean("seen",true).apply()}
         dialog.show()
-        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
     }
 
     private fun showLocationPermissionHelp() {
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle("LOCATION IS OPTIONAL")
             .setMessage("TERRA needs precise location to reveal visited "+
                 "territory. Without it you can still explore the map, "+
@@ -5899,7 +5861,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun showGpsProofHelp(o:ReconObjective,reason:String) {
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle("CHECK-IN NEEDS RELIABLE GPS")
             .setMessage(reason+"\n\nGo outdoors if possible, keep "+
                 "location services enabled and wait for a better fix. "+
@@ -5919,7 +5881,8 @@ class MainActivity : Activity(), SensorEventListener {
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(12),dp(8),dp(12),dp(8))
-            setBackgroundColor(Color.argb(230,38,52,41))
+            background=tacticalPanel()
+            clipToOutline=true
         }
         val caption=label("PAINT / RADIUS "+radius+"m",12,sand)
         panel.addView(caption)
@@ -6061,7 +6024,7 @@ class MainActivity : Activity(), SensorEventListener {
         val current=fogOverlay.currentPosition
         if(current==null){status.text="GPS / LOCATION NOT AVAILABLE";return}
         val choices=arrayOf("HOME","OFFICE","OTHER / CUSTOM PIN")
-        android.app.AlertDialog.Builder(this).setTitle("SET LOCATION")
+        terraDialog().setTitle("SET LOCATION")
             .setItems(choices) {_,index->
                 when(index) {
                     0,1 -> {
@@ -6183,7 +6146,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun chooseMapSource() {
         val names=arrayOf("Filtered vector map")
         val prefs=getSharedPreferences("terra_map_source",Context.MODE_PRIVATE)
-        android.app.AlertDialog.Builder(this).setTitle("MAP SOURCE")
+        terraDialog().setTitle("MAP SOURCE")
             .setSingleChoiceItems(names,0) {dialog,i->
                 applyMapSource(i)
                 prefs.edit().putInt("selected",i).apply()
@@ -6203,7 +6166,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun mapLightMode()=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getString("map_light","NIGHT")?:"NIGHT"
     private fun chooseMapLightMode(){
         val modes=arrayOf("AUTO","DAY","NIGHT")
-        android.app.AlertDialog.Builder(this).setTitle("MAP LIGHT")
+        terraDialog().setTitle("MAP LIGHT")
             .setSingleChoiceItems(modes,modes.indexOf(mapLightMode()).coerceAtLeast(0)){dialog,i->
                 getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit().putString("map_light",modes[i]).apply()
                 applyAdaptiveMapStyle(true);dialog.dismiss()
@@ -6269,7 +6232,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun chooseBasemapLabels(refreshOptions:()->Unit) {
         val choices=listOf(BasemapLabels.ALL,BasemapLabels.PUBLIC,BasemapLabels.NONE)
-        android.app.AlertDialog.Builder(this).setTitle("BASE MAP LABELS")
+        terraDialog().setTitle("BASE MAP LABELS")
             .setSingleChoiceItems(choices.map {it.title}.toTypedArray(),choices.indexOf(basemapLabels).coerceAtLeast(0)) {dialog,index->
                 basemapLabels=choices[index]
                 getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
@@ -6325,7 +6288,7 @@ class MainActivity : Activity(), SensorEventListener {
             (if(name=="HOME")"⌂  " else "▣  ")+name+
                 (if(saved)"  /  SAVED" else "  /  NOT SET")
         }.toTypedArray()
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle(terms.savedPlaces)
             .setItems(choices) {_,index-> showKnownLocationActions(names[index]) }
             .setNegativeButton("CLOSE",null).show()
@@ -6336,13 +6299,13 @@ class MainActivity : Activity(), SensorEventListener {
         val lon=prefs.getString(name+"_lon",null)?.toDoubleOrNull()
         val current=fogOverlay.currentPosition
         val options=arrayOf(
-            "⌖  GO TO $name",
-            "◎  SAVE GPS POSITION AS $name",
-            "▣  SAVE MAP CENTER AS $name",
-            "×  REMOVE $name"
+            "Go to "+name.lowercase(),
+            "Save GPS position as "+name.lowercase(),
+            "Save map center as "+name.lowercase(),
+            "Remove "+name.lowercase()
         )
-        android.app.AlertDialog.Builder(this)
-            .setTitle("$name / LOCATION")
+        terraDialog()
+            .setTitle(name.lowercase().replaceFirstChar{it.uppercase()}+" location")
             .setItems(options) {_,chosen->
                 when(chosen) {
                     0 -> {
@@ -6363,7 +6326,7 @@ class MainActivity : Activity(), SensorEventListener {
                         } else status.text="$name / NO CURRENT GPS"
                     }
                     2 -> anchor(name,true)
-                    3 -> android.app.AlertDialog.Builder(this)
+                    3 -> terraDialog()
                         .setTitle("REMOVE $name?")
                         .setMessage("Only the saved HOME/OFFICE marker will be removed. Notes and discovered map remain unchanged.")
                         .setNegativeButton("KEEP",null)
@@ -6402,7 +6365,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(result.isFailure) {
                     if(!silent) {
                         status.text="PRIVATE UPDATES / CHECK FAILED"
-                        android.app.AlertDialog.Builder(this).setTitle("PRIVATE UPDATES")
+                        terraDialog().setTitle("PRIVATE UPDATES")
                             .setMessage("Check your connection or sign in again to TERRA Studio.")
                             .setPositiveButton("SIGN IN"){_,_->configureCloudCatalog()}
                             .setNegativeButton("CLOSE",null).show()
@@ -6413,7 +6376,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(update==null || update.optLong("version_code",0L)<=BuildConfig.VERSION_CODE.toLong()) {
                     if(!silent) {
                         status.text="PRIVATE UPDATES / UP TO DATE"
-                        android.app.AlertDialog.Builder(this).setTitle("PRIVATE CHANNEL / UP TO DATE")
+                        terraDialog().setTitle("PRIVATE CHANNEL / UP TO DATE")
                             .setMessage("Installed: "+BuildConfig.VERSION_NAME+"\nNo newer private APK is listed. Use Experience Packs to sync content.")
                             .setPositiveButton("OK",null).show()
                     }
@@ -6422,7 +6385,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val id=update.optString("library_file_id")
                 if(!id.matches(Regex("^libfile_[A-Za-z0-9_-]{10,200}$")))return@post
                 status.text="PRIVATE UPDATE / "+update.optString("version_name")
-                android.app.AlertDialog.Builder(this).setTitle("PRIVATE TERRA UPDATE")
+                terraDialog().setTitle("PRIVATE TERRA UPDATE")
                     .setMessage("New version: "+update.optString("version_name")+"\nOpen your private ChatGPT Library to download the signed APK. Android will verify its signature.")
                     .setPositiveButton("OPEN PRIVATE APK"){_,_->
                         startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://chatgpt.com/library?file_id="+id+"&account_id=personal")))
@@ -6466,7 +6429,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(latest==null) {
                     if(silent)return@runOnUiThread
                     status.text="UPDATES / CHECK FAILED"
-                    android.app.AlertDialog.Builder(this).setTitle("TERRA / UPDATES")
+                    terraDialog().setTitle("TERRA / UPDATES")
                         .setMessage("GitHub update check failed: "+(result.exceptionOrNull()?.message ?: "Unknown error")+"\n\nYou can open the official releases page in your browser.")
                         .setPositiveButton("OPEN RELEASES") {_,_->
                             startActivity(Intent(Intent.ACTION_VIEW,
@@ -6491,19 +6454,19 @@ class MainActivity : Activity(), SensorEventListener {
                 if(cmp<=0) {
                     if(silent)return@runOnUiThread
                     status.text="UPDATES / UP TO DATE"
-                    android.app.AlertDialog.Builder(this).setTitle("TERRA / UP TO DATE")
+                    terraDialog().setTitle("TERRA / UP TO DATE")
                         .setMessage("Installed: "+packageManager.getPackageInfo(packageName,0).versionName+"\nLatest: "+tag)
                         .setPositiveButton("OK",null).show()
                 } else if(apkUrl.startsWith("https://")) {
                     status.text="UPDATES / "+tag+" AVAILABLE"
-                    android.app.AlertDialog.Builder(this).setTitle("TERRA / UPDATE AVAILABLE")
+                    terraDialog().setTitle("TERRA / UPDATE AVAILABLE")
                         .setMessage("Installed: "+packageManager.getPackageInfo(packageName,0).versionName+"\nNew version: "+tag+"\n\nDownload and install the update? Your map history will stay on this device.")
                         .setPositiveButton("UPDATE") {_,_->downloadUpdateApk(apkUrl)}
                         .setNegativeButton("LATER",null).show()
                 } else {
                     if(silent)return@runOnUiThread
                     status.text="UPDATES / APK NOT FOUND"
-                    android.app.AlertDialog.Builder(this).setTitle("TERRA / UPDATES")
+                    terraDialog().setTitle("TERRA / UPDATES")
                         .setMessage("Release "+tag+" has no downloadable APK yet.")
                         .setPositiveButton("OK",null).show()
                 }
@@ -6535,7 +6498,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val file=outcome.getOrNull()
                 if(file==null) {
                     status.text="UPDATES / DOWNLOAD FAILED"
-                    android.app.AlertDialog.Builder(this).setTitle("TERRA / UPDATE ERROR")
+                    terraDialog().setTitle("TERRA / UPDATE ERROR")
                         .setMessage(outcome.exceptionOrNull()?.message ?: "Download failed")
                         .setPositiveButton("OK",null).show()
                     return@runOnUiThread
@@ -6552,7 +6515,7 @@ class MainActivity : Activity(), SensorEventListener {
                     startActivity(install)
                 } catch(e:Exception) {
                     status.text="UPDATES / INSTALL ERROR"
-                    android.app.AlertDialog.Builder(this).setTitle("TERRA / INSTALL ERROR")
+                    terraDialog().setTitle("TERRA / INSTALL ERROR")
                         .setMessage("Android installer could not start: "+(e.message ?: "Unknown error"))
                         .setPositiveButton("OK",null).show()
                 }
@@ -6560,18 +6523,18 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
     }
     private fun preloadOfflineArea() {
-        android.app.AlertDialog.Builder(this).setTitle("OFFLINE MAPS")
+        terraDialog().setTitle("OFFLINE MAPS")
             .setMessage("GPS, your journal and saved exploration can work without TERRA's online data. Downloadable 3D maps are not yet available. Public map tile servers cannot be bulk downloaded; a licensed offline map package is required.")
             .setPositiveButton("OK",null).show()
     }
 
     private fun confirmExplorationReset() {
-        android.app.AlertDialog.Builder(this)
+        terraDialog()
             .setTitle("RESET EXPLORATION?")
             .setMessage("All GPS discoveries, manually revealed areas and drawn paths will be permanently erased.\n\nSaved places, pins, notes, attachments and settings will remain untouched. GPS tracking will stop.")
             .setNegativeButton("CANCEL",null)
             .setPositiveButton("CONTINUE") {_,_->
-                val warning=android.app.AlertDialog.Builder(this)
+                val warning=terraDialog()
                     .setTitle("FINAL CONFIRMATION")
                     .setMessage("Return the entire map to fog? This action CANNOT be undone. Only exploration history will be deleted.")
                     .setNegativeButton("KEEP MAP",null)
@@ -6612,7 +6575,7 @@ class MainActivity : Activity(), SensorEventListener {
             "Battery optimization: "+(if(battery)"EXEMPT" else "MAY INTERRUPT TRACKING")+"\n\n"+
             "For reliable recording, allow location all the time and set Terra battery use to Unrestricted. "+
             "On Samsung, also remove Terra from Sleeping/Deep sleeping apps. Force stop, revoked permissions or unavailable GPS can still interrupt recording."
-        android.app.AlertDialog.Builder(this).setTitle("TERRA / BACKGROUND GPS")
+        terraDialog().setTitle("TERRA / BACKGROUND GPS")
             .setMessage(message)
             .setPositiveButton(if(permission)"BATTERY SETTINGS" else "LOCATION SETTINGS") {_,_->
                 if(permission)openTrackingBatterySettings()
@@ -6637,7 +6600,7 @@ class MainActivity : Activity(), SensorEventListener {
             val password=EditText(this).apply{hint="Studio password";setSingleLine(true)
                 inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
             form.addView(email);form.addView(password)
-            val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA STUDIO / PRIVATE PREVIEW")
+            val dialog=terraDialog().setTitle("TERRA STUDIO / PRIVATE PREVIEW")
                 .setMessage("Sign in with your Studio account. Draft packs remain private. The password is not saved.")
                 .setView(form).setPositiveButton("SIGN IN",null).setNegativeButton("CANCEL",null).create()
             dialog.setOnShowListener{
@@ -6670,7 +6633,7 @@ class MainActivity : Activity(), SensorEventListener {
             inputType=android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("TERRA CLOUD / DEVELOPMENT")
+        val dialog=terraDialog().setTitle("TERRA CLOUD / DEVELOPMENT")
             .setMessage("Paste only the Supabase publishable key from Project Settings > API Keys. Never use a database password, secret or service-role key.")
             .setView(field).setPositiveButton("CONNECT",null)
             .setNegativeButton("CANCEL",null).create()
@@ -6745,7 +6708,7 @@ class MainActivity : Activity(), SensorEventListener {
             !manifest.enabled->"Connected · publishing paused"
             else->(if(BuildConfig.PRIVATE_TEST)"Private preview v" else "Catalog v")+manifest.version+" · "+manifest.packs.size+" packs"
         }
-        android.app.AlertDialog.Builder(this).setTitle("EXPERIENCE PACKS / "+detail)
+        terraDialog().setTitle("EXPERIENCE PACKS / "+detail)
             .setItems(options.map{it.first}.toTypedArray()){_,i->options[i].second()}
             .setNegativeButton("CLOSE",null).show()
     }
@@ -6757,20 +6720,20 @@ class MainActivity : Activity(), SensorEventListener {
             showCloudDestinations(experience.name,goals)
         })
         items.add("All destinations · "+pack.destinations.size to {showCloudDestinations(pack.info.name,pack.destinations)})
-        android.app.AlertDialog.Builder(this).setTitle(pack.info.name)
+        terraDialog().setTitle(pack.info.name)
             .setItems(items.map{it.first}.toTypedArray()){_,i->items[i].second()}
             .setNegativeButton("BACK"){_,_->showCloudCatalog()}.show()
     }
 
     private fun showCloudDestinations(title:String,goals:List<CloudDestination>) {
         if(goals.isEmpty()) {
-            android.app.AlertDialog.Builder(this).setTitle(title).setMessage("No destinations in this experience.")
+            terraDialog().setTitle(title).setMessage("No destinations in this experience.")
                 .setPositiveButton("CLOSE",null).show();return
         }
-        android.app.AlertDialog.Builder(this).setTitle(title)
+        terraDialog().setTitle(title)
             .setItems(goals.map{g->(if(objectiveStore.completed(g.objective.id))"✓ " else "")+g.objective.name}.toTypedArray()){_,i->
                 val g=goals[i];val o=g.objective
-                android.app.AlertDialog.Builder(this).setTitle(o.name)
+                terraDialog().setTitle(o.name)
                     .setMessage(listOf(o.brief,g.attribution,g.sourceLicense,o.source).filter{it.isNotBlank()}.joinToString("\n\n"))
                     .setPositiveButton("SHOW ON MAP"){_,_->
                         followUser=false
@@ -6796,7 +6759,7 @@ class MainActivity : Activity(), SensorEventListener {
         option("PRIVACY / NETWORK DATA") {showPrivacyAndNetwork()}
         option("BACKGROUND GPS PERMISSION") {explainBackgroundGps()}
         option("GPS DIAGNOSTICS / EXPORT CSV") {
-            android.app.AlertDialog.Builder(this).setTitle("TERRA / GPS DIAGNOSTICS")
+            terraDialog().setTitle("TERRA / GPS DIAGNOSTICS")
                 .setMessage(GpsDiagnostics(this).summary()+"\n\nThe CSV includes precise locations and is saved only on your phone until you export it.")
                 .setPositiveButton("EXPORT CSV") {_,_->
                     startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -6807,7 +6770,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }.setNegativeButton("CLOSE",null).show()
         }
         option("CLEAR GPS DIAGNOSTICS") {
-            android.app.AlertDialog.Builder(this).setTitle("CLEAR GPS DIAGNOSTICS?")
+            terraDialog().setTitle("CLEAR GPS DIAGNOSTICS?")
                 .setMessage("Delete the local GPS diagnostic history? Your discovered map is not affected.")
                 .setPositiveButton("CLEAR") {_,_->
                     GpsDiagnostics(this).clear()
@@ -6883,22 +6846,15 @@ class MainActivity : Activity(), SensorEventListener {
     private fun applyExpeditionStyle(button:Button,selected:Boolean=false) {
         button.setTextColor(if(selected)ExpeditionThemes.current.light else sand)
         button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))
-        button.background=GradientDrawable().apply {
-            cornerRadius=dp(7).toFloat()
-            setColor(if(selected)ExpeditionThemes.current.raised else ExpeditionThemes.current.moss)
-            if(selected)setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold,125))
-        }
+        button.background=KitChrome.capsule(ExpeditionThemes.current,selected,dp(KitChrome.ACTION_RADIUS_DP).toFloat())
     }
 
     private fun showLayers(anchor: View) {
         if(layersPopup?.isShowing==true){layersPopup?.dismiss();return}
         val panel=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            background=GradientDrawable().apply {
-                cornerRadius=dp(12).toFloat()
-                setColor(ExpeditionThemes.current.surface)
-                setStroke(uiStroke(),subtleOutline(ExpeditionThemes.current.gold))
-            }
+            background=tacticalPanel()
+            clipToOutline=true
             setPadding(dp(11),dp(10),dp(11),dp(10))
         }
         panel.addView(label("SETTINGS",19,sand).apply {
@@ -6939,7 +6895,7 @@ class MainActivity : Activity(), SensorEventListener {
                         setProfileEnabled(!discoveryProfile.enabled)
                     },
                     "⌁  RECOVER GPS" to {
-                        android.app.AlertDialog.Builder(this).setTitle("ONLINE GPS RECOVERY")
+                        terraDialog().setTitle("ONLINE GPS RECOVERY")
                             .setMessage("Recovery requests nearby road geometry from OpenStreetMap Overpass using the visible map region. Your recorded track and timestamps are processed locally; inferred paths never count as verified exploration.")
                             .setPositiveButton("CONTINUE"){_,_->scanSmartPaths()}
                             .setNegativeButton("CANCEL",null).show()
@@ -7397,7 +7353,7 @@ class MainActivity : Activity(), SensorEventListener {
                 } else {
                     // Never import while GPS can modify the same preferences.
                     if(tracking || TrackingService.running) {
-                        android.app.AlertDialog.Builder(this)
+                        terraDialog()
                             .setTitle("STOP TRACKING BEFORE RESTORE")
                             .setMessage("Stop TRACK, then choose your backup again. "+
                                 "This prevents new GPS fixes mixing with restored data.")
@@ -7415,14 +7371,14 @@ class MainActivity : Activity(), SensorEventListener {
                             if(isFinishing || isDestroyed)return@runOnUiThread
                             inspect.onFailure {
                                 status.text="BACKUP / INVALID FILE"
-                                android.app.AlertDialog.Builder(this)
+                                terraDialog()
                                     .setTitle("BACKUP NOT VALID")
                                     .setMessage("Could not validate that ZIP. "+
                                         "Nothing was changed. "+(it.message?:""))
                                     .setPositiveButton("OK",null).show()
                             }
                             inspect.onSuccess {summary->
-                                android.app.AlertDialog.Builder(this)
+                                terraDialog()
                                     .setTitle("REPLACE TERRA DATA?")
                                     .setMessage("Selected archive contains:\n"+
                                         summary.describe()+"\n\n"+
@@ -7437,7 +7393,7 @@ class MainActivity : Activity(), SensorEventListener {
                                         } else {
                                             status.text="BACKUP / RESTORING / DO NOT EXIT"
                                             restoreProgressDialog?.dismiss()
-                                            restoreProgressDialog=android.app.AlertDialog.Builder(this)
+                                            restoreProgressDialog=terraDialog()
                                                 .setTitle("RESTORING TERRA PROFILE")
                                                 .setMessage("Your data is being restored and verified. "+
                                                     "Map tools are temporarily unavailable.")
@@ -7469,7 +7425,7 @@ class MainActivity : Activity(), SensorEventListener {
                                                         status.text=if(rollbackPending)
                                                             "BACKUP / RECOVERY REQUIRED"
                                                             else "BACKUP / ORIGINAL DATA RESTORED"
-                                                        android.app.AlertDialog.Builder(this)
+                                                        terraDialog()
                                                             .setTitle(if(rollbackPending)
                                                                 "RESTORE INCOMPLETE — CLOSE TERRA"
                                                                 else "RESTORE FAILED — ORIGINAL DATA PRESERVED")
@@ -7723,7 +7679,7 @@ class MainActivity : Activity(), SensorEventListener {
             else requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),10)
         }
         if(prefs.getBoolean("tracking_disclosed_v1",false)){proceed();return}
-        android.app.AlertDialog.Builder(this).setTitle("TERRA / LOCATION & RECORDING")
+        terraDialog().setTitle("TERRA / LOCATION & RECORDING")
             .setMessage("TERRA collects precise location to reveal your explored territory and record your journey, even when the app is closed or the screen is off while TRACK is enabled. Recorded GPS history is stored on your device. Online map and discovery services may receive the viewed region and network metadata. You can stop tracking at any time from the app or notification. Location is optional.")
             .setPositiveButton("CONTINUE"){_,_->
                 prefs.edit().putBoolean("tracking_disclosed_v1",true).apply()
@@ -7734,7 +7690,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showPrivacyAndNetwork() {
         val prefs=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE)
         val auto=prefs.getBoolean("auto_recovery",false)
-        android.app.AlertDialog.Builder(this).setTitle("TERRA / PRIVACY & NETWORK")
+        terraDialog().setTitle("TERRA / PRIVACY & NETWORK")
             .setMessage("Your GPS history, journal and photos are stored on your device. Export only to a destination you trust. Online maps, place search, regional weather, optional events and updates use external services, which may receive your IP address, map region or search text. Settings > Data > Offline stops new TERRA HTTP requests and requests offline mode from map SDKs; in-flight requests and system location/network services may still operate. Full offline 3D maps are not yet available. Automatic GPS recovery is optional and requests road geometry for the visible map region." + if(BuildConfig.CLOUD_DEVELOPMENT) "\n\nCloud development downloads the catalog and selected pack using a publishable key; the host receives IP address and requested pack ID, not your GPS history or journal." else "")
             .setPositiveButton(if(auto)"DISABLE AUTO RECOVERY" else "ENABLE AUTO RECOVERY"){_,_->
                 prefs.edit().putBoolean("auto_recovery",!auto).apply()
@@ -7793,7 +7749,8 @@ class MainActivity : Activity(), SensorEventListener {
         refresh()
     }
     private fun refresh() {
-        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE ||
+            (hologramCard!=null && !compactHologram))View.GONE else View.VISIBLE
         map.invalidate()
     }
     private fun metres(a: DiscoveryPoint, b: DiscoveryPoint): Float {
@@ -7805,6 +7762,7 @@ class MainActivity : Activity(), SensorEventListener {
         (.55f*resources.displayMetrics.density+.5f).toInt().coerceAtLeast(1)
     private fun subtleOutline(color:Int,alpha:Int=95):Int =
         (color and 0x00ffffff) or (alpha.coerceIn(0,255) shl 24)
+    private fun terraDialog():TerraDialogBuilder=TerraDialogBuilder(this,interfaceTransparency)
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun label(t: String, size: Int, color: Int) = TextView(this).apply {
         text = t; textSize = size.toFloat(); setTextColor(color); gravity = Gravity.CENTER_VERTICAL

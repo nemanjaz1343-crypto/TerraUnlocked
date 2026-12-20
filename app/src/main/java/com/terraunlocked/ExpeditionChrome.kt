@@ -26,8 +26,14 @@ internal object ExpeditionArt {
     }
     fun panel(c:Canvas,rect:RectF,highlight:Boolean=false,radius:Float=12f) {
         p.style=Paint.Style.FILL
-        p.color=if(highlight)ExpeditionThemes.current.raised else ExpeditionThemes.current.surface
+        val theme=ExpeditionThemes.current
+        p.color=Color.WHITE
+        p.shader=LinearGradient(rect.left,rect.top,rect.right,rect.bottom,
+            intArrayOf(KitChrome.alpha(KitChrome.mix(theme.raised,theme.accent,if(highlight).18f else .06f),220),
+                KitChrome.alpha(theme.surface,232),KitChrome.alpha(theme.dark,242)),
+            null,Shader.TileMode.CLAMP)
         c.drawRoundRect(rect,radius,radius,p)
+        p.shader=null
         p.style=Paint.Style.STROKE
         p.strokeWidth=if(highlight)1f else .65f
         p.color=if(highlight)ExpeditionThemes.current.accent else 0xB0304A58.toInt()
@@ -294,7 +300,7 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
     private var pressedIndex=-1
     private val d=resources.displayMetrics.density
     // Semantic IDs stay unchanged for every handler and selected state.
-    companion object { val slotOrder=listOf(0,1,2,4,5,3,6) }
+    companion object { val slotOrder=SpatialLayoutPolicy.toolbarOrder }
     private val labels=arrayOf("TRACK","LOCATE","SNAP","SEARCH","MARK","ERASE","SETTINGS")
     private val icons=arrayOf("track","follow","snap","search","mark","erase","settings")
     override fun onDraw(c:Canvas) {
@@ -305,7 +311,7 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
         for(slot in 0..6){
             val i=slotOrder[slot]
             val x=3*d+(slot+.5f)*step
-            if(i==selected || i==pressedIndex || (i==0 && trackingActive)){
+            if(i==selected || i==pressedIndex || i==2 || (i==0 && trackingActive)){
                 ExpeditionArt.panel(c,RectF(3*d+slot*step+1*d,4*d,
                     3*d+(slot+1)*step-1*d,h-4*d),true,10*d)
                 ExpeditionArt.rule(c,x-step*.22f,h-8*d,x+step*.22f,h-8*d,
@@ -313,7 +319,7 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
             }
             if(slot==5)
                 ExpeditionArt.rule(c,3*d+slot*step,11*d,3*d+slot*step,h-10*d,ExpeditionArt.muted,.45f*d)
-            ExpeditionArt.icon(c,icons[i],x,h*.36f,19*d,if(i==selected || (i==0 && trackingActive))ExpeditionArt.light else ExpeditionThemes.current.secondary)
+            ExpeditionArt.icon(c,icons[i],x,h*.36f,if(i==2)23*d else 19*d,if(i==2 || i==selected || (i==0 && trackingActive))ExpeditionArt.light else ExpeditionThemes.current.secondary)
             if(i==0 && gpsSearching){
                 // Two widening radar rings show that Android has not delivered its first fix.
                 val ring=Paint(Paint.ANTI_ALIAS_FLAG).apply {
