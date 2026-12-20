@@ -355,6 +355,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var reportWorldRefresh=false
     private val eventStore by lazy{LiveEventStore(applicationContext)}
     private val publicEvents by lazy{PublicEventCatalog(applicationContext)}
+    private val agendaEvents by lazy{AgendaEventFeed(applicationContext)}
+    private var agendaRetryAt=0L
     private var liveEventPlaces:List<TerraEvent> = emptyList()
     private var publicEventRetryAt=0L
     private val eventWorker=java.util.concurrent.Executors.newSingleThreadExecutor{
@@ -363,7 +365,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var eventsLoading=false
     private var eventRetryAfter=0L
     private var eventPlaces:List<TerraEvent> = emptyList()
-    private var forceEventRefresh=false
+    private var forceEventRefresh=true
     private val eventClock=object:Runnable {
         override fun run(){
             if(!mapResumed || isDestroyed || isFinishing)return
@@ -371,7 +373,7 @@ class MainActivity : Activity(), SensorEventListener {
             eventPlaces=eventPlaces.filter{EventPolicy.upcoming(it,now)}
             buildingHologram?.invalidate()
             map.invalidate()
-            if(!offline && !eventsLoading && (publicEvents.needsRefresh(now) ||
+            if(!offline && !eventsLoading && (publicEvents.needsRefresh(now) || agendaEvents.needsRefresh(now) ||
                 eventStore.configured() && eventStore.needsFetch(EventPolicy.geoHash(map.mapCenter.latitude,map.mapCenter.longitude),now)))
                 scheduleEventRefresh(0L)
             handler.postDelayed(this,60000L-now%60000L+30L)
@@ -386,9 +388,10 @@ class MainActivity : Activity(), SensorEventListener {
         handler.postDelayed(eventRefreshTask,delay)
     }
     private fun updateEventPlaces() {
-        eventPlaces=(publicEvents.current()+liveEventPlaces)
+        eventPlaces=(publicEvents.current()+liveEventPlaces+agendaEvents.current())
             .filter{GpsDisplayPolicy.validCoordinate(it.lat,it.lon)}
             .distinctBy{it.title.lowercase().filter{c->c.isLetterOrDigit()}+"_"+it.start/3600000L+"_"+EventPolicy.geoHash(it.lat,it.lon)}
+        buildingHologram?.invalidate()
         refresh()
     }
     private fun refreshEvents() {
@@ -403,19 +406,24 @@ class MainActivity : Activity(), SensorEventListener {
         val force=forceEventRefresh
         forceEventRefresh=false
         val fetchPublic=force || now>=publicEventRetryAt && publicEvents.needsRefresh(now)
+        val fetchAgenda=force || now>=agendaRetryAt && agendaEvents.needsRefresh(now)
         val fetchLive=eventStore.configured() && (force || now>=eventRetryAfter && eventStore.needsFetch(region,now))
-        if(!fetchPublic && !fetchLive) {
+        if(!fetchPublic && !fetchLive && !fetchAgenda) {
             liveEventPlaces=if(eventStore.configured())eventStore.cached(region) else emptyList()
             updateEventPlaces()
             return
         }
         eventsLoading=true
         eventWorker.execute {
+            val agendaResult=if(fetchAgenda)runCatching{agendaEvents.refresh()} else null
+            if(agendaResult?.isSuccess==true)handler.post{if(!isFinishing && !isDestroyed)updateEventPlaces()}
             val publicResult=if(fetchPublic)runCatching{publicEvents.refresh()} else null
             val liveResult=if(fetchLive)runCatching{eventStore.fetch(region)} else null
             handler.post{
                 eventsLoading=false
                 if(isFinishing || isDestroyed)return@post
+                if(agendaResult?.isFailure==true)agendaRetryAt=System.currentTimeMillis()+120000L
+                else if(agendaResult?.isSuccess==true)agendaRetryAt=0L
                 if(publicResult?.isFailure==true)publicEventRetryAt=System.currentTimeMillis()+120000L
                 if(liveResult?.isSuccess==true) {
                     val current=map.mapCenter
@@ -436,7 +444,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         terraDialog()
             .setTitle("EVENTS / LIVE SOURCE")
-            .setMessage("Dubai public event catalog is enabled without an API key. Optional Ticketmaster access adds live results near the visible map. The map region, not your GPS history, is sent to that provider.")
+            .setMessage("UAE Agenda automatically loads verified events for non-commercial testing (CC BY-NC 4.0); event links credit the source. Ticketmaster adds worldwide results with an optional key. Social posts require approved provider access. No GPS history is shared.")
             .setView(input)
             .setPositiveButton("CONNECT"){_,_->
                 val key=input.text.toString().trim()
@@ -492,7 +500,8 @@ class MainActivity : Activity(), SensorEventListener {
         body.addView(label(EventPolicy.label(e.category)+" / "+EventPolicy.timing(e,System.currentTimeMillis()),10,sage))
         body.addView(label(e.title,16,sand).apply{
             setTypeface(Typeface.DEFAULT,Typeface.BOLD)
-            maxLines=3
+            maxLines=4
+            ellipsize=android.text.TextUtils.TruncateAt.END
             setPadding(0,dp(3),0,dp(5))
         })
         val columns=LinearLayout(this).apply{
@@ -565,11 +574,12 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showUpcomingEvents() {
         val now=System.currentTimeMillis()
         updateEventPlaces()
-        val all=eventPlaces.filter{EventPolicy.upcoming(it,now) && layerVisible(it.category)}
+        val all=(eventPlaces+agendaEvents.current(now).filterNot{GpsDisplayPolicy.validCoordinate(it.lat,it.lon)})
+            .distinctBy{it.id}.filter{EventPolicy.upcoming(it,now) && layerVisible(it.category)}
             .sortedBy{it.start}
         if(all.isEmpty()){
             terraDialog().setTitle("EVENTS / NEXT 7 DAYS")
-                .setMessage("No upcoming events loaded. Check the event filters and refresh the source.")
+                .setMessage("No upcoming events loaded yet. Check the event filters and refresh the sources. If offline, saved results will appear when available.")
                 .setPositiveButton("OK",null).show()
             return
         }
@@ -577,6 +587,12 @@ class MainActivity : Activity(), SensorEventListener {
             .setTitle(all.size.toString()+" EVENTS / NEXT 7 DAYS")
             .setItems(all.map{it.title+" · "+it.dateLabel+" / "+it.venue}.toTypedArray()){_,which->
                 val e=all[which]
+                if(!GpsDisplayPolicy.validCoordinate(e.lat,e.lon)) {
+                    terraDialog().setTitle(e.title).setMessage(e.dateLabel+"\n"+e.venue+"\n"+e.source+"\nMap location not verified.")
+                        .setPositiveButton("EVENT PAGE"){_,_->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(e.url)))}}
+                        .setNegativeButton("BACK",null).show()
+                    return@setItems
+                }
                 followUser=false
                 map.controller.setCenter(GeoPoint(e.lat,e.lon))
                 if(map.zoomLevelDouble<13.0)map.controller.setZoom(13.0)
@@ -840,23 +856,25 @@ class MainActivity : Activity(), SensorEventListener {
         quickAction("SHOW ALL",true)
         quickAction("HIDE ALL",false)
         panel.addView(controls)
-        panel.addView(action(if(eventStore.configured())"EVENT SOURCE / CONNECTED" else "EVENT SOURCES / DUBAI").apply{
+        panel.addView(action(if(eventStore.configured())"EVENT SOURCE / CONNECTED" else "EVENT SOURCES").apply{
             applyExpeditionStyle(this)
             setOnClickListener{overlayFiltersPopup?.dismiss();showEventSource()}
         },LinearLayout.LayoutParams(-1,dp(40)))
         updateEventPlaces()
-        panel.addView(action("EVENTS / NEXT 7 DAYS ("+eventPlaces.count{
+        panel.addView(action((if(eventsLoading)"EVENTS / LOADING (" else "EVENTS / NEXT 7 DAYS (")+(eventPlaces+agendaEvents.current().filterNot{GpsDisplayPolicy.validCoordinate(it.lat,it.lon)}).distinctBy{it.id}.count{
             EventPolicy.upcoming(it,System.currentTimeMillis()) && layerVisible(it.category)
         }+")").apply{
             applyExpeditionStyle(this)
             setOnClickListener{overlayFiltersPopup?.dismiss();showUpcomingEvents()}
         },LinearLayout.LayoutParams(-1,dp(40)))
-        panel.addView(action("DUBAI EVENTS / REFRESH").apply{
+        panel.addView(action("REFRESH EVENTS").apply{
             applyExpeditionStyle(this)
             setOnClickListener{
                 overlayFiltersPopup?.dismiss()
                 EventPolicy.categories.forEach{setLayerVisible(it,true)}
                 publicEventRetryAt=0L
+                agendaRetryAt=0L
+                forceEventRefresh=true
                 publicEvents.requestRefresh()
                 scheduleEventRefresh(0L)
             }
@@ -2205,7 +2223,7 @@ class MainActivity : Activity(), SensorEventListener {
                             canvas.rotate(-mapView.mapOrientation,x,y)
                             designKitArt.draw(canvas,KitObjectiveCategory.of(o),x,y-dp(11),
                                 dp(if(selected)42 else 34).toFloat()*MapMarkerPolicy.iconScale/100f,
-                                (255*MapMarkerPolicy.iconOpacity/100f*if(muted).88f else 1f).toInt())
+                                (255*MapMarkerPolicy.iconOpacity/100f*if(muted).88f else 1f).toInt(),objectiveStore.completed(o.id))
                             canvas.restore()
                             val center=map.toMapScreen(x,y)
                             center.offset(0f,-dp(11).toFloat())
@@ -2519,6 +2537,7 @@ class MainActivity : Activity(), SensorEventListener {
             .coerceIn(1.0,FreeCameraGesture.MAX_PITCH)
         hologramHost=FrameLayout(this)
         buildingHologram=BuildingHologramView(this,::hologramCamera).also {
+            it.isVisited={id->objectiveStore.completed(id)}
             hologramHost.addView(it,FrameLayout.LayoutParams(-1,-1))
         }
         mapArea.addView(hologramHost,FrameLayout.LayoutParams(-1,-1))
@@ -7780,6 +7799,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun action(t: String) = Button(this).apply {
         text=t
+        maxLines=2
+        ellipsize=android.text.TextUtils.TruncateAt.END
         textSize=11.5f
         isAllCaps=false
         gravity=Gravity.CENTER

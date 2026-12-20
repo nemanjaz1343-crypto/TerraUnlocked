@@ -29,6 +29,7 @@ internal class BuildingHologramView(
         if(ExpeditionThemes.current.id=="VICE_CITY")Color.rgb(0,92,111) else Color.rgb(112,75,16)
     private val fillInk get()=grading.selection
     private val kitArt=KitObjectiveArtwork(context)
+    var isVisited:(String)->Boolean={false}
     private fun markerAlpha(scale:Float)=
         (255f*MapMarkerPolicy.iconOpacity/100f*scale).toInt().coerceIn(0,255)
     private val areaOutline = Path()
@@ -325,7 +326,7 @@ internal class BuildingHologramView(
         val selectedTip=projectedTip(camera,scene,roof,(roof.y-rise).coerceAtLeast(dp(12f)))
         if(interactive)selectedMarkerHit=selectedTip
         kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
-            dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha))
+            dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha),isVisited(o.id))
         val ground=camera.project(scene.building?.anchor?.latitude() ?: o.latitude,scene.building?.anchor?.longitude() ?: o.longitude,0.0) ?: roof
         stroke(dp(4f),alpha*phase.roof*.16f)
         canvas.drawOval(ground.x-dp(12f),ground.y-dp(4f),ground.x+dp(12f),ground.y+dp(4f),paint)
@@ -401,7 +402,7 @@ internal class BuildingHologramView(
         for(hit in markerHits) {
             val marker=hit.marker
             val size=dp(if(marker.important)34f else 31f)*layoutScale/100f
-            kitArt.draw(canvas,KitObjectiveCategory.of(marker.objective),hit.point.x,hit.point.y,size,alpha)
+            kitArt.draw(canvas,KitObjectiveCategory.of(marker.objective),hit.point.x,hit.point.y,size,alpha,isVisited(marker.objective.id))
         }
     }
 

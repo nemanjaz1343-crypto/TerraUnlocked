@@ -21,7 +21,7 @@ internal object MapMarkerPolicy {
     // City overview, district, then walking distance. Metro never crowds the city overview.
     fun metroVisible(zoom:Double,transfer:Boolean)=zoom>=if(transfer)12.5 else 14.0
     fun metroGap(zoom:Double)=when { zoom<14.0->78;zoom<15.5->58;else->40 }
-    fun eventVisible(zoom:Double,imminent:Boolean)=zoom>=if(imminent)9.5 else 12.0
+    fun eventVisible(zoom:Double,imminent:Boolean)=zoom>=if(imminent)9.5 else 10.5
     fun objectiveVisible(zoom:Double,id:String,priority:Boolean)=when {
         priority->true
         id.startsWith("cloud_")->true // Pack controls its own minimum zoom

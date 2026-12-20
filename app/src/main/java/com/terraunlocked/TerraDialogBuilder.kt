@@ -66,6 +66,9 @@ internal class TerraDialogBuilder(
                             setTextColor(palette.light)
                             minHeight=dp(52)
                             setSingleLine(false)
+                            maxLines=4
+                            ellipsize=android.text.TextUtils.TruncateAt.END
+                            layoutParams?.let{it.height=android.view.ViewGroup.LayoutParams.WRAP_CONTENT;layoutParams=it}
                             typeface=Typeface.create("sans-serif",Typeface.NORMAL)
                         }
                     }

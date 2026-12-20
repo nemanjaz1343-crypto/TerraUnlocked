@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Color
+import android.graphics.Path
 
 internal object KitObjectiveCategory {
     val names=listOf("landmark","beach","park","food","event","viewpoint","camp","tower","attraction","water")
@@ -34,7 +36,17 @@ internal class KitObjectiveArtwork(context:Context) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bounds=RectF()
 
-    fun draw(canvas:Canvas,category:String,x:Float,y:Float,size:Float,alpha:Int=255) {
+    private val star=Path().apply {
+        for(i in 0 until 10) {
+            val a=i*Math.PI/5-Math.PI/2
+            val r=if(i%2==0)1f else .46f
+            val x=(kotlin.math.cos(a)*r).toFloat();val y=(kotlin.math.sin(a)*r).toFloat()
+            if(i==0)moveTo(x,y) else lineTo(x,y)
+        }
+        close()
+    }
+
+    fun draw(canvas:Canvas,category:String,x:Float,y:Float,size:Float,alpha:Int=255,visited:Boolean=false) {
         val key=category.takeIf {it in KitObjectiveCategory.names} ?: "attraction"
         val bitmap=sprites.getOrPut(key) {
             assets.open("design-kit/$key-native.png").use {
@@ -45,5 +57,17 @@ internal class KitObjectiveArtwork(context:Context) {
         bounds.set(x-half,y-half,x+half,y+half)
         paint.alpha=alpha.coerceIn(0,255)
         canvas.drawBitmap(bitmap,null,bounds,paint)
+        if(visited) {
+            // Native green completion star, legible in every map palette.
+            canvas.save()
+            canvas.translate(x,y)
+            val r=size*.29f
+            canvas.scale(r,r)
+            paint.color=Color.rgb(13,55,43);paint.alpha=alpha;paint.style=Paint.Style.FILL
+            canvas.drawCircle(0f,0f,1.12f,paint)
+            paint.color=Color.rgb(80,237,157);paint.alpha=alpha
+            canvas.drawPath(star,paint)
+            canvas.restore()
+        }
     }
 }

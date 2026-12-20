@@ -43,7 +43,7 @@ internal object ExpeditionArt {
         p.style=Paint.Style.STROKE;p.strokeWidth=w;p.strokeCap=Paint.Cap.ROUND;p.color=color
         c.drawLine(x1,y1,x2,y2,p)
     }
-    fun label(c:Canvas,txt:String,x:Float,y:Float,px:Float=13f,col:Int=light,serif:Boolean=false,spacing:Float=0f) {
+    fun label(c:Canvas,txt:String,x:Float,y:Float,px:Float=13f,col:Int=light,serif:Boolean=false,spacing:Float=0f,maxWidth:Float=Float.POSITIVE_INFINITY) {
         p.style=Paint.Style.FILL;p.color=col;p.textAlign=Paint.Align.CENTER;p.textSize=px
         p.typeface=when(ExpeditionThemes.current.id) {
             "EXPLORER" -> Typeface.create(Typeface.SERIF,
@@ -52,6 +52,12 @@ internal object ExpeditionArt {
             else -> if(serif)Typeface.create(Typeface.SERIF,Typeface.BOLD)
                 else Typeface.create("sans-serif-condensed",Typeface.BOLD)
         }
+        val measured=p.measureText(txt)+spacing*(txt.length-1).coerceAtLeast(0)
+        if(measured>maxWidth && maxWidth>0f) {
+            p.textSize=px*(maxWidth/measured).coerceIn(.65f,1f)
+        }
+        c.save()
+        if(maxWidth.isFinite() && maxWidth>0f)c.clipRect(x-maxWidth/2f,y-p.textSize*1.5f,x+maxWidth/2f,y+p.textSize*.5f)
         if(spacing==0f)c.drawText(txt,x,y,p)
         else {
             val n=txt.length
@@ -62,6 +68,7 @@ internal object ExpeditionArt {
                 c.drawText(word,at+width/2f,y,p);at+=width+spacing
             }
         }
+        c.restore()
     }
     fun icon(c:Canvas,name:String,x:Float,y:Float,size:Float,col:Int=light) {
         c.save();c.translate(x,y);c.scale(size/24f,size/24f)
@@ -209,12 +216,12 @@ internal class ExpeditionHeaderView(context:Context,
         val p=ExpeditionArt.p
         ExpeditionArt.fill(c,0f,0f,393f,hh,theme.dark)
         ExpeditionArt.panel(c,RectF(2f,2f,391f,hh-1f),false,12f)
-        ExpeditionArt.label(c,ExpeditionWording.heading,37f,hh/2f+3f,10.5f,theme.light)
-        ExpeditionArt.label(c,ExpeditionWording.journeyHeading,99f,hh/2f+3f,8.7f,theme.muted)
+        ExpeditionArt.label(c,ExpeditionWording.heading,37f,hh/2f+3f,10.5f,theme.light,maxWidth=54f)
+        ExpeditionArt.label(c,ExpeditionWording.journeyHeading,99f,hh/2f+3f,8.7f,theme.muted,maxWidth=54f)
         ExpeditionArt.rule(c,66f,hh/2f-12f,66f,hh/2f+12f,0x8065808B.toInt())
         c.drawBitmap(crest,null,RectF(129f,hh/2f-14f,157f,hh/2f+14f),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        ExpeditionArt.label(c,"TERRA",191f,hh/2f+4f,15f,theme.light,false,1.8f)
+        ExpeditionArt.label(c,"TERRA",191f,hh/2f+4f,15f,theme.light,false,1.8f,62f)
         val mode=RectF(230f,hh/2f-14f,319f,hh/2f+14f)
         p.style=Paint.Style.FILL
         p.shader=LinearGradient(mode.left,0f,mode.right,0f,theme.raised,theme.surface,Shader.TileMode.CLAMP)
@@ -223,7 +230,7 @@ internal class ExpeditionHeaderView(context:Context,
         p.shader=LinearGradient(mode.left,0f,mode.right,0f,theme.accent,theme.secondary,Shader.TileMode.CLAMP)
         c.drawRoundRect(mode,14f,14f,p)
         p.shader=null
-        ExpeditionArt.label(c,theme.label.uppercase(),mode.centerX(),hh/2f+3.5f,10f,theme.light)
+        ExpeditionArt.label(c,theme.label.uppercase(),mode.centerX(),hh/2f+3.5f,10f,theme.light,maxWidth=79f)
         // Compact offline Solar Dial. Gold daylight arc, moss night arc;
         // the moving dot marks the current point in the day/night cycle.
         val cy=hh/2f-7f
@@ -330,7 +337,7 @@ internal class ExpeditionBottomView(context:Context,val onSelect:(Int)->Unit):Vi
                 ring.alpha=((scanPhase)*135).toInt()
                 c.drawCircle(x,h*.36f,(10f+10f*((scanPhase+0.5f)%1f))*d,ring)
             }
-            ExpeditionArt.label(c,if(i==0 && gpsSearching)"GPS…" else if(i==0 && trackingActive)"STOP" else labels[i],x,h-8*d,8.5f*d,if(i==selected)ExpeditionArt.light else ExpeditionThemes.current.secondary,false,.2f*d)
+            ExpeditionArt.label(c,if(i==0 && gpsSearching)"GPS…" else if(i==0 && trackingActive)"STOP" else labels[i],x,h-8*d,8.5f*d,if(i==selected)ExpeditionArt.light else ExpeditionThemes.current.secondary,false,.2f*d,step-6*d)
             if(i==0 && trackingActive){
                 ExpeditionArt.p.style=Paint.Style.FILL
                 ExpeditionArt.p.color=ExpeditionThemes.current.accent
