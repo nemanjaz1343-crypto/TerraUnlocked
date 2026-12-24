@@ -10,6 +10,9 @@ val isPlayDistribution = terraDistribution == "play"
 // development catalog access in the store or release distribution.
 val isCloudDev = providers.gradleProperty("terraCloudDev").orElse("false").get().toBooleanStrict()
 val isPrivateTest = providers.gradleProperty("terraPrivateTest").orElse("false").get().toBooleanStrict()
+// Local experiment that installs next to the official app, signed with this computer's debug key.
+val isLocalTest = providers.gradleProperty("terraLocalTest").orElse("false").get().toBooleanStrict()
+require(!isLocalTest || !isPlayDistribution) { "A local test is not a Play distribution" }
 require(!isPrivateTest || !isPlayDistribution) { "Private testing is not a Play distribution" }
 require(!isCloudDev || !isPlayDistribution) { "Cloud development is not a Play distribution" }
 android {
@@ -47,7 +50,11 @@ android {
                 signingConfig = signingConfigs.getByName("stableRelease")
             }
             isMinifyEnabled = false
-        }
+            if (isLocalTest) {
+                applicationIdSuffix = ".marina"
+                manifestPlaceholders["terraAppLabel"] = "TERRA Marina"
+                signingConfig = signingConfigs.getByName("debug")
+            }        }
     }
     defaultConfig {
         applicationId = "com.terraunlocked"
@@ -57,8 +64,9 @@ android {
         buildConfigField("boolean", "PLAY_DISTRIBUTION", isPlayDistribution.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PRIVATE_TEST", isPrivateTest.toString())
-        versionCode = 181
-        versionName = "0.5.52"
+        buildConfigField("boolean", "LOCAL_TEST", isLocalTest.toString())
+        versionCode = 182
+        versionName = "0.5.53"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

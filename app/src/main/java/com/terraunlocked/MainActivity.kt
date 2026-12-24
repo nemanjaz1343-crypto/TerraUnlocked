@@ -60,6 +60,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var mapSourceIndex = 0
     private var basemapLabels = BasemapLabels.ALL
     private var buildingTransparency = 0
+    private var buildingHeightStep = BuildingHeightSetting.AUTO
+    private var detailedTowers = BuildConfig.LOCAL_TEST
     private var interfaceTransparency = 0
     private val mapChrome = mutableListOf<View>()
     private var mapControlsHidden = false
@@ -2680,6 +2682,8 @@ class MainActivity : Activity(), SensorEventListener {
         val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         interfaceTransparency=displayPrefs.getInt("interface_transparency",0).coerceIn(0,75)
         buildingTransparency=displayPrefs.getInt("building_transparency",0).coerceIn(0,100)
+        buildingHeightStep=displayPrefs.getInt("building_height_step",BuildingHeightSetting.AUTO).coerceIn(BuildingHeightSetting.AUTO,BuildingHeightSetting.MAX)
+        detailedTowers=displayPrefs.getBoolean("detailed_towers",BuildConfig.LOCAL_TEST)
         tiltedMap=displayPrefs.getBoolean("tilted_map",true)
         freePitch=displayPrefs.getFloat("last_pitch",48f).toDouble()
             .coerceIn(1.0,FreeCameraGesture.MAX_PITCH)
@@ -6379,6 +6383,8 @@ class MainActivity : Activity(), SensorEventListener {
         0f,0f,0f,1f,0f))
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
+        vectorBasemap?.setHeightScale(BuildingHeightSetting.fraction(buildingHeightStep))
+        vectorBasemap?.setDetailedTowers(detailedTowers)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
         vectorBasemap?.setBeachAccessVisible(layerVisible("BEACH_ACCESS"))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels)
@@ -7244,7 +7250,39 @@ class MainActivity : Activity(), SensorEventListener {
                         override fun onStopTrackingTouch(bar:SeekBar?) {}
                     })
                 },LinearLayout.LayoutParams(-1,dp(48)))
-                val scaleLabel=label("ICON SCALE / "+MapMarkerPolicy.iconScale+"%",12,sand)
+                val heightLabel=label("BUILDING HEIGHT SCALE / "+BuildingHeightSetting.title(buildingHeightStep),12,sand)
+                optionGrid.addView(heightLabel)
+                optionGrid.addView(SeekBar(this).apply {
+                    max=BuildingHeightSetting.MAX
+                    progress=buildingHeightStep
+                    contentDescription="Building height scale"
+                    progressTintList=android.content.res.ColorStateList.valueOf(ExpeditionThemes.current.accent)
+                    thumbTintList=progressTintList
+                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean) {
+                            if(!fromUser)return
+                            buildingHeightStep=value
+                            heightLabel.text="BUILDING HEIGHT SCALE / "+BuildingHeightSetting.title(value)
+                            vectorBasemap?.setHeightScale(BuildingHeightSetting.fraction(value))
+                            displayPrefs.edit().putInt("building_height_step",value).apply()
+                        }
+                        override fun onStartTrackingTouch(bar:SeekBar?) {}
+                        override fun onStopTrackingTouch(bar:SeekBar?) {}
+                    })
+                },LinearLayout.LayoutParams(-1,dp(48)))
+                optionGrid.addView(android.widget.Switch(this).apply {
+                    text="Detailed towers / Dubai Marina (experimental)"
+                    setTextColor(sand)
+                    minimumHeight=dp(48)
+                    isChecked=detailedTowers
+                    setOnCheckedChangeListener {_,enabled->
+                        detailedTowers=enabled
+                        displayPrefs.edit().putBoolean("detailed_towers",enabled).apply()
+                        vectorBasemap?.setDetailedTowers(enabled)
+                    }
+                },LinearLayout.LayoutParams(-1,-2))
+                if(BuildConfig.LOCAL_TEST)optionGrid.addView(label(vectorBasemap?.frameReport() ?: "",11,sage))
+                val scaleLabel=label("ICON SCALE /"+MapMarkerPolicy.iconScale+"%",12,sand)
                 optionGrid.addView(scaleLabel)
                 optionGrid.addView(android.widget.SeekBar(this).apply {
                     max=100

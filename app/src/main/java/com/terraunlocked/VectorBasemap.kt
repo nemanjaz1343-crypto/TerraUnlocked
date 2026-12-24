@@ -74,6 +74,10 @@ internal class VectorBasemap(
         ["!=",["get","brunnel"],"tunnel"],
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
 
+    private var detailedTowers = false
+    private var buildingFilter: Expression? = null
+    private val frameMillis = FloatArray(120)
+    private var frameCount = 0
     private var pickedRoof:DestinationBuilding?=null
     private var style: Style? = null
     private var styleRequested = false
@@ -116,7 +120,8 @@ internal class VectorBasemap(
             .attributionEnabled(false)).apply {
             importantForAccessibility = MapView.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             onCreate(null)
-            addOnDidFinishRenderingFrameListener { fully, _, _ ->
+            addOnDidFinishRenderingFrameListener { fully, encoding, rendering ->
+                if (BuildConfig.LOCAL_TEST) frameMillis[frameCount++ % frameMillis.size] = ((encoding + rendering) * 1000).toFloat()
                 if (fully && enabled && style != null) {
                     renderedStyle = true
                     updateVisibility(true)
@@ -252,6 +257,8 @@ internal class VectorBasemap(
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
             addBeachAccess(loaded)
+            buildingFilter = (loaded.getLayer("building-3d") as? FillExtrusionLayer)?.filter
+            applyDetailedTowers(loaded)
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
@@ -452,13 +459,6 @@ internal class VectorBasemap(
                         "landuse_wood","landuse_grass")) &&
                         layer.fillPattern.isNull -> layer.setProperties(fillColor(palette.green))
                 }
-                is FillExtrusionLayer -> if (layer.sourceLayer == "building") {
-                    layer.setProperties(
-                        fillExtrusionHeight(softenedHeight("render_height")),
-                        fillExtrusionBase(softenedHeight("render_min_height")),
-                        fillExtrusionVerticalGradient(true)
-                    )
-                }
                 is LineLayer -> when {
                     layer.id=="terra-dotted-paths" ->
                         layer.setProperties(lineColor(palette.dottedPath),lineOpacity(if(night).83f else .92f))
@@ -496,8 +496,67 @@ internal class VectorBasemap(
                 }
             }
         }
+        applyBuildingHeights(style)
         applyBuildingColors(style)
         applyBuildingOpacity(style)
+    }
+
+    private fun isBuilding(layer: org.maplibre.android.style.layers.Layer) =
+        layer is FillExtrusionLayer && (layer.sourceLayer == "building" || layer.id in TOWER_LAYERS)
+
+    private fun applyBuildingHeights(style: Style) {
+        for (layer in style.layers) if (isBuilding(layer)) layer.setProperties(
+            fillExtrusionHeight(softenedHeight("render_height")),
+            fillExtrusionBase(softenedHeight("render_min_height")),
+            // On stacked prisms the gradient would restart at every layer.
+            fillExtrusionVerticalGradient(layer.id !in TOWER_LAYERS)
+        )
+    }
+
+    fun setHeightScale(fraction: Double?) {
+        if (DestinationBuildingPolicy.fixedHeight == fraction) return
+        DestinationBuildingPolicy.fixedHeight = fraction
+        projectedCamera = null
+        style?.let(::applyBuildingHeights)
+        overlayMap.invalidate()
+    }
+
+    fun setDetailedTowers(enabled: Boolean) {
+        if (detailedTowers == enabled) return
+        detailedTowers = enabled
+        style?.let {
+            applyDetailedTowers(it)
+            applyPalette(it)
+        }
+    }
+
+    private fun applyDetailedTowers(style: Style) {
+        val buildings = style.getLayer("building-3d") as? FillExtrusionLayer ?: return
+        if (detailedTowers && style.getLayer(TOWER_LAYERS.first()) == null) TOWER_LAYERS.forEach { id ->
+            val near = id == TOWER_LAYERS.first()
+            style.addSource(GeoJsonSource(id, MarinaTowers.geoJson(near)))
+            style.addLayerAbove(FillExtrusionLayer(id, id).apply {
+                minZoom = if (near) TOWER_DETAIL_ZOOM else DestinationBuildingPolicy.MIN_ZOOM.toFloat()
+                if (!near) maxZoom = TOWER_DETAIL_ZOOM
+            }, buildings.id)
+        }
+        TOWER_LAYERS.forEach {
+            style.getLayer(it)?.setProperties(visibility(if (detailedTowers) Property.VISIBLE else Property.NONE))
+        }
+        // The Android API passes numbers as floats, so large ids are compared in two exact halves.
+        val replaced = MarinaTowers.replacedTileIds.joinToString(",") {
+            """["all",["==",["%",["to-number",["id"]],100000],${it % 100000}],["==",["floor",["/",["to-number",["id"]],100000]],${it / 100000}]]"""
+        }
+        val original = buildingFilter ?: return
+        buildings.setFilter(if (detailedTowers) Expression.all(original, Expression.raw("""["!",["any",$replaced]]""")) else original)
+    }
+
+    /** Local test builds only: time spent on the last map frames. */
+    fun frameReport(): String {
+        val times = frameMillis.copyOf(minOf(frameCount, frameMillis.size)).apply { sort() }
+        if (times.size < 20) return "3D FRAME TIME / MOVE THE MAP FIRST"
+        return "3D FRAME TIME / median %.1f ms / slowest 5%% %.1f ms".format(java.util.Locale.US,
+            times[times.size / 2], times[times.size * 95 / 100])
     }
 
     fun setBuildingTransparency(percent:Int) {
@@ -509,7 +568,7 @@ internal class VectorBasemap(
 
     private fun applyBuildingOpacity(style:Style) {
         for(layer in style.layers)when {
-            layer is FillExtrusionLayer && layer.sourceLayer=="building" ->
+            isBuilding(layer) ->
                 layer.setProperties(fillExtrusionOpacity(buildingOpacity))
             layer is FillLayer && layer.sourceLayer=="building" ->
                 layer.setProperties(fillOpacity(buildingOpacity))
@@ -520,7 +579,7 @@ internal class VectorBasemap(
         androidx.core.graphics.ColorUtils.blendARGB(base,light,.56f)
 
     private fun softenedHeight(attribute: String): Expression = Expression.raw(
-        """["interpolate",["linear"],["zoom"],
+        DestinationBuildingPolicy.fixedHeight?.let { """["*",["number",["get","$attribute"],0],$it]""" } ?: """["interpolate",["linear"],["zoom"],
             ${DestinationBuildingPolicy.MIN_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.FAR_HEIGHT}],
             ${DestinationBuildingPolicy.MID_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.MID_HEIGHT}],
             ${DestinationBuildingPolicy.NEAR_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.NEAR_HEIGHT}]
@@ -639,7 +698,7 @@ internal class VectorBasemap(
     fun pickedBuilding(screen:PointF):Pair<org.osmdroid.util.GeoPoint,String?>? {
         pickedRoof=null
         if(!showing || (lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM)return null
-        val hits=renderer?.queryRenderedFeatures(screen,"building-3d","terra-night-buildings") ?: return null
+        val hits=buildingsAt(screen) ?: return null
         for(feature in hits) {
             val polygons=when(val g=feature.geometry()) {
                 is org.maplibre.geojson.Polygon->listOf(g.coordinates())
@@ -659,9 +718,13 @@ internal class VectorBasemap(
         return null
     }
 
+    private fun buildingsAt(screen: PointF): List<Feature>? =
+        renderer?.queryRenderedFeatures(screen, "building-3d", "terra-night-buildings", *TOWER_LAYERS.toTypedArray())
+            ?.map(MarinaTowers::whole)
+
     fun objectiveAtBuilding(screen: PointF, objectives: List<ReconObjective>): ReconObjective? {
         if (!showing || (lastCamera?.zoom ?: 0.0) < DestinationBuildingPolicy.MIN_ZOOM) return null
-        val hits = renderer?.queryRenderedFeatures(screen, "building-3d", "terra-night-buildings") ?: return null
+        val hits = buildingsAt(screen) ?: return null
         return hits.firstNotNullOfOrNull { feature ->
             objectives.firstOrNull { DestinationBuildingPolicy.contains(feature, it.longitude, it.latitude) }
         }
@@ -726,6 +789,8 @@ internal class VectorBasemap(
             when {
                 layer is FillLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillColor(VectorBasemapPalette.forTheme(theme,night).roof),fillOutlineColor(color))
+                layer is FillExtrusionLayer && layer.id in TOWER_LAYERS ->
+                    layer.setProperties(fillExtrusionColor(ColorUtils.blendARGB(color,palette.roof,if(night).14f else .10f)))
                 layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillExtrusionColor(Expression.switchCase(
                         Expression.raw("""["all",["has","render_height"],[">=",["number",["get","render_height"],0],35]]"""),
@@ -747,5 +812,11 @@ internal class VectorBasemap(
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
         }
+    }
+
+    private companion object {
+        /** Close detail first, then the lighter version for distant views. */
+        val TOWER_LAYERS = listOf("terra-towers-near", "terra-towers-far")
+        const val TOWER_DETAIL_ZOOM = 15.5f
     }
 }

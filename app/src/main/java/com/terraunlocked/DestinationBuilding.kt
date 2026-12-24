@@ -35,7 +35,22 @@ internal object DestinationAreaPolicy {
     }
 }
 
+/** Steps of the Building Height Scale setting: AUTO follows the zoom, the rest are fixed shares of real height. */
+internal object BuildingHeightSetting {
+    const val AUTO = 0
+    const val MAX = 16
+    fun percent(step: Int) = 20 + step.coerceIn(1, MAX) * 5
+    fun fraction(step: Int): Double? = if (step == AUTO) null else percent(step) / 100.0
+    fun title(step: Int) = when (step) {
+        AUTO -> "AUTO"
+        MAX -> "100% / REAL HEIGHT"
+        else -> "${percent(step)}%"
+    }
+}
+
 internal object DestinationBuildingPolicy {
+    /** Share of real height at every zoom, or null for the zoom curve below. */
+    @Volatile var fixedHeight: Double? = null
     const val MIN_ZOOM = 14.0
     const val MID_ZOOM = 16.0
     const val NEAR_ZOOM = 18.0
@@ -140,7 +155,7 @@ internal object DestinationBuildingPolicy {
         }) / 2.0
     }
 
-    fun heightScale(zoom: Double): Double = when {
+    fun heightScale(zoom: Double): Double = fixedHeight ?: when {
         zoom <= MIN_ZOOM -> FAR_HEIGHT
         zoom < MID_ZOOM -> FAR_HEIGHT + (MID_HEIGHT - FAR_HEIGHT) * (zoom - MIN_ZOOM) / (MID_ZOOM - MIN_ZOOM)
         zoom < NEAR_ZOOM -> MID_HEIGHT + (NEAR_HEIGHT - MID_HEIGHT) * (zoom - MID_ZOOM) / (NEAR_ZOOM - MID_ZOOM)

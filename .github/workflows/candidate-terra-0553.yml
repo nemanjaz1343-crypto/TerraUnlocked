@@ -1,22 +1,22 @@
-name: TERRA 0.5.52 signed candidate (encrypted, never published)
+name: TERRA 0.5.53 signed candidate (encrypted, never published)
 on:
   push:
-    branches: [terra-candidate-0552]
+    branches: [terra-candidate-0553]
 concurrency:
-  group: terra-candidate-0552
+  group: terra-candidate-0553
   cancel-in-progress: false
 # Read only: this workflow cannot create a release, tag or commit.
 permissions:
   contents: read
 env:
-  PREVIOUS_TAG: v0.5.51
-  PREVIOUS_SHA256: 9e53147ed1da21639e8b52d683d1a00fbd6a3e242e90d6ff210869c59375880e
+  PREVIOUS_TAG: v0.5.52
+  PREVIOUS_SHA256: 5886c964c570ab12ada4ce6fd8b32d91014e161cc67c4bd064277de7b949b9bb
   SIGNER_SHA256: 60c7da973669479c95a19dfc583fffcd85c527a34ac5c0f8119b7e3f0280b3aa
 # Actions are pinned to commits because this workflow leads to the signing key.
 jobs:
   # Runs the project and its dependencies. Never receives a signing secret.
   build:
-    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0552'
+    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0553'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -46,7 +46,7 @@ jobs:
           gradle -PterraDistribution=github -PterraPrivateTest=false -PterraCloudDev=false :app:testDebugUnitTest :app:assembleRelease --stacktrace
           config=$(find app/build/generated -name BuildConfig.java -path '*release*' | head -1)
           test -n "$config"
-          for flag in PRIVATE_TEST CLOUD_DEVELOPMENT PLAY_DISTRIBUTION; do grep -F "$flag = false" "$config"; done
+          for flag in LOCAL_TEST PRIVATE_TEST CLOUD_DEVELOPMENT PLAY_DISTRIBUTION; do grep -F "$flag = false" "$config"; done
       - name: Record the unsigned APK checksum
         id: result
         run: |
@@ -57,7 +57,7 @@ jobs:
       # Publicly downloadable for up to a day. Android refuses to install an unsigned APK.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: terra-0552-unsigned
+          name: terra-0553-unsigned
           path: ${{ runner.temp }}/unsigned/unsigned.apk
           retention-days: 1
           if-no-files-found: error
@@ -65,7 +65,7 @@ jobs:
   # Fresh machine: no Gradle, no project code and no project dependency runs here.
   sign:
     needs: build
-    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0552'
+    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0553'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -81,7 +81,7 @@ jobs:
           java-version: '17'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: terra-0552-unsigned
+          name: terra-0553-unsigned
           path: ${{ runner.temp }}/unsigned
       - name: Verify the unsigned APK before the key is used
         env:
@@ -94,7 +94,7 @@ jobs:
           printf '%s  %s\n' "$UNSIGNED_SHA256" "$apk" | sha256sum -c
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/candidate.txt"
-          grep -F "package: name='com.terraunlocked' versionCode='181' versionName='0.5.52'" "$RUNNER_TEMP/candidate.txt"
+          grep -F "package: name='com.terraunlocked' versionCode='182' versionName='0.5.53'" "$RUNNER_TEMP/candidate.txt"
       # The only step in this workflow that sees the key.
       - name: Sign with the existing permanent Android key
         env:
@@ -124,16 +124,16 @@ jobs:
           [[ "$(cert "$previous")" == "$SIGNER_SHA256" ]]
           [[ "$(cert "$apk")" == "$SIGNER_SHA256" ]]
           "$tools/aapt" dump badging "$previous" > "$RUNNER_TEMP/previous.txt"
-          grep -F "package: name='com.terraunlocked' versionCode='180' versionName='0.5.51'" "$RUNNER_TEMP/previous.txt"
+          grep -F "package: name='com.terraunlocked' versionCode='181' versionName='0.5.52'" "$RUNNER_TEMP/previous.txt"
           out="$RUNNER_TEMP/encrypted"
           mkdir -p "$out"
           sha256sum "$apk" | awk '{print $1}' > "$out/apk.sha256"
-          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$out/terra-0552-candidate.apk.cms" .github/candidate-0552-recipient.pem
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$out/terra-0553-candidate.apk.cms" .github/candidate-0552-recipient.pem
           rm -f "$apk"
       # The repository is public, so its artifacts are too: the signed APK leaves encrypted.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: terra-0552-candidate-encrypted
+          name: terra-0553-candidate-encrypted
           path: ${{ runner.temp }}/encrypted/
           retention-days: 1
           if-no-files-found: error

@@ -2,7 +2,13 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
-## 0.5.52 (versionCode 181) - not released
+## 0.5.53 (versionCode 182) - 2026-12-25
+
+### Added
+- Building Height Scale in SETTINGS > DISPLAY: keep AUTO, or show every building at 25-100% of its real height.
+- Detailed towers for Dubai Marina (experimental, off by default): nine known towers with their own shapes, and a lighter version for distant views.
+
+## 0.5.52 (versionCode 181) - 2026-12-25
 
 Stabilization release: your data is safer. No visual changes apart from recovery and backup messages.
 
