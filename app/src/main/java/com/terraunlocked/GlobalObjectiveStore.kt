@@ -21,7 +21,22 @@ internal data class GlobalObjectiveCell(
  *
  * Public Overpass calls must run on a worker, never from MapView.draw().
  */
+internal object PinEvictionPolicy {
+    const val LIMIT=160
+    /** Oldest unprotected pins beyond the limit; protected ids never count. */
+    fun evict(ids:List<String>,protected:Set<String>,limit:Int=LIMIT):List<String> {
+        val open=ids.filter{it !in protected}
+        return open.take((open.size-limit).coerceAtLeast(0))
+    }
+}
+
 internal class GlobalObjectiveStore(context:Context) {
+    companion object {
+        private val repaired=java.util.concurrent.atomic.AtomicBoolean()
+        /** True exactly once per process. */
+        fun claimRepair()=repaired.compareAndSet(false,true)
+    }
+    private val app=context.applicationContext
     private val prefs=context.applicationContext.getSharedPreferences(
         "terra_global_objectives_v1",Context.MODE_PRIVATE)
     private val cells=LinkedHashMap<String,GlobalObjectiveCell>()
@@ -41,15 +56,15 @@ internal class GlobalObjectiveStore(context:Context) {
                     cells[key]=GlobalObjectiveCell(key,if(prefs.getInt("public_evidence_schema",0)==4 && (prefs.getInt("green_schema",0)==1 || key.startsWith("food_")))j.optLong("at") else 0L,items)
             }
             val pins=JSONArray(prefs.getString("pinned","[]"))
-            decode(pins).take(160).forEach{pinned[it.objective.id]=it}
+            decode(pins,Int.MAX_VALUE).forEach{pinned[it.objective.id]=it}
             prefs.edit().putInt("dining_schema",2).putInt("green_schema",1).putInt("public_evidence_schema",4).apply()
         }
     }
 
-    private fun decode(array:JSONArray?):List<GlobalObjectiveItem> {
+    private fun decode(array:JSONArray?,limit:Int=360):List<GlobalObjectiveItem> {
         if(array==null)return emptyList()
         val out=ArrayList<GlobalObjectiveItem>()
-        for(i in 0 until array.length().coerceAtMost(360)) {
+        for(i in 0 until array.length().coerceAtMost(limit)) {
             val j=array.optJSONObject(i)?:continue
             val id=j.optString("id")
             val cloud=id.startsWith("cloud_") && CloudCatalogCodec.idPattern.matches(id.removePrefix("cloud_"))
@@ -114,11 +129,44 @@ internal class GlobalObjectiveStore(context:Context) {
     @Synchronized fun savedForZoom(zoom:Double):List<ReconObjective> =
         pinned.values.filter{it.tier<=GlobalObjectivePolicy.visibleTier(zoom)}
             .map{it.objective}
-    @Synchronized fun importPinned(raw:String) {
-        val valid=decode(JSONArray(raw))
+    /** [keep] protects ids whose completion or plan is restored right after. */
+    @Synchronized fun importPinned(raw:String,keep:Set<String> = emptySet(),replace:Boolean=false) {
+        val valid=decode(JSONArray(raw),Int.MAX_VALUE)
+        // A rollback restores the previous list exactly; an import adds to it.
+        if(replace)pinned.clear()
         valid.forEach{pinned[it.objective.id]=it}
-        trim()
+        if(!replace)trim(keep)
         persistPins(durable=true)
+    }
+
+    /**
+     * Completed places evicted by older releases: restore only from cached map
+     * cells or from the check-in photo note. Returns the number restored.
+     */
+    @Synchronized fun restoreCompletedPins(notes:List<FieldNote>):Int {
+        val done=app.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE).all
+            .filter{it.key.startsWith("done_osm_") && it.value==true}
+            .map{it.key.removePrefix("done_")}
+        var restored=0
+        for(id in done) {
+            if(id in pinned)continue
+            val item=cells.values.asSequence().flatMap{it.items.asSequence()}
+                .firstOrNull{it.objective.id==id}
+                ?: ObjectivePhotoPolicy.restoredObjective(id,notes)?.let{GlobalObjectiveItem(it,3)}
+                ?: continue
+            pinned[id]=item
+            restored++
+        }
+        if(restored>0)persistPins()
+        return restored
+    }
+
+    private fun protectedIds():Set<String> {
+        val objectives=app.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
+        val result=pinned.keys.filterTo(HashSet()){objectives.getBoolean("done_"+it,false)}
+        objectives.getString("active",null)?.let{result.add(it)}
+        result.addAll(JourneyStore(app).ids())
+        return result
     }
 
     @Synchronized fun remember(objective:ReconObjective) {
@@ -133,12 +181,13 @@ internal class GlobalObjectiveStore(context:Context) {
         persistPins()
     }
 
-    private fun trim() {
+    private fun trim(keep:Set<String> = emptySet()) {
         for(food in listOf(false,true)) {
             val keys=cells.keys.filter{it.startsWith("food_")==food}
             keys.take((keys.size-32).coerceAtLeast(0)).forEach{cells.remove(it)}
         }
-        while(pinned.size>160)pinned.remove(pinned.keys.first())
+        if(pinned.size>PinEvictionPolicy.LIMIT)
+            PinEvictionPolicy.evict(pinned.keys.toList(),protectedIds()+keep).forEach{pinned.remove(it)}
     }
 
     /** Cached + pinned map facts only; no network, safe for the UI thread. */

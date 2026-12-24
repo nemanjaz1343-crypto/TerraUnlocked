@@ -24,6 +24,17 @@ internal object ObjectivePhotoPolicy {
         val near=same.filter{GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=100.0}
         return if(near.isNotEmpty())near else if(uniqueName && same.size==1)same else emptyList()
     }
+    /** Rebuilds a completed OSM place from its own check-in photo note. */
+    fun restoredObjective(id:String,notes:List<FieldNote>):ReconObjective? {
+        val parts=id.removePrefix("osm_").split("_")
+        if(!id.startsWith("osm_") || parts.size!=2 || parts[0] !in listOf("node","way","relation") ||
+            parts[1].toLongOrNull()==null)return null
+        val note=notes.firstOrNull{it.kind=="CHECKPOINT" && it.attachments.any{file->tagged(file,id)}}
+            ?: return null
+        if(note.title.isBlank())return null
+        return ReconObjective(id,note.title,"POI",note.latitude,note.longitude,note.body,
+            "https://www.openstreetmap.org/${parts[0]}/${parts[1]}")
+    }
     fun candidates(o:ReconObjective,notes:List<FieldNote>,uniqueName:Boolean):List<String> {
         val checkpoints=notes.filter{it.kind=="CHECKPOINT"}.sortedByDescending{it.time}
         val own=checkpoints.flatMap{it.attachments.asReversed()}.filter{tagged(it,o.id)}

@@ -17,7 +17,13 @@ class BetaUpgradeInstrumentedTest {
     private val mapped=ReconObjective("osm_node_9876543210","Beta Journey place","POI",
         25.0749,55.1460,"Beta data fixture","https://www.openstreetmap.org/node/9876543210")
     private val note=FieldNote(fix.latitude,fix.longitude,"Beta journal","POI","Upgrade fixture",
-        fix.timestamp,attachments=listOf("beta-upgrade-media.txt"))
+        fix.timestamp,attachments=listOf("beta-upgrade-media.txt"),
+        visits=listOf(1_799_000_100_000L,1_799_100_000_000L))
+    // More than one page of history, with manual strokes between verified fixes.
+    private val points=listOf(fix)+(1..5000).map {
+        DiscoveryPoint(25.07+it*.00001,55.14,it%10==0,fix.timestamp+it,8f,1.2f,90)
+    }
+    private val path=ManualSegment(25.07,55.14,25.0712345,55.1412345)
 
     private fun requireUpgradeRun() {
         org.junit.Assume.assumeTrue(arguments.getString("signedUpgrade")=="true")
@@ -27,7 +33,10 @@ class BetaUpgradeInstrumentedTest {
         requireUpgradeRun()
         assertEquals(arguments.getString("previousVersion"),context.packageManager.getPackageInfo(context.packageName,0).versionName)
         assertTrue(DiscoveryStore(context).load().isEmpty())
-        DiscoveryStore(context).add(fix)
+        DiscoveryStore(context).addAll(points)
+        PathStore(context).save(listOf(path))
+        val paths=context.getSharedPreferences("terra_manual_paths_v1",Context.MODE_PRIVATE)
+        assertTrue(paths.edit().putString("segments",paths.getString("segments","[]")).commit())
         FieldNotes(context).save(listOf(note))
         File(context.filesDir,note.attachments.single()).writeText("TERRA beta fixture")
         val objective=ObjectiveStore(context)
@@ -36,7 +45,8 @@ class BetaUpgradeInstrumentedTest {
         // Instrumentation exits immediately. Explicitly flush each fixture store
         // before a process restart so the upgrade checks data already on disk.
         assertTrue(context.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
-            .edit().putString("active",saved.id).commit())
+            .edit().putString("active",saved.id).putBoolean("done_"+mapped.id,true)
+            .putBoolean("done_almas",true).commit())
         GlobalObjectiveStore(context).remember(mapped)
         val pins=context.getSharedPreferences("terra_global_objectives_v1",Context.MODE_PRIVATE)
         val pinned=checkNotNull(pins.getString("pinned",null))
@@ -394,7 +404,10 @@ class BetaUpgradeInstrumentedTest {
     }
 
     private fun assertProfile() {
-        assertEquals(listOf(fix),DiscoveryStore(context).load())
+        assertEquals(points,DiscoveryStore(context).load())
+        assertEquals(listOf(path),PathStore(context).load())
+        assertTrue(ObjectiveStore(context).completed(mapped.id))
+        assertTrue(ObjectiveStore(context).completed("almas"))
         assertEquals(listOf(note),FieldNotes(context).load())
         assertEquals("TERRA beta fixture",File(context.filesDir,note.attachments.single()).readText())
         val store=ObjectiveStore(context)

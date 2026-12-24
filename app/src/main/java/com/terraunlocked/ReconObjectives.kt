@@ -42,7 +42,7 @@ object ReconObjectives {
         ReconObjective("cinemaakil","Cinema Akil","ART",25.1414,55.2264,"Independent cinema in Alserkal's cultural district.","https://artsandculture.google.com/story/ugWBALMS6kwZvg")
     )
 }
-class ObjectiveStore(context:Context) {
+class ObjectiveStore(private val context:Context) {
     private val prefs=context.getSharedPreferences("terra_objectives_v1",Context.MODE_PRIVATE)
     var enabled:Boolean
         get()=prefs.getBoolean("enabled",false)
@@ -89,30 +89,35 @@ class ObjectiveStore(context:Context) {
     fun customPlaces():List<ReconObjective> {
         val raw=prefs.getString("custom_places","[]")?:"[]"
         if(raw==lastCustomRaw)return lastCustomList
-        val places=runCatching {
-            val arr=org.json.JSONArray(raw)
-            (0 until arr.length()).map{i->
-                val j=arr.getJSONObject(i)
-                ReconObjective(j.getString("id"),j.getString("name"),"SAVED",
-                    j.getDouble("lat"),j.getDouble("lon"),
-                    j.optString("brief","Want to visit"),"")
-            }
-        }.getOrDefault(emptyList())
+        val places=JsonSalvage.decode(raw) {j->
+            ReconObjective(j.getString("id"),j.getString("name"),"SAVED",
+                j.getDouble("lat"),j.getDouble("lon"),
+                j.optString("brief","Want to visit"),"")
+        }.first
         lastCustomRaw=raw
         lastCustomList=places
         return places
+    }
+    /** Null when unreadable records could not be preserved before rewriting. */
+    private fun editablePlaces():org.json.JSONArray? {
+        val raw=prefs.getString("custom_places","[]")?:"[]"
+        val result=JsonSalvage.read(raw)
+        if(result.damaged && !DamagedData.keep(context,"places",raw))return null
+        val array=org.json.JSONArray()
+        result.objects.forEach{array.put(it)}
+        return array
     }
     fun addPlace(name:String,lat:Double,lon:Double,address:String):ReconObjective {
         require(GpsDisplayPolicy.validCoordinate(lat,lon)) {PublicExplorationPolicy.UNAVAILABLE}
         require(name.isNotBlank())
         val item=ReconObjective("saved_"+System.currentTimeMillis(),name,"SAVED",lat,lon,address,"")
-        val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
+        val arr=checkNotNull(editablePlaces()) {"Saved places could not be preserved"}
         arr.put(org.json.JSONObject().put("id",item.id).put("name",name).put("lat",item.latitude).put("lon",item.longitude).put("brief",address))
         prefs.edit().putString("custom_places",arr.toString()).apply()
         return item
     }
     fun enrich(pin:ReconObjective,place:ReconObjective,autoName:Boolean):ReconObjective? {
-        val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
+        val arr=editablePlaces() ?: return null
         for(i in 0 until arr.length()) {
             val item=arr.getJSONObject(i)
             if(item.optString("id")!=pin.id)continue
@@ -126,7 +131,7 @@ class ObjectiveStore(context:Context) {
     }
     fun moveCustom(id:String,lat:Double,lon:Double):Boolean {
         if(!GpsDisplayPolicy.validCoordinate(lat,lon))return false
-        val arr=org.json.JSONArray(prefs.getString("custom_places","[]"))
+        val arr=editablePlaces() ?: return false
         for(i in 0 until arr.length()){
             val item=arr.getJSONObject(i)
             if(item.optString("id")==id){
@@ -141,9 +146,7 @@ class ObjectiveStore(context:Context) {
     /** Only personal entries are physically deleted. */
     fun deleteCustom(id:String):Boolean {
         if(!id.startsWith("saved_"))return false
-        val source=runCatching{
-            org.json.JSONArray(prefs.getString("custom_places","[]"))
-        }.getOrNull() ?: return false
+        val source=editablePlaces() ?: return false
         val remaining=org.json.JSONArray()
         var found=false
         for(i in 0 until source.length()) {

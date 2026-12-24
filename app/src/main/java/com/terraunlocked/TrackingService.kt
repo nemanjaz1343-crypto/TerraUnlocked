@@ -513,17 +513,11 @@ class TrackingService:Service(),SensorEventListener {
             }
             if(now-lastVisitCheck>60000L && loc.accuracy<=30f) {
                 lastVisitCheck=now
-                val entries=fieldNotes.load()
-                var changed=false
-                val updated=entries.map { note ->
+                fieldNotes.recordVisit(now) {note->
                     val d=FloatArray(1)
                     Location.distanceBetween(loc.latitude,loc.longitude,note.latitude,note.longitude,d)
-                    val lastVisit=note.visits.lastOrNull() ?: 0L
-                    if(d[0]<=35f && now-lastVisit>21600000L) {
-                        changed=true;note.copy(visits=note.visits+now)
-                    } else note
+                    d[0]<=35f
                 }
-                if(changed)fieldNotes.save(updated)
             }
             // Reject a very fast positional jump when Android itself reports
             // walking speed. We do not use this jump to anchor the next sample.
@@ -683,7 +677,12 @@ class TrackingService:Service(),SensorEventListener {
             PathStore(this).save(emptyList())
             gpsHistory.clear()
             diagnostics.clear()
-            sendBroadcast(Intent(ACTION_RESET_COMPLETE).setPackage(packageName))
+            // Announce completion only once the erased history is durable.
+            if(runCatching{store.flushPending()}.isSuccess) {
+                store.purgeDamagedCopies()
+                sendBroadcast(Intent(ACTION_RESET_COMPLETE).setPackage(packageName))
+            } else sendBroadcast(Intent(ACTION_STATE).setPackage(packageName)
+                .putExtra("running",false).putExtra("reason","RESET_NOT_SAVED"))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY

@@ -50,6 +50,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 
 class MainActivity : Activity(), SensorEventListener {
+    private companion object {const val REQUEST_RECOVERY_FILE=95}
     private val markerArt by lazy { ObjectiveMarkerArt(this) }
     private val olive:Int get()=ExpeditionThemes.current.screen
     private val sand:Int get()=ExpeditionThemes.current.light
@@ -1098,6 +1099,8 @@ class MainActivity : Activity(), SensorEventListener {
                 expeditionBottom?.trackingActive=active
                 expeditionBottom?.gpsSearching=active && fogOverlay.currentPosition==null
                 if(!active)status.text="TRACK STOPPED / TAP TRACK TO RESTART"
+                if(intent.getStringExtra("reason")=="RESET_NOT_SAVED")
+                    status.text="RESET NOT SAVED / FREE STORAGE AND TRY AGAIN"
                 return
             }
             if(intent.action==TrackingService.ACTION_MODE) {
@@ -1444,6 +1447,142 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private var simulationOrigin: GeoPoint? = null
 
+    // Recovery screen: no store is loaded and no lateinit view exists here.
+    private var recoveryMode=false
+    private var recoveryState:Bundle?=null
+    private var recoveryDialog:android.app.AlertDialog?=null
+    private val recoveryListener:()->Unit={onRecoveryFinished()}
+
+    private fun prepareRecoveryScreen(savedInstanceState:Bundle?) {
+        recoveryMode=true
+        recoveryState=savedInstanceState
+        interfaceTransparency=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+            .getInt("interface_transparency",0).coerceIn(0,75)
+        window.statusBarColor=ExpeditionThemes.current.dark
+        window.navigationBarColor=ExpeditionThemes.current.dark
+    }
+
+    /** The history file exists but cannot be read. Never continue as if it were empty. */
+    private fun showHistoryUnavailable(savedInstanceState:Bundle?) {
+        prepareRecoveryScreen(savedInstanceState)
+        showRecoveryDialog(terraDialog().setTitle("DISCOVERY HISTORY UNAVAILABLE")
+            .setMessage("TERRA cannot read your discovery history. Nothing was deleted. "+
+                "Free some storage and try again. Do not clear application data.")
+            .setPositiveButton("RETRY"){_,_->recreate()}
+            .setNegativeButton("CLOSE"){_,_->finish()}.create())
+    }
+
+    private fun enterRecovery(savedInstanceState:Bundle?) {
+        prepareRecoveryScreen(savedInstanceState)
+        RestoreRecovery.attach(recoveryListener)
+        // Do not repeat a failed rollback just because the screen rotated.
+        if(!RestoreRecovery.running && RestoreRecovery.failure!=null &&
+            TerraArchive.restorePending(this))showRecoveryFailed()
+        else startRecovery()
+    }
+
+    private fun showRecoveryDialog(dialog:android.app.AlertDialog) {
+        recoveryDialog?.dismiss()
+        recoveryDialog=dialog
+        dialog.setCancelable(false)
+        dialog.show()
+    }
+
+    private fun startRecovery() {
+        showRecoveryDialog(terraDialog().setTitle("RECOVERING TERRA DATA")
+            .setMessage("TERRA is restoring your data after an unfinished backup restore. "+
+                "Do not close the app.").create())
+        RestoreRecovery.start(applicationContext)
+    }
+
+    private fun onRecoveryFinished() {
+        if(isFinishing || isDestroyed)return
+        recoveryDialog?.dismiss()
+        recoveryDialog=null
+        if(TerraArchive.restorePending(this))showRecoveryFailed() else recreate()
+    }
+
+    private fun showRecoveryFailed() {
+        val builder=terraDialog().setTitle("DATA RECOVERY FAILED")
+            .setMessage("Your previous data could not be restored. "+
+                (RestoreRecovery.failure?.message?.let{"$it. "} ?: "")+
+                "Nothing was deleted. Do not clear application data.")
+            .setPositiveButton("RETRY"){_,_->startRecovery()}
+            .setNegativeButton("CONTINUE WITH CURRENT DATA"){_,_->confirmAbandonRecovery()}
+        if(TerraArchive(this).hasRecoveryFile())
+            builder.setNeutralButton("SAVE RECOVERY FILE"){_,_->
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type="application/zip"
+                        putExtra(Intent.EXTRA_TITLE,"terra-recovery.zip")
+                    },REQUEST_RECOVERY_FILE)
+                }.onFailure {showRecoveryFailed()}
+            }
+        showRecoveryDialog(builder.create())
+    }
+
+    private fun confirmAbandonRecovery() {
+        showRecoveryDialog(terraDialog().setTitle("CONTINUE WITH CURRENT DATA?")
+            .setMessage("Your current data may be only partly restored. The recovery file "+
+                "and saved originals are kept on this device.")
+            .setPositiveButton("CONTINUE"){_,_->
+                runCatching{TerraArchive(this).abandonRecovery()}
+                    .onSuccess{RestoreRecovery.clearFailure();recreate()}
+                    .onFailure{showRecoveryFailed()}
+            }
+            .setNegativeButton("BACK"){_,_->showRecoveryFailed()}.create())
+    }
+
+    private fun saveRecoveryFile(uri:Uri?) {
+        fun back() {
+            if(recoveryMode && !RestoreRecovery.running && TerraArchive.restorePending(this))
+                showRecoveryFailed()
+        }
+        if(uri==null) {back();return}
+        Thread {
+            val saved=runCatching {
+                contentResolver.openOutputStream(uri)?.use{TerraArchive(this).copyRecoveryFile(it)}
+                    ?:error("Cannot write file")
+            }
+            runOnUiThread {
+                if(isFinishing || isDestroyed)return@runOnUiThread
+                android.widget.Toast.makeText(this,
+                    if(saved.isSuccess)"Recovery file saved" else "Recovery file could not be saved",
+                    android.widget.Toast.LENGTH_LONG).show()
+                back()
+            }
+        }.start()
+    }
+
+    private fun reportExport(result:Result<TerraArchive.BackupPreview>) {
+        result.onSuccess {summary->
+            val missing=summary.missing.size
+            status.text="BACKUP / EXPORTED AND VERIFIED"+
+                if(missing>0)" / $missing MEDIA MISSING" else ""
+            if(missing>0)terraDialog().setTitle("BACKUP VERIFIED — MEDIA MISSING")
+                .setMessage("The backup was verified, but $missing media files referenced by "+
+                    "your journal were not found on this device and are not included.")
+                .setPositiveButton("OK",null).show()
+        }.onFailure {
+            status.text="BACKUP / NOT VERIFIED — DO NOT RELY ON THIS FILE"
+            terraDialog().setTitle("BACKUP NOT VERIFIED")
+                .setMessage("Do not rely on this file. "+(it.message?:""))
+                .setPositiveButton("OK",null).show()
+        }
+    }
+
+    /** Once per process: bring back completed places that older releases evicted. */
+    private fun repairCompletedPins() {
+        if(!GlobalObjectiveStore.claimRepair())return
+        globalObjectiveWorker.execute {
+            val restored=runCatching {
+                globalObjectiveStore.restoreCompletedPins(FieldNotes(applicationContext).load())
+            }.getOrDefault(0)
+            if(restored>0)runOnUiThread{if(!isFinishing && !isDestroyed)refresh()}
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         offline=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE).getBoolean("offline",false)
@@ -1453,28 +1592,19 @@ class MainActivity : Activity(), SensorEventListener {
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
         MapMarkerPolicy.iconScale=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getInt("icon_scale",100)
         discoveryProfile=DiscoveryPreferences.load(this)
-        // Avoid main-thread wait on a previous Activity's active import.
-        if(TerraArchive.importInProgress) {
-            android.widget.Toast.makeText(this,
-                "TERRA is restoring a backup. Reopen after it completes.",
-                android.widget.Toast.LENGTH_LONG).show()
-            finish()
+        // An interrupted restore is rolled back BEFORE any store is loaded, off
+        // the main thread. A previous Activity's active import is waited out too.
+        if(TerraArchive.importInProgress || TerraArchive.restorePending(this)) {
+            enterRecovery(savedInstanceState)
             return
         }
-        // Recover a failed/interrupted ZIP restore BEFORE loading any stores.
-        // If rollback is impossible, fail closed rather than loading a mixed
-        // half-restored user profile and allowing it to be overwritten.
-        try {
-            TerraArchive(this).recoverInterruptedRestore()
-        } catch(error:Exception) {
-            android.util.Log.e("TERRA","Pending backup recovery failed",error)
-            android.widget.Toast.makeText(this,
-                "Backup recovery failed. Your recovery ZIP is preserved. "+
-                "Do not clear app data; contact support.",
-                android.widget.Toast.LENGTH_LONG).show()
-            finish()
+        try {DiscoveryStore(this).load()}
+        catch(error:Exception) {
+            android.util.Log.e("TERRA","Discovery history unavailable",error)
+            showHistoryUnavailable(savedInstanceState)
             return
         }
+        Thread{runCatching{TerraArchive(applicationContext).cleanStaging()}}.start()
         attachmentNoteTime=savedInstanceState?.getLong("attachment_note_time")?.takeIf{it!=0L}
         objectiveMediaTarget=savedInstanceState?.getString("objective_media_target")
         objectivePhotoTargetId=savedInstanceState?.getString("objective_photo_target")
@@ -1530,6 +1660,7 @@ class MainActivity : Activity(), SensorEventListener {
         pathStore = PathStore(this)
         segments.addAll(pathStore.load())
         records.addAll(store.load())
+        repairCompletedPins()
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(olive); fitsSystemWindows = true }
         window.statusBarColor=ExpeditionThemes.current.dark
         window.navigationBarColor=ExpeditionThemes.current.dark
@@ -7190,6 +7321,11 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
+        if(recoveryMode) {
+            // Pending captures wait, untouched, until the data is recovered.
+            recoveryState?.let{outState.putAll(it)}
+            return
+        }
         attachmentPoint?.let {
             outState.putDouble("field_photo_lat",it.latitude)
             outState.putDouble("field_photo_lon",it.longitude)
@@ -7216,6 +7352,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==REQUEST_RECOVERY_FILE) {
+            saveRecoveryFile(if(resultCode==RESULT_OK)data?.data else null)
+            return
+        }
+        if(recoveryMode)return
 
         if(requestCode==94) {
             val uri=data?.data
@@ -7290,6 +7431,8 @@ class MainActivity : Activity(), SensorEventListener {
                         // captured, successfully saved photo for EACH stop.
                         fieldNotes.save(notes)
                         objectiveStore.complete(id)
+                        // A completed place stays on the map and in backups.
+                        runCatching{globalObjectiveStore.remember(objective)}
                         if(wasCompleted) {
                             status.text=terms.single+" / PHOTO UPDATED / COMPLETION KEPT"
                         } else if(journeyStore.enabled && id in journeyStore.ids()) {
@@ -7363,14 +7506,19 @@ class MainActivity : Activity(), SensorEventListener {
                     status.text="BACKUP / EXPORTING IN BACKGROUND"
                     Thread {
                         val result=runCatching {
-                            contentResolver.openOutputStream(uri)?.use{
-                                TerraArchive(this).exportTo(it)
+                            val archive=TerraArchive(this)
+                            val written=contentResolver.openOutputStream(uri)?.use{
+                                archive.exportTo(it)
                             }?:error("Cannot write backup")
+                            // Read the finished file back: every byte, CRC and count.
+                            val stored=contentResolver.openInputStream(uri)?.use{
+                                archive.preview(it)
+                            }?:error("Cannot reopen backup")
+                            check(stored.sameContents(written)) {"Backup contents do not match"}
+                            written
                         }
                         runOnUiThread {
-                            if(!isFinishing && !isDestroyed)status.text=
-                                if(result.isSuccess)"BACKUP / EXPORTED"
-                                else "BACKUP / EXPORT FAILED"
+                            if(!isFinishing && !isDestroyed)reportExport(result)
                         }
                     }.start()
                 } else {
@@ -7441,29 +7589,21 @@ class MainActivity : Activity(), SensorEventListener {
                                                             "Backup restored — reloading map",
                                                             android.widget.Toast.LENGTH_SHORT).show()
                                                         recreate()
+                                                    } else if(TerraArchive.restorePending(this)) {
+                                                        // Same recovery screen as after a restart.
+                                                        android.widget.Toast.makeText(this,
+                                                            "Restore failed — recovering your previous data",
+                                                            android.widget.Toast.LENGTH_LONG).show()
+                                                        recreate()
                                                     } else {
-                                                        val rollbackPending=getSharedPreferences(
-                                                            "terra_restore_transaction_v1",Context.MODE_PRIVATE)
-                                                            .getBoolean("in_progress",false)
-                                                        status.text=if(rollbackPending)
-                                                            "BACKUP / RECOVERY REQUIRED"
-                                                            else "BACKUP / ORIGINAL DATA RESTORED"
+                                                        status.text="BACKUP / ORIGINAL DATA RESTORED"
                                                         terraDialog()
-                                                            .setTitle(if(rollbackPending)
-                                                                "RESTORE INCOMPLETE — CLOSE TERRA"
-                                                                else "RESTORE FAILED — ORIGINAL DATA PRESERVED")
-                                                            .setMessage(if(rollbackPending)
-                                                                "Rollback is still pending. Close TERRA "+
-                                                                "to prevent editing a partially restored "+
-                                                                "profile. Reopen to retry recovery. "+
-                                                                "Do not clear application data."
-                                                                else "The archive could not be imported. "+
+                                                            .setTitle("RESTORE FAILED — ORIGINAL DATA PRESERVED")
+                                                            .setMessage("The archive could not be imported. "+
+                                                                (restored.exceptionOrNull()?.message
+                                                                    ?.let{"$it. "} ?: "")+
                                                                 "Your previous profile was restored.")
-                                                            .setCancelable(!rollbackPending)
-                                                            .setPositiveButton(if(rollbackPending)
-                                                                "CLOSE TERRA" else "OK"){_,_->
-                                                                if(rollbackPending)finishAffinity()
-                                                            }.show()
+                                                            .setPositiveButton("OK",null).show()
                                                     }
                                                 }
                                             }.start()
@@ -7808,6 +7948,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, permissions, grants)
+        if(recoveryMode)return
         if (code == 10) {
             if(grants.isNotEmpty() && grants[0]==PackageManager.PERMISSION_GRANTED)
                 startTracking()
@@ -7926,6 +8067,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if(recoveryMode) {super.onBackPressed();return}
         if(measure)toggleRuler(false)
         else if(hologramCard!=null)closeHologramCard(false)
         else if(mapControlsHidden) {
@@ -7936,6 +8078,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onPause() {
         mapResumed=false
+        if(recoveryMode) {super.onPause();return}
         cancelLocate()
         saveMapPitch()
         northAnimation?.cancel()
@@ -7965,6 +8108,13 @@ class MainActivity : Activity(), SensorEventListener {
         if(receiverRegistered) {unregisterReceiver(trackingReceiver);receiverRegistered=false}
     }
     override fun onDestroy() {
+        if(recoveryMode) {
+            RestoreRecovery.detach(recoveryListener)
+            recoveryDialog?.dismiss()
+            recoveryDialog=null
+            super.onDestroy()
+            return
+        }
         stationPopup?.dismiss()
         snapPhotoFixToken?.cancel();snapPhotoFixToken=null
         restoreProgressDialog?.dismiss()
