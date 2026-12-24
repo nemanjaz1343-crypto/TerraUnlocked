@@ -52,7 +52,7 @@ android {
             isMinifyEnabled = false
             if (isLocalTest) {
                 applicationIdSuffix = ".marina"
-                manifestPlaceholders["terraAppLabel"] = "TERRA Marina"
+                manifestPlaceholders["terraAppLabel"] = "TERRA Test"
                 signingConfig = signingConfigs.getByName("debug")
             }        }
     }
@@ -65,8 +65,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PRIVATE_TEST", isPrivateTest.toString())
         buildConfigField("boolean", "LOCAL_TEST", isLocalTest.toString())
-        versionCode = 182
-        versionName = "0.5.53"
+        versionCode = 183
+        versionName = "0.5.54"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

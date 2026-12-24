@@ -17,7 +17,9 @@ internal class FreeRotationMapView(context:Context,
     private val canRotate:()->Boolean,
     private val canTilt:()->Boolean,
     private val onRotate:()->Unit,
-    private val onTilt:(Float)->Unit):MapView(context) {
+    private val onTilt:(Float)->Unit,
+    private val onTouch:()->Unit={},
+    private val onMove:()->Unit={}):MapView(context) {
     private val pitchMatrix = Matrix()
     private val inversePitch = Matrix()
     private var pitch = 0.0
@@ -38,6 +40,7 @@ internal class FreeRotationMapView(context:Context,
     private var swallowUntilUp=false
     private var screenDownTime=-1L
     private val screenDown=PointF()
+    private var moved=false
     private val slop=9f*resources.displayMetrics.density
 
     private fun reset() {
@@ -54,6 +57,12 @@ internal class FreeRotationMapView(context:Context,
             reset()
             screenDownTime=event.downTime
             screenDown.set(event.x,event.y)
+            moved=false
+            onTouch()
+        } else if(!moved && (action==MotionEvent.ACTION_POINTER_DOWN || action==MotionEvent.ACTION_MOVE &&
+                hypot(event.x-screenDown.x,event.y-screenDown.y)>slop)) {
+            moved=true
+            onMove()
         }
         if(swallowUntilUp) {
             if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL)reset()

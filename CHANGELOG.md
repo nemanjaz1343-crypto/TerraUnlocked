@@ -2,6 +2,19 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.54 (versionCode 183) - 2026-12-25
+
+### Added
+- Tapping a place from afar moves the camera in and opens its card. Closing the card returns to the previous position, zoom, rotation and tilt. Moving the map by hand keeps the view where you left it.
+
+### Changed
+- New map look for the Vice City theme: neutral buildings, deeper sea with a turquoise coast, warm sand, natural greens, calmer roads with a clearer hierarchy, and quiet accents for shops, food, nightlife and culture that follow the local time of day. The accents are drawn from map data and do not show real crowds. Expedition and the Marina Blue, Velvet Violet and Afterglow night styles keep their colors.
+- Buildings are drawn at their mapped height at every zoom.
+- Map Layers: Beach Access is now called Beaches. Beach data and place cards are unchanged.
+
+### Removed
+- Detailed towers for Dubai Marina, Building Height Scale and the Beach Access drawing in SETTINGS > DISPLAY.
+
 ## 0.5.53 (versionCode 182) - 2026-12-25
 
 ### Added

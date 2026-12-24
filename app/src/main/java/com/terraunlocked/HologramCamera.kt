@@ -27,6 +27,9 @@ internal class HologramCamera(
     private val cameraLatitude = atan(sinh(-2.0 * PI * cameraMercator))
     private val pixelsPerMetre = worldPixels / (2.0 * PI * 6_378_137.0 * cos(cameraLatitude))
 
+    /** Metres between the camera and the ground. */
+    val altitude get() = focal * cosPitch / pixelsPerMetre
+
     private fun mercator(lat: Double): Double {
         val sine = sin(Math.toRadians(lat.coerceIn(-85.05112878, 85.05112878)))
         return -ln((1.0 + sine) / (1.0 - sine)) / (4.0 * PI)

@@ -51,12 +51,6 @@ class DestinationBuildingPolicyTest {
         val unmatched=DestinationBuildingPolicy.visualAnchor(ring,55.146,25.087)
         assertEquals(55.146,unmatched.longitude(),1e-8)
     }
-    @Test fun roofFollowsTheSameHeightCurveAsTheBuilding() {
-        assertEquals(0.20, DestinationBuildingPolicy.heightScale(14.0), 1e-9)
-        assertEquals(0.34, DestinationBuildingPolicy.heightScale(15.0), 1e-9)
-        assertEquals(0.64, DestinationBuildingPolicy.heightScale(20.0), 1e-9)
-    }
-
     private fun building(id: Long, ring: List<Point>, height: Int) =
         Feature.fromGeometry(Polygon.fromLngLats(listOf(ring)), null, id.toString()).apply {
             addNumberProperty("render_height", height)

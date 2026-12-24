@@ -204,6 +204,9 @@ class BetaUpgradeInstrumentedTest {
                 assertFalse(texts.any {it.contains("More details",true) || it.contains("Close",true)})
                 assertTrue(map.zoomLevelDouble>16.5)
                 invoke("showObjective",place)
+                assertNotNull("Collapsing the card keeps the way back",field("cameraBeforeCard").get(activity))
+                assertTrue(map.zoomLevelDouble>16.5)
+                type.getDeclaredMethod("dismissMapSelection").apply {isAccessible=true}.invoke(activity)
                 assertNull(field("cameraBeforeCard").get(activity))
             }
             android.os.SystemClock.sleep(900)
@@ -228,7 +231,7 @@ class BetaUpgradeInstrumentedTest {
                     .apply {isAccessible=true}.invoke(activity,hotel)
                 assertEquals(true,selected)
                 assertTrue("First tap opens compact card",field("compactHologram").getBoolean(activity))
-                assertNull("First tap must not zoom",field("cameraBeforeCard").get(activity))
+                assertNotNull("First tap moves the camera in",field("cameraBeforeCard").get(activity))
                 assertEquals(true,type.getDeclaredMethod("selectTappedObjective",ReconObjective::class.java)
                     .apply {isAccessible=true}.invoke(activity,hotel))
                 assertFalse("Second tap opens full details",field("compactHologram").getBoolean(activity))

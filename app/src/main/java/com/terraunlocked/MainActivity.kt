@@ -60,8 +60,6 @@ class MainActivity : Activity(), SensorEventListener {
     private var mapSourceIndex = 0
     private var basemapLabels = BasemapLabels.ALL
     private var buildingTransparency = 0
-    private var buildingHeightStep = BuildingHeightSetting.AUTO
-    private var detailedTowers = BuildConfig.LOCAL_TEST
     private var interfaceTransparency = 0
     private val mapChrome = mutableListOf<View>()
     private var mapControlsHidden = false
@@ -153,20 +151,79 @@ class MainActivity : Activity(), SensorEventListener {
     private data class CardCamera(val center:GeoPoint,val zoom:Double,val angle:Float,
         val tilted:Boolean,val pitch:Double,val following:Boolean)
     private var cameraBeforeCard:CardCamera?=null
+    /** The pose a running return flight leads to; a new selection keeps it as the place to return to. */
+    private var cameraReturn:CardCamera?=null
+    private var cameraFlight:android.animation.ValueAnimator?=null
+
+    /** Moves center, zoom, rotation and tilt together. A null angle or pitch stays as it is. */
+    private fun flyCamera(center:GeoPoint,zoom:Double,angle:Float?=null,pitch:Double?=null,done:()->Unit={}) {
+        cameraFlight?.cancel()
+        northAnimation?.cancel()
+        map.controller.stopAnimation(false)
+        val from=map.mapCenter
+        val fromLat=from.latitude
+        val fromLon=from.longitude
+        val fromY=CameraJumpPolicy.mercator(fromLat)
+        val toY=CameraJumpPolicy.mercator(center.latitude)
+        val fromZoom=map.zoomLevelDouble
+        val change=zoom-fromZoom
+        val fromAngle=map.mapOrientation
+        val turn=angle?.let {MapHeadingPolicy.shortestTurn(fromAngle,it)} ?: 0f
+        val fromPitch=if(tiltedMap)freePitch else 0.0
+        var cancelled=false
+        cameraFlight=android.animation.ValueAnimator.ofFloat(0f,1f).apply {
+            duration=CameraJumpPolicy.duration(change)
+            interpolator=android.view.animation.PathInterpolator(.35f,0f,.2f,1f)
+            addUpdateListener {
+                val t=(it.animatedValue as Float).toDouble()
+                val share=CameraJumpPolicy.travel(t,change)
+                if(change!=0.0)map.controller.setZoom(fromZoom+change*t)
+                if(turn!=0f)applyMapAngle(fromAngle+turn*t.toFloat())
+                if(pitch!=null && pitch!=fromPitch) {
+                    val tilt=fromPitch+(pitch-fromPitch)*t
+                    tiltedMap=tilt>0.0
+                    if(tiltedMap)freePitch=tilt
+                    applyPitch(tilt)
+                }
+                map.controller.setCenter(if(t>=1.0)center else GeoPoint(
+                    CameraJumpPolicy.latitude(fromY+(toY-fromY)*share),
+                    CameraJumpPolicy.longitude(fromLon,center.longitude,share)))
+            }
+            addListener(object:android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation:android.animation.Animator) {cancelled=true}
+                override fun onAnimationEnd(animation:android.animation.Animator) {
+                    if(cancelled)return
+                    cameraFlight=null
+                    done()
+                }
+            })
+            start()
+        }
+    }
+
+    /** The user or another command took over the camera: do not pull it back later. */
+    private fun releaseCamera() {
+        cameraFlight?.cancel()
+        cameraFlight=null
+        cameraBeforeCard=null
+        cameraReturn=null
+    }
 
     private fun restoreCardCamera(restore:Boolean=true) {
         val previous=cameraBeforeCard ?: return
         cameraBeforeCard=null
         if(!restore || !::map.isInitialized)return
-        northAnimation?.cancel()
-        map.controller.stopAnimation(false)
-        tiltedMap=previous.tilted
-        freePitch=previous.pitch
-        applyPitch(if(tiltedMap)freePitch else 0.0)
-        applyMapAngle(previous.angle)
-        followUser=previous.following
-        if(::followButton.isInitialized)followButton.text=if(followUser)"LOCATE ●" else "LOCATE ○"
-        map.controller.animateTo(previous.center,previous.zoom,420L)
+        cameraReturn=previous
+        flyCamera(previous.center,previous.zoom,
+            previous.angle.takeUnless {mapRotationMode==MapRotationMode.COMPASS},
+            if(previous.tilted)previous.pitch else 0.0) {
+            cameraReturn=null
+            tiltedMap=previous.tilted
+            freePitch=previous.pitch
+            applyPitch(if(tiltedMap)freePitch else 0.0)
+            followUser=previous.following
+            if(::followButton.isInitialized)followButton.text=if(followUser)"LOCATE ●" else "LOCATE ○"
+        }
     }
 
     private fun updateMiniCompass() {
@@ -230,12 +287,13 @@ class MainActivity : Activity(), SensorEventListener {
         if(hasPreview)clearMapPreview()
         if(hasSelection) {
             // Deselect immediately, but preserve the existing navigation route.
-            closeHologramCard(false,restoreCamera=false)
-            restoreCardCamera(false)
+            closeHologramCard(false)
             vectorBasemap?.selectDestination(null)
             buildingHologram?.clearSelection()
             map.invalidate()
         }
+        // A tap that paused the way back, without choosing anything new, lets it finish.
+        cameraReturn?.takeIf {cameraFlight?.isRunning!=true}?.let {cameraBeforeCard=it;restoreCardCamera()}
         return hasSelection || popup!=null || hasPreview
     }
 
@@ -402,6 +460,7 @@ class MainActivity : Activity(), SensorEventListener {
             .filter{GpsDisplayPolicy.validCoordinate(it.lat,it.lon)}
             .distinctBy{it.title.lowercase().filter{c->c.isLetterOrDigit()}+"_"+it.start/3600000L+"_"+EventPolicy.geoHash(it.lat,it.lon)}
         buildingHologram?.invalidate()
+        vectorBasemap?.setLivingEvents(eventPlaces)
         refresh()
     }
     private fun refreshEvents() {
@@ -490,6 +549,7 @@ class MainActivity : Activity(), SensorEventListener {
             showEventDetails(items,anchor=point)
         }
         selectedEventGroup=point to items
+        focusMapOn(point)
     }
 
     private fun showEventDetails(items:List<TerraEvent>,index:Int=0,anchor:GeoPoint?=null) {
@@ -755,7 +815,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }
         refresh()
-        if(category=="FOOTPATHS" || category=="BEACH_ACCESS")updateVectorBasemap()
+        if(category=="FOOTPATHS")updateVectorBasemap()
         if(category=="GRID")tacticalGrid?.visibility=if(show)View.VISIBLE else View.GONE
         if(category=="METRO" && show && metroStations.isEmpty() && !offline)refreshMetro()
         if(category.startsWith("EVENT_") && show)scheduleEventRefresh(0L)
@@ -804,7 +864,7 @@ class MainActivity : Activity(), SensorEventListener {
                 "EVENT_OTHER" to "OTHER EVENTS"),
             "ORIENTATION" to listOf(
                 "METRO" to "Ⓜ  METRO",
-                "BEACH_ACCESS" to "BEACH ACCESS"),
+                "BEACH_ACCESS" to "BEACHES"),
             "TRAILS" to listOf(
                 "FOOTPATHS" to "Dotted paths", "ESTIMATES" to "⌁  PATH ESTIMATES"),
             "PERSONAL" to listOf(
@@ -1750,7 +1810,9 @@ class MainActivity : Activity(), SensorEventListener {
                 tiltedMap=next>0.0
                 if(tiltedMap)freePitch=next
                 applyPitch(next)
-            }).apply {
+            },
+            onTouch={cameraFlight?.cancel();cameraFlight=null},
+            onMove={if(mode=="VIEW")releaseCamera()}).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setUseDataConnection(!offline)
             
@@ -2682,8 +2744,7 @@ class MainActivity : Activity(), SensorEventListener {
         val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         interfaceTransparency=displayPrefs.getInt("interface_transparency",0).coerceIn(0,75)
         buildingTransparency=displayPrefs.getInt("building_transparency",0).coerceIn(0,100)
-        buildingHeightStep=displayPrefs.getInt("building_height_step",BuildingHeightSetting.AUTO).coerceIn(BuildingHeightSetting.AUTO,BuildingHeightSetting.MAX)
-        detailedTowers=displayPrefs.getBoolean("detailed_towers",BuildConfig.LOCAL_TEST)
+        displayPrefs.edit().remove("building_height_step").remove("detailed_towers").apply()
         tiltedMap=displayPrefs.getBoolean("tilted_map",true)
         freePitch=displayPrefs.getFloat("last_pitch",48f).toDouble()
             .coerceIn(1.0,FreeCameraGesture.MAX_PITCH)
@@ -2990,6 +3051,16 @@ class MainActivity : Activity(), SensorEventListener {
                 textSize=10f
                 contentDescription="Toggle overhead and tilted map"
                 setOnClickListener {toggleMapPitch()}
+                // Only in the local comparison build, never in a public one.
+                if(BuildConfig.LOCAL_TEST)setOnLongClickListener {
+                    val order=listOf(null)+LivingWorldVariant.entries
+                    val next=order[(order.indexOf(livingWorld())+1)%order.size]
+                    getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                        .edit().putString(LivingWorldVariant.PREFERENCE,next?.name.orEmpty()).apply()
+                    updateVectorBasemap()
+                    status.text="LIVING WORLD / "+(next?.title ?: "CURRENT LOOK")
+                    true
+                }
             }.also {addView(it,LinearLayout.LayoutParams(dp(32),dp(31)).apply {leftMargin=dp(5)})}
         }
         styleCameraButtons()
@@ -3617,6 +3688,7 @@ class MainActivity : Activity(), SensorEventListener {
         val building=if(target==null)vectorBasemap?.pickedBuilding(anchor) else null
         val destinationPoint=target?.let{GeoPoint(it.latitude,it.longitude)} ?: building?.first ?: vectorBasemap?.groundAt(anchor) ?: where
         if(hologramCard!=null || hologramSelection!=null)closeHologramCard(false,restoreCamera=false)
+        releaseCamera()
         if(previewLocation!=null)clearMapPreview()
         val ring=RadialMenuView(this,anchor,{radialMenu?.dismiss()}) { choice ->
             radialMenu?.dismiss()
@@ -3890,6 +3962,7 @@ class MainActivity : Activity(), SensorEventListener {
         globalObjectiveStore.remember(o)
         // The MISSIONS list only flies to the target. Its icon opens the detail actions.
         clearMapPreview()
+        releaseCamera()
         followUser=false
         if(extent && map.zoomLevelDouble<17.0)map.controller.setZoom(17.0)
         map.controller.animateTo(GeoPoint(o.latitude,o.longitude))
@@ -3928,6 +4001,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(place.objective!=null && !PublicExplorationPolicy.allowed(place.objective)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         val objective=place.objective ?: return showFoundLocation(place.title,place.lat,place.lon)
         clearMapPreview()
+        releaseCamera()
         followUser=false
         followButton.text="LOCATE ○"
         if(map.zoomLevelDouble<17.9)map.controller.setZoom(17.9)
@@ -4770,23 +4844,33 @@ class MainActivity : Activity(), SensorEventListener {
     private fun hologramCardWidth():Int = minOf(dp(280),(map.width*.84f).toInt(),map.width-dp(16))
         .coerceAtLeast(1)
 
-    private fun focusMapOn(point:GeoPoint) {
-        if(cameraBeforeCard==null) {
+    private fun focusMapOn(point:GeoPoint,building:ReconObjective?=null) {
+        if(map.width==0 || map.height==0)return
+        cameraFlight?.cancel()
+        cameraFlight=null
+        val zoom=map.zoomLevelDouble
+        val limit=if(building==null)CameraJumpPolicy.CLOSE_ZOOM else vectorBasemap?.hologramCamera()?.let {
+            CameraJumpPolicy.zoomForHeight(zoom,it.altitude,vectorBasemap?.buildingHeight(building))
+        } ?: CameraJumpPolicy.CLOSE_ZOOM
+        val target=CameraJumpPolicy.targetZoom(zoom,map.maxZoomLevel,limit)
+        val screen=map.toMapScreen(map.projection.toPixels(point,Point()))
+        val earlier=cameraBeforeCard ?: cameraReturn
+        cameraReturn=null
+        cameraBeforeCard=earlier
+        if(CameraJumpPolicy.staysPut(zoom,target,screen.x,screen.y,map.width,map.height))return
+        if(earlier==null) {
             val center=map.mapCenter
             cameraBeforeCard=CardCamera(GeoPoint(center.latitude,center.longitude),
-                map.zoomLevelDouble,map.mapOrientation,tiltedMap,freePitch,followUser)
+                zoom,map.mapOrientation,tiltedMap,freePitch,followUser)
         }
         followUser=false
         if(::followButton.isInitialized)followButton.text="LOCATE ○"
-        map.controller.stopAnimation(false)
-        val zoom=map.zoomLevelDouble
-        val close=maxOf(17.6,minOf(19.4,zoom+1.0),zoom).coerceAtMost(map.maxZoomLevel)
-        map.controller.animateTo(point,close,520L)
+        flyCamera(point,target)
     }
 
     private fun expandObjective(o:ReconObjective) {
         if(!PublicExplorationPolicy.allowed(o)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        focusMapOn(GeoPoint(o.latitude,o.longitude))
+        focusMapOn(GeoPoint(o.latitude,o.longitude),o)
         showObjectiveDetails(o)
     }
 
@@ -4824,6 +4908,7 @@ class MainActivity : Activity(), SensorEventListener {
         val detail=if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active"
             else PlaceActivities.beachLabel(o) ?: FoodPricePolicy.label(o.category)
         showCompactObjective(o,detail) {expandObjective(o)}
+        focusMapOn(GeoPoint(o.latitude,o.longitude),o)
     }
 
     private fun objectiveNameUnique(o:ReconObjective):Boolean =
@@ -5804,6 +5889,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var locateCameraUntil=0L
     private fun zoomToUser(point:GeoPoint,previewAccuracy:Float?=null) {
         if(!followUser || MapTouchPolicy.drawsWithRawTouch(mode))return
+        releaseCamera()
         val target=LocateZoomPolicy.next(map.zoomLevelDouble,map.maxZoomLevel,previewAccuracy)
         map.controller.stopAnimation(false)
         locateCameraUntil=android.os.SystemClock.elapsedRealtime()+650L
@@ -6381,12 +6467,19 @@ class MainActivity : Activity(), SensorEventListener {
         -.32f,-.35f,.28f,0f,120f,
         -.15f,-.22f,-.05f,0f,170f,
         0f,0f,0f,1f,0f))
+    private fun livingWorld():LivingWorldVariant? {
+        // Local comparison builds may override the look; an empty value means the earlier one.
+        val saved=if(BuildConfig.LOCAL_TEST || BuildConfig.DEBUG)getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+            .getString(LivingWorldVariant.PREFERENCE,null) else null
+        return if(saved!=null)LivingWorldVariant.restore(saved) else
+            LivingWorldVariant.default(ExpeditionThemes.current.id,ExpeditionThemes.viceStyle,MapMarkerPolicy.night)
+    }
+
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
-        vectorBasemap?.setHeightScale(BuildingHeightSetting.fraction(buildingHeightStep))
-        vectorBasemap?.setDetailedTowers(detailedTowers)
+        vectorBasemap?.setLivingWorld(livingWorld())
+        vectorBasemap?.setLivingEvents(eventPlaces)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
-        vectorBasemap?.setBeachAccessVisible(layerVisible("BEACH_ACCESS"))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels)
     }
 
@@ -7130,33 +7223,6 @@ class MainActivity : Activity(), SensorEventListener {
             if(tab=="DISPLAY") {
                 val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
                 optionGrid.addView(android.widget.Switch(this).apply {
-                    text="Beach Access"
-                    setTextColor(sand)
-                    minimumHeight=dp(48)
-                    isChecked=layerVisible("BEACH_ACCESS")
-                    setOnCheckedChangeListener {_,enabled->setLayerVisible("BEACH_ACCESS",enabled)}
-                },LinearLayout.LayoutParams(-1,-2))
-                val beachLegend=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
-                for(access in BeachAccess.entries) {
-                    beachLegend.addView(label("■  "+access.label,11,access.color).apply {setPadding(dp(6),dp(2),0,dp(2))})
-                }
-                beachLegend.addView(label("●  HOTEL POINT / VERIFIED BEACH OFFER",11,sage).apply {setPadding(dp(6),dp(2),0,dp(2))})
-                beachLegend.addView(label("┄  MAPPED OVERLAP / ESTIMATED AREA",11,sage).apply {setPadding(dp(6),dp(2),0,dp(2))})
-                optionGrid.addView(beachLegend)
-                val beachState=label(vectorBasemap?.beachStatus ?: "BEACH ACCESS / VECTOR MAP REQUIRED",11,sand)
-                optionGrid.addView(beachState)
-                val updateBeachState=object:Runnable {
-                    override fun run() {
-                        if(!beachState.isAttachedToWindow)return
-                        beachState.text=if(layerVisible("BEACH_ACCESS"))
-                            vectorBasemap?.beachStatus ?: "BEACH ACCESS / VECTOR MAP REQUIRED"
-                        else "BEACH ACCESS / OFF"
-                        beachState.postDelayed(this,1000L)
-                    }
-                }
-                beachState.postDelayed(updateBeachState,1000L)
-                optionGrid.addView(label("Blue palms open access details. Hotel points: 8 local records. Dashed areas are mapped overlaps, not legal access boundaries.",11,sage))
-                optionGrid.addView(android.widget.Switch(this).apply {
                     text="Atmospheric 3D mist (experimental)"
                     setTextColor(sand)
                     minimumHeight=dp(48)
@@ -7250,37 +7316,6 @@ class MainActivity : Activity(), SensorEventListener {
                         override fun onStopTrackingTouch(bar:SeekBar?) {}
                     })
                 },LinearLayout.LayoutParams(-1,dp(48)))
-                val heightLabel=label("BUILDING HEIGHT SCALE / "+BuildingHeightSetting.title(buildingHeightStep),12,sand)
-                optionGrid.addView(heightLabel)
-                optionGrid.addView(SeekBar(this).apply {
-                    max=BuildingHeightSetting.MAX
-                    progress=buildingHeightStep
-                    contentDescription="Building height scale"
-                    progressTintList=android.content.res.ColorStateList.valueOf(ExpeditionThemes.current.accent)
-                    thumbTintList=progressTintList
-                    setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean) {
-                            if(!fromUser)return
-                            buildingHeightStep=value
-                            heightLabel.text="BUILDING HEIGHT SCALE / "+BuildingHeightSetting.title(value)
-                            vectorBasemap?.setHeightScale(BuildingHeightSetting.fraction(value))
-                            displayPrefs.edit().putInt("building_height_step",value).apply()
-                        }
-                        override fun onStartTrackingTouch(bar:SeekBar?) {}
-                        override fun onStopTrackingTouch(bar:SeekBar?) {}
-                    })
-                },LinearLayout.LayoutParams(-1,dp(48)))
-                optionGrid.addView(android.widget.Switch(this).apply {
-                    text="Detailed towers / Dubai Marina (experimental)"
-                    setTextColor(sand)
-                    minimumHeight=dp(48)
-                    isChecked=detailedTowers
-                    setOnCheckedChangeListener {_,enabled->
-                        detailedTowers=enabled
-                        displayPrefs.edit().putBoolean("detailed_towers",enabled).apply()
-                        vectorBasemap?.setDetailedTowers(enabled)
-                    }
-                },LinearLayout.LayoutParams(-1,-2))
                 if(BuildConfig.LOCAL_TEST)optionGrid.addView(label(vectorBasemap?.frameReport() ?: "",11,sage))
                 val scaleLabel=label("ICON SCALE /"+MapMarkerPolicy.iconScale+"%",12,sand)
                 optionGrid.addView(scaleLabel)
@@ -8118,6 +8153,8 @@ class MainActivity : Activity(), SensorEventListener {
         mapResumed=false
         if(recoveryMode) {super.onPause();return}
         cancelLocate()
+        // Land first: the saved view must not be a random point of the flight.
+        cameraFlight?.end()
         saveMapPitch()
         northAnimation?.cancel()
         lastHeadingRotationAt=0L

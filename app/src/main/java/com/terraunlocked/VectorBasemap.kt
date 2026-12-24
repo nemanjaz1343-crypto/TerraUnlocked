@@ -61,21 +61,15 @@ internal class VectorBasemap(
     private var labels = BasemapLabels.ALL
     private var buildingOpacity = 1f
     private var footpathsVisible=true
-    private var beachAccessVisible=false
-    private val beachStore=BeachAccessStore(context)
-    private var beachJson=BeachAccessStore.EMPTY
-    var beachStatus="BEACH ACCESS / ZOOM IN"
-        private set
-    private val beachRefresh=Runnable {refreshBeaches()}
-    private val beachSourceId="terra-beach-access"
-    private val beachPatternId="terra-beach-hatch"
     private val oceanFilter=Expression.raw("""["==",["get","class"],"ocean"]""")
     private val pathFilter=Expression.raw("""["all",["==",["get","class"],"path"],
         ["!=",["get","brunnel"],"tunnel"],
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
 
-    private var detailedTowers = false
-    private var buildingFilter: Expression? = null
+    private var living:LivingWorldVariant? = null
+    private var livingLayers:LivingWorldLayers? = null
+    private var livingHour=-1
+    private var livingEvents:List<TerraEvent> = emptyList()
     private val frameMillis = FloatArray(120)
     private var frameCount = 0
     private var pickedRoof:DestinationBuilding?=null
@@ -121,7 +115,7 @@ internal class VectorBasemap(
             importantForAccessibility = MapView.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             onCreate(null)
             addOnDidFinishRenderingFrameListener { fully, encoding, rendering ->
-                if (BuildConfig.LOCAL_TEST) frameMillis[frameCount++ % frameMillis.size] = ((encoding + rendering) * 1000).toFloat()
+                if (BuildConfig.LOCAL_TEST || BuildConfig.DEBUG) frameMillis[frameCount++ % frameMillis.size] = ((encoding + rendering) * 1000).toFloat()
                 if (fully && enabled && style != null) {
                     renderedStyle = true
                     updateVisibility(true)
@@ -165,7 +159,6 @@ internal class VectorBasemap(
             MapLibre.setConnected(if (offline) false else null)
         }
         if (!requested) {
-            view.removeCallbacks(beachRefresh)
             updateVisibility(false)
             view.visibility = View.INVISIBLE
             return
@@ -173,10 +166,9 @@ internal class VectorBasemap(
         view.visibility = View.VISIBLE
         if (!wasEnabled) syncCamera()
         if (!styleRequested) loadStyle()
-        if (!wasEnabled || themeChanged || lightChanged) style?.let(::applyPalette)
+        if (!wasEnabled || themeChanged || lightChanged || living!=null && livingHour!=currentHour()) style?.let(::applyPalette)
         if (!wasEnabled || labelsChanged || lightChanged) style?.let(::applyLabels)
         if (!wasEnabled && renderedStyle) updateVisibility(true)
-        if(!wasEnabled) scheduleBeaches()
     }
 
     fun syncCamera() {
@@ -210,7 +202,6 @@ internal class VectorBasemap(
         lastCamera = camera
         if (crossedBuildingZoom) scheduleBuildingQuery()
         map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
-        scheduleBeaches()
     }
 
     fun retryStyle() {
@@ -220,8 +211,6 @@ internal class VectorBasemap(
     fun destroy() {
         view.removeCallbacks(buildingQuery)
         view.removeCallbacks(roofQuery)
-        view.removeCallbacks(beachRefresh)
-        beachStore.close()
         if (networkBlocked) MapLibre.setConnected(null)
         view.onDestroy()
     }
@@ -256,13 +245,10 @@ internal class VectorBasemap(
             addDottedPaths(loaded)
             addTerrainRelief(loaded)
             addCoastalShading(loaded)
-            addBeachAccess(loaded)
-            buildingFilter = (loaded.getLayer("building-3d") as? FillExtrusionLayer)?.filter
-            applyDetailedTowers(loaded)
+            livingLayers = null
             style = loaded
             applyPalette(loaded)
             applyLabels(loaded)
-            scheduleBeaches()
         }
     }
 
@@ -321,107 +307,38 @@ internal class VectorBasemap(
         style.addLayerAbove(beach,sand.id)
     }
 
-    fun setBeachAccessVisible(visible:Boolean) {
-        if(beachAccessVisible==visible)return
-        beachAccessVisible=visible
-        style?.let(::applyBeachVisibility)
-        if(visible)scheduleBeaches() else {view.removeCallbacks(beachRefresh);beachStatus="BEACH ACCESS / OFF"}
+    /** Null keeps the current look. The Living World look is chosen by the owner before it becomes a default. */
+    fun setLivingWorld(variant:LivingWorldVariant?) {
+        if(living==variant)return
+        living=variant
+        // Back to the current look: start from the original style instead of undoing every property.
+        if(variant==null && livingLayers!=null){livingLayers=null;styleRequested=false;loadStyle()}
+        else style?.let {applyPalette(it);applyLabels(it)}
+        overlayMap.invalidate()
     }
 
-    private fun scheduleBeaches() {
-        view.removeCallbacks(beachRefresh)
-        if(!enabled || !beachAccessVisible || networkBlocked)return
-        if((lastCamera?.zoom ?: 0.0)<12.0){beachStatus="BEACH ACCESS / ZOOM IN";return}
-        view.postDelayed(beachRefresh,650L)
-    }
-    private fun refreshBeaches() {
-        val center=lastCamera?.target ?: return
-        if(!enabled || networkBlocked || !beachAccessVisible)return
-        beachStore.request(center.latitude,center.longitude) { json, state ->
-            if(enabled && beachAccessVisible && !networkBlocked) {
-                beachStatus="BEACH ACCESS / "+state
-                if(json!=beachJson) {
-                    val features=runCatching { org.maplibre.geojson.FeatureCollection.fromJson(json) }.getOrNull()
-                    if(features!=null) {
-                        beachJson=json
-                        style?.getSourceAs<GeoJsonSource>(beachSourceId)?.setGeoJson(features)
-                    }
-                }
-            }
-        }
+    fun setLivingEvents(events:List<TerraEvent>) {
+        if(livingEvents==events)return
+        livingEvents=events
+        if(living!=null)livingLayers?.events(events,System.currentTimeMillis())
     }
 
-    private fun applyBeachVisibility(style:Style) {
-        BeachAccess.entries.forEach {status->
-            val prefix="terra-beach-"+status.name.lowercase(java.util.Locale.ROOT)
-            for(id in listOf(prefix+"-fill",prefix+"-edge"))
-                style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
-        }
-        for(id in listOf("terra-beach-private-hatch","terra-beach-fallback-fill","terra-beach-fallback-edge",
-            "terra-beach-hotel-private-dot","terra-beach-hotel-private-label","terra-beach-hotel-paid-dot","terra-beach-hotel-paid-label",
-            "terra-beach-hotel-overlap-private-fill","terra-beach-hotel-overlap-private-edge",
-            "terra-beach-hotel-overlap-paid-fill","terra-beach-hotel-overlap-paid-edge"))
-            style.getLayer(id)?.setProperties(visibility(if(beachAccessVisible)Property.VISIBLE else Property.NONE))
-    }
+    /** Fixed hour for comparable screenshots; null follows the clock. */
+    internal var previewHour:Int? = null
 
-    private fun addBeachAccess(style:Style) {
-        style.addSource(GeoJsonSource(beachSourceId,org.maplibre.geojson.FeatureCollection.fromJson(beachJson)))
-        // Put the access polygons ABOVE the complete basemap surface stack.
-        // The first symbol layer can occur BEFORE landcover in Liberty.
-        // In that case inserting below it hides the polygons under the sand.
-        // Preserve the vector building/label stack when it is above landcover.
-        val stack=style.layers
-        val lastSurface=stack.indexOfLast{it is FillLayer || it is BackgroundLayer || it is HillshadeLayer}
-        val upper=stack.drop(lastSurface+1).firstOrNull{it is FillExtrusionLayer || it is SymbolLayer}
-        fun add(layer:org.maplibre.android.style.layers.Layer) {
-            if(upper!=null)style.addLayerBelow(layer,upper.id) else style.addLayer(layer)
-        }
-        // Native tile fallback is restricted to actual beach-tagged features.
-        // Generic sand (e.g. desert) must not be presented as a beach.
-        val nativeBeach=Expression.raw("""["any",["==",["get","class"],"beach"],["==",["get","subclass"],"beach"]]""")
-        add(FillLayer("terra-beach-fallback-fill","openmaptiles").withSourceLayer("landcover")
-            .withFilter(nativeBeach).withProperties(fillColor(BeachAccess.UNKNOWN.color),fillOpacity(.06f)).apply {minZoom=12f})
-        add(LineLayer("terra-beach-fallback-edge","openmaptiles").withSourceLayer("landcover")
-            .withFilter(nativeBeach).withProperties(lineColor(BeachAccess.UNKNOWN.color),lineWidth(1f),lineOpacity(.30f)).apply {minZoom=12f})
-        // A tiny repeatable transparent hatch texture, rendered on the
-        // polygon by the GPU. No additional geometry or frame callbacks.
-        val hatch=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888)
-        val hc=android.graphics.Canvas(hatch)
-        val ink=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color=0xbbe6a16e.toInt();strokeWidth=2f
-        }
-        for(x in -16..16 step 16)hc.drawLine(x.toFloat(),16f,(x+16).toFloat(),0f,ink)
-        style.addImage(beachPatternId,hatch)
-        for(status in BeachAccess.entries) {
-            val prefix="terra-beach-"+status.name.lowercase(java.util.Locale.ROOT)
-            val filter=Expression.all(Expression.eq(Expression.get("access_status"),Expression.literal(status.name)),
-                Expression.not(Expression.has("hotel_overlap")))
-            add(FillLayer(prefix+"-fill",beachSourceId).withFilter(filter)
-                .withProperties(fillColor(status.color),fillOpacity(if(status==BeachAccess.UNKNOWN).06f else .13f))
-                .apply {minZoom=12f})
-            if(status==BeachAccess.PRIVATE)add(FillLayer("terra-beach-private-hatch",beachSourceId)
-                .withFilter(filter).withProperties(fillPattern(beachPatternId),fillOpacity(.12f)).apply {minZoom=13f})
-            val edge=LineLayer(prefix+"-edge",beachSourceId).withFilter(filter)
-                .withProperties(lineColor(status.color),lineWidth(1.1f),lineOpacity(.45f)).apply {minZoom=12f}
-            if(status==BeachAccess.PRIVATE)edge.setProperties(lineDasharray(arrayOf(2f,2f)))
-            add(edge)
-        }
-        // Only inferred overlaps get a dashed outline and lighter fill.
-        // Hotel point labels are on a separate bundled source: no HTTP required.
-        for(status in listOf(BeachAccess.PRIVATE,BeachAccess.PAID)) {
-            val suffix=status.name.lowercase(java.util.Locale.ROOT)
-            val filter=Expression.eq(Expression.get("hotel_overlap"),Expression.literal(status.name))
-            add(FillLayer("terra-beach-hotel-overlap-$suffix-fill",beachSourceId).withFilter(filter)
-                .withProperties(fillColor(status.color),fillOpacity(.12f)).apply {minZoom=13f})
-            add(LineLayer("terra-beach-hotel-overlap-$suffix-edge",beachSourceId).withFilter(filter)
-                .withProperties(lineColor(status.color),lineWidth(1.2f),lineOpacity(.50f),lineDasharray(arrayOf(2f,2f))).apply {minZoom=13f})
+    private fun currentHour()=previewHour ?: CityRhythm.localHour(System.currentTimeMillis(),overlayMap.mapCenter.longitude)
 
-        }
-        applyBeachVisibility(style)
+    private fun applyLivingWorld(style:Style) {
+        val variant=living
+        if(variant==null)return
+        val layers=livingLayers ?: LivingWorldLayers(style).also {it.install();livingLayers=it}
+        livingHour=currentHour()
+        layers.apply(variant.style(night),night,livingHour)
+        layers.events(livingEvents,System.currentTimeMillis())
     }
 
     private fun applyPalette(style: Style) {
-        val palette = VectorBasemapPalette.forTheme(theme, night)
+        val palette = living?.style(night)?.base ?: VectorBasemapPalette.forTheme(theme, night)
         style.light?.apply {
             setAnchor("map")
             setPosition(Position.fromPosition(1.35f,305f,if(night)45f else 52f))
@@ -429,7 +346,6 @@ internal class VectorBasemap(
             setIntensity(if(night).58f else .72f)
         }
         style.layers.forEach { layer ->
-            if(layer.id.startsWith("terra-beach-"))return@forEach
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
                 is HillshadeLayer -> if(layer.id=="terra-relief") layer.setProperties(
@@ -498,57 +414,20 @@ internal class VectorBasemap(
         }
         applyBuildingHeights(style)
         applyBuildingColors(style)
+        applyLivingWorld(style)
         applyBuildingOpacity(style)
     }
 
     private fun isBuilding(layer: org.maplibre.android.style.layers.Layer) =
-        layer is FillExtrusionLayer && (layer.sourceLayer == "building" || layer.id in TOWER_LAYERS)
+        layer is FillExtrusionLayer && layer.sourceLayer == "building"
 
+    /** Mapped heights at every zoom. Buildings without a mapped height carry the tile default. */
     private fun applyBuildingHeights(style: Style) {
         for (layer in style.layers) if (isBuilding(layer)) layer.setProperties(
-            fillExtrusionHeight(softenedHeight("render_height")),
-            fillExtrusionBase(softenedHeight("render_min_height")),
-            // On stacked prisms the gradient would restart at every layer.
-            fillExtrusionVerticalGradient(layer.id !in TOWER_LAYERS)
+            fillExtrusionHeight(Expression.raw("""["number",["get","render_height"],0]""")),
+            fillExtrusionBase(Expression.raw("""["number",["get","render_min_height"],0]""")),
+            fillExtrusionVerticalGradient(true)
         )
-    }
-
-    fun setHeightScale(fraction: Double?) {
-        if (DestinationBuildingPolicy.fixedHeight == fraction) return
-        DestinationBuildingPolicy.fixedHeight = fraction
-        projectedCamera = null
-        style?.let(::applyBuildingHeights)
-        overlayMap.invalidate()
-    }
-
-    fun setDetailedTowers(enabled: Boolean) {
-        if (detailedTowers == enabled) return
-        detailedTowers = enabled
-        style?.let {
-            applyDetailedTowers(it)
-            applyPalette(it)
-        }
-    }
-
-    private fun applyDetailedTowers(style: Style) {
-        val buildings = style.getLayer("building-3d") as? FillExtrusionLayer ?: return
-        if (detailedTowers && style.getLayer(TOWER_LAYERS.first()) == null) TOWER_LAYERS.forEach { id ->
-            val near = id == TOWER_LAYERS.first()
-            style.addSource(GeoJsonSource(id, MarinaTowers.geoJson(near)))
-            style.addLayerAbove(FillExtrusionLayer(id, id).apply {
-                minZoom = if (near) TOWER_DETAIL_ZOOM else DestinationBuildingPolicy.MIN_ZOOM.toFloat()
-                if (!near) maxZoom = TOWER_DETAIL_ZOOM
-            }, buildings.id)
-        }
-        TOWER_LAYERS.forEach {
-            style.getLayer(it)?.setProperties(visibility(if (detailedTowers) Property.VISIBLE else Property.NONE))
-        }
-        // The Android API passes numbers as floats, so large ids are compared in two exact halves.
-        val replaced = MarinaTowers.replacedTileIds.joinToString(",") {
-            """["all",["==",["%",["to-number",["id"]],100000],${it % 100000}],["==",["floor",["/",["to-number",["id"]],100000]],${it / 100000}]]"""
-        }
-        val original = buildingFilter ?: return
-        buildings.setFilter(if (detailedTowers) Expression.all(original, Expression.raw("""["!",["any",$replaced]]""")) else original)
     }
 
     /** Local test builds only: time spent on the last map frames. */
@@ -578,14 +457,6 @@ internal class VectorBasemap(
     private fun roadLighting(base:Int,light:Int):Int =
         androidx.core.graphics.ColorUtils.blendARGB(base,light,.56f)
 
-    private fun softenedHeight(attribute: String): Expression = Expression.raw(
-        DestinationBuildingPolicy.fixedHeight?.let { """["*",["number",["get","$attribute"],0],$it]""" } ?: """["interpolate",["linear"],["zoom"],
-            ${DestinationBuildingPolicy.MIN_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.FAR_HEIGHT}],
-            ${DestinationBuildingPolicy.MID_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.MID_HEIGHT}],
-            ${DestinationBuildingPolicy.NEAR_ZOOM},["*",["number",["get","$attribute"],0],${DestinationBuildingPolicy.NEAR_HEIGHT}]
-        ]""".trimIndent()
-    )
-
     fun selectDestination(objective: ReconObjective?) {
         if (destination == objective) return
         destination = objective
@@ -608,8 +479,7 @@ internal class VectorBasemap(
         val height=overlayMap.height
         projectedCamera?.let {if(projectedFrom===camera && it.width==width && it.height==height)return it}
         return HologramCamera(width,height,camera.tilt,camera.bearing,
-            center.latitude,center.longitude,512.0*view.pixelRatio*2.0.pow(camera.zoom),
-            DestinationBuildingPolicy.heightScale(camera.zoom)).also {
+            center.latitude,center.longitude,512.0*view.pixelRatio*2.0.pow(camera.zoom)).also {
             projectedFrom=camera
             projectedCamera=it
         }
@@ -641,9 +511,17 @@ internal class VectorBasemap(
     fun floatingObjective(o:ReconObjective,important:Boolean):FloatingObjective {
         val camera=lastCamera
         val roof=if(camera!=null && camera.zoom>=DestinationBuildingPolicy.MIN_ZOOM)roofs[roofKey(o)] else null
-        val height=(roof?.height ?: 0.0) *
-            DestinationBuildingPolicy.heightScale(camera?.zoom ?: 0.0)
+        val height=roof?.height ?: 0.0
         return FloatingObjective(o,height,important,roof?.anchor)
+    }
+
+    /** Mapped height of the building at a place, or null when it is not loaded or not mapped. */
+    fun buildingHeight(o:ReconObjective):Double? {
+        if(!showing || (lastCamera?.zoom ?: 0.0)<DestinationBuildingPolicy.MIN_ZOOM)return null
+        roofs[roofKey(o)]?.let {return it.height}
+        val source=style?.getSourceAs<VectorSource>("openmaptiles") ?: return null
+        return DestinationBuildingPolicy.find(source.querySourceFeatures(arrayOf("building"),null),
+            o.longitude,o.latitude,true)?.height?.takeIf {it>0}
     }
 
     private fun scheduleFloatingRoofs() {
@@ -719,8 +597,7 @@ internal class VectorBasemap(
     }
 
     private fun buildingsAt(screen: PointF): List<Feature>? =
-        renderer?.queryRenderedFeatures(screen, "building-3d", "terra-night-buildings", *TOWER_LAYERS.toTypedArray())
-            ?.map(MarinaTowers::whole)
+        renderer?.queryRenderedFeatures(screen, "building-3d", "terra-night-buildings")
 
     fun objectiveAtBuilding(screen: PointF, objectives: List<ReconObjective>): ReconObjective? {
         if (!showing || (lastCamera?.zoom ?: 0.0) < DestinationBuildingPolicy.MIN_ZOOM) return null
@@ -789,8 +666,6 @@ internal class VectorBasemap(
             when {
                 layer is FillLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillColor(VectorBasemapPalette.forTheme(theme,night).roof),fillOutlineColor(color))
-                layer is FillExtrusionLayer && layer.id in TOWER_LAYERS ->
-                    layer.setProperties(fillExtrusionColor(ColorUtils.blendARGB(color,palette.roof,if(night).14f else .10f)))
                 layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillExtrusionColor(Expression.switchCase(
                         Expression.raw("""["all",["has","render_height"],[">=",["number",["get","render_height"],0],35]]"""),
@@ -812,11 +687,5 @@ internal class VectorBasemap(
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
         }
-    }
-
-    private companion object {
-        /** Close detail first, then the lighter version for distant views. */
-        val TOWER_LAYERS = listOf("terra-towers-near", "terra-towers-far")
-        const val TOWER_DETAIL_ZOOM = 15.5f
     }
 }
