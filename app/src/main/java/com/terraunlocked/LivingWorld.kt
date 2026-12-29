@@ -18,6 +18,8 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.TileSet
+import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
@@ -33,7 +35,9 @@ internal class LivingWorldStyle(
     val label:Int,
     val warm:Int, val food:Int, val nightlife:Int, val culture:Int,
     /** Strength of the local light pools, of the coast gradient and of the drawn wave marks. */
-    val glow:Float, val coast:Float, val waves:Float
+    val glow:Float, val coast:Float, val waves:Float,
+    /** Share of their own color on main roads, and strength of the warm light along them after sunset. */
+    val mainRoads:Float=.72f, val streetLight:Float=0f
 )
 
 /**
@@ -89,9 +93,9 @@ internal class LivingWorldLayers(private val style:Style) {
         }
         // Deep, middle and shallow water as soft bands along the shore. The offset keeps them on the water
         // side; only their faded ends pass the tile buffer, so tile borders do not show.
-        put(coastLine(COAST,open,5.0,.85),water.id)
-        put(coastLine(SHELF,open,11.0,.95),water.id)
-        put(coastLine(FOAM,open,.45,.6),COAST)
+        put(coastLine(COAST,open,7.5,1.0),water.id)
+        put(coastLine(SHELF,open,10.5,1.0),water.id)
+        put(coastLine(FOAM,open,.5,1.0),COAST)
         style.addImage(WAVES,waves())
         put(FillLayer("terra-waves",SOURCE).withSourceLayer("water")
             .withFilter(Expression.raw("""["==",["get","class"],"ocean"]"""))
@@ -104,19 +108,35 @@ internal class LivingWorldLayers(private val style:Style) {
         put(LineLayer(CONTACT,SOURCE).withSourceLayer("building").withProperties(
             lineWidth(Expression.raw("""["interpolate",["exponential",2],["zoom"],15.5,1.5,18,8,20,24]""")),
             lineBlur(Expression.raw("""["interpolate",["exponential",2],["zoom"],15.5,1.5,18,8,20,24]"""))).apply {minZoom=15.5f},roof,above=false)
+        // Street lighting: a wide soft band that also reaches the feet of the buildings beside the road.
+        put(LineLayer(STREETS,SOURCE).withSourceLayer("transportation").withFilter(Expression.raw(
+            """["all",["match",["get","class"],["motorway","trunk","primary","secondary"],true,false],["!=",["get","brunnel"],"tunnel"]]"""))
+            .withProperties(lineWidth(Expression.raw(STREET_WIDTH)),lineBlur(Expression.raw(STREET_WIDTH))).apply {minZoom=12.5f},roof,above=false)
         put(CircleLayer(ACTIVITY,SOURCE).withSourceLayer("poi").withFilter(Expression.raw(
             """["all",["<=",["number",["get","rank"],99],$MAX_RANK],["any",${kinds.values.joinToString(",")}]]"""))
             .withProperties(*pool(1.0)).apply {minZoom=13f},roof,above=false)
         put(CircleLayer("terra-glow-events",EVENTS).withProperties(*pool(1.9)).apply {minZoom=12f},roof,above=false)
     }
 
+    /**
+     * The wide band reaches deeper into the sea when it is drawn from coarser tiles: their margin covers
+     * twice the distance, so it still ends before a tile border could cut it.
+     */
+    fun deepShore(tiles:String) {
+        if(style.getSource(SHORE)!=null)return
+        val anchor=style.getLayer(SHELF) ?: return
+        style.addSource(VectorSource(SHORE,TileSet("2.2.0",tiles).apply {setMinZoom(0f);setMaxZoom(13f)}))
+        style.removeLayer(anchor)
+        style.addLayerBelow(coastLine(SHELF,"""["match",["get","class"],["ocean","lake","bay"],true,false]""",20.5,1.0,SHORE),COAST)
+    }
+
     private fun put(layer:Layer,anchor:String,above:Boolean=true) {
         if(above)style.addLayerAbove(layer,anchor) else style.addLayerBelow(layer,anchor)
     }
 
-    private fun coastLine(id:String,filter:String,width:Double,blur:Double):LineLayer {
+    private fun coastLine(id:String,filter:String,width:Double,blur:Double,source:String=SOURCE):LineLayer {
         fun scaled(share:Double)=Expression.raw("""["interpolate",["exponential",2],["zoom"],11,${width*share/8},18,${width*share*16}]""")
-        return LineLayer(id,SOURCE).withSourceLayer("water").withFilter(Expression.raw(filter))
+        return LineLayer(id,source).withSourceLayer("water").withFilter(Expression.raw(filter))
             .withProperties(lineWidth(scaled(1.0)),lineOffset(scaled(.33)),lineBlur(scaled(blur))).apply {minZoom=11f}
     }
 
@@ -161,6 +181,8 @@ internal class LivingWorldLayers(private val style:Style) {
         show(CONTACT,detail.contactShadows)
         show(SHELF,detail.waterDepth)
         show(FOAM,detail.waterDepth)
+        show(STREETS,detail.streetLight && look.streetLight>0f)
+        style.getLayer(STREETS)?.setProperties(lineColor(argb(mix(look.motorway,look.warm,.35f))),lineOpacity(look.streetLight))
         show("terra-waves",detail.waves)
         show("terra-relief",detail.relief)
         val shadow=mix(look.casing,0x000000,.55f)
@@ -203,11 +225,11 @@ internal class LivingWorldLayers(private val style:Style) {
                     layer.id=="landcover_grass" || layer.id=="landuse_grass" -> layer.setProperties(fillColor(argb(look.grass)),fillOpacity(.85f))
                 }
                 is LineLayer -> when {
-                    layer.id==CONTACT -> Unit
-                    layer.id==COAST -> layer.setProperties(lineColor(argb(look.shallow)),lineOpacity(look.coast))
-                    layer.id==SHELF -> layer.setProperties(lineColor(argb(mix(look.sea,look.shallow,.5f))),lineOpacity(look.coast*.75f))
+                    layer.id==CONTACT || layer.id==STREETS -> Unit
+                    layer.id==COAST -> layer.setProperties(lineColor(argb(mix(look.sea,look.shallow,.8f))),lineOpacity(look.coast))
+                    layer.id==SHELF -> layer.setProperties(lineColor(argb(mix(look.sea,look.shallow,.62f))),lineOpacity(look.coast))
                     layer.id==FOAM -> layer.setProperties(lineColor(argb(mix(look.shallow,0xFFFFFF,if(night).30f else .62f))),
-                        lineOpacity(if(night).42f else .70f))
+                        lineOpacity(if(night).14f else .28f))
                     layer.id=="terra-water-edge" -> layer.setProperties(lineOpacity(0f))
                     layer.id=="terra-sand-edge" -> layer.setProperties(lineColor(argb(look.beach)),lineOpacity(.5f))
                     layer.id.startsWith("waterway") -> layer.setProperties(lineColor(argb(look.river)))
@@ -219,7 +241,7 @@ internal class LivingWorldLayers(private val style:Style) {
                     layer.id.contains("rail") -> layer.setProperties(lineColor(argb(look.rail)))
                     else -> {
                         // Main roads stay readable by hierarchy, but lean towards the ground color.
-                        fun road(color:Int)=mix(look.land,color,MAIN_ROADS)
+                        fun road(color:Int)=mix(look.land,color,look.mainRoads)
                         layer.setProperties(lineColor(classes(look.minor,
                             "motorway" to road(look.motorway),"trunk" to road(look.motorway),"primary" to road(look.primary),
                             "secondary" to look.secondary,"tertiary" to look.secondary)))
@@ -227,9 +249,10 @@ internal class LivingWorldLayers(private val style:Style) {
                     }
                 }
                 is SymbolLayer -> if(layer.sourceLayer=="water_name")layer.setProperties(textHaloColor(argb(if(night)look.sea else look.shallow)))
-                is FillExtrusionLayer -> if(layer.sourceLayer=="building")layer.setProperties(fillExtrusionColor(buildings(look)))
+                is FillExtrusionLayer -> if(layer.sourceLayer=="building" && layer.id!=WINDOWS)layer.setProperties(fillExtrusionColor(buildings(look)))
             }
         }
+        windows(night && detail.windows)
         style.getLayer(ACTIVITY)?.setProperties(
             circleColor(Expression.raw("""["case",${kinds.entries.joinToString(",") {"${it.value},${rgb(color(look,it.key))}"}},${rgb(look.warm)}]""")),
             circleOpacity(Expression.raw("""["case",${kinds.entries.joinToString(",") {"${it.value},${look.glow*CityRhythm.strength(it.key,hour)}"}},0]""")))
@@ -264,12 +287,88 @@ internal class LivingWorldLayers(private val style:Style) {
         CityRhythm.Kind.CULTURE->look.culture
     }
 
+    /** Buildings drawn a little brighter and warmer, as if floodlit. Ids of the map tiles. */
+    private var landmarks:Set<Long> = emptySet()
+
+    fun landmarks(ids:Set<Long>) {
+        if(ids==landmarks)return
+        landmarks=ids
+        val color=buildings(scene.palette)
+        for(layer in style.layers)if(layer is FillExtrusionLayer && layer.sourceLayer=="building" && layer.id!=WINDOWS)
+            layer.setProperties(fillExtrusionColor(color))
+    }
+
+    /** Trial only, see [VectorBasemap.previewWindows]: sparse lit windows on tall buildings seen from close by. */
+    /** Chosen by the user; drawn only after sunset and close to the buildings. */
+    var litWindows=true
+
+    private fun windows(night:Boolean) {
+        val wanted=litWindows && night
+        if(wanted && style.getLayer(WINDOWS)==null) {
+            val walls=style.layers.lastOrNull {it is FillExtrusionLayer && it.sourceLayer=="building"}?.id ?: return
+            val tall=Expression.raw("""[">=",["number",["get","render_height"],0],35]""")
+            for(i in 0..2)style.addImage("$WINDOWS-$i",windowPattern(i))
+            put(FillExtrusionLayer(WINDOWS,SOURCE).withSourceLayer("building").withFilter(tall).withProperties(
+                fillExtrusionPattern(Expression.raw("""["match",["%",["floor",["/",["to-number",["id"],0],10]],3],0,"$WINDOWS-0",1,"$WINDOWS-1","$WINDOWS-2"]""")),
+                fillExtrusionVerticalGradient(false)).apply {minZoom=16f},walls)
+            // The pattern would also cover the roofs: a thin plain cap hides it there.
+            put(FillExtrusionLayer(ROOFS,SOURCE).withSourceLayer("building").withFilter(tall).withProperties(
+                fillExtrusionColor(buildings(scene.palette))).apply {minZoom=16f},WINDOWS)
+        }
+        style.getLayer(WINDOWS)?.setProperties(visibility(if(wanted)Property.VISIBLE else Property.NONE),fillExtrusionVerticalGradient(false),
+            fillExtrusionHeight(Expression.raw("""["number",["get","render_height"],0]""")),
+            fillExtrusionBase(Expression.raw("""["number",["get","render_min_height"],0]""")))
+        style.getLayer(ROOFS)?.setProperties(visibility(if(wanted)Property.VISIBLE else Property.NONE),
+            fillExtrusionHeight(Expression.raw("""["+",["number",["get","render_height"],0],0.5]""")),
+            fillExtrusionBase(Expression.raw("""["number",["get","render_height"],0]""")))
+    }
+
+    /**
+     * Rhythm of real Dubai facades at night: most rooms are dark, apartments are scattered warm lights,
+     * a stairwell is a vertical run of cool ones, and offices light up in short horizontal runs.
+     */
+    private fun windowPattern(kind:Int):Bitmap {
+        val columns=16;val floors=32;val cell=8
+        val bitmap=Bitmap.createBitmap(columns*cell,floors*cell,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(bitmap)
+        val random=java.util.Random(41L+kind)
+        val ink=Paint()
+        val warm=intArrayOf(0xFFE9B45C.toInt(),0xFFF3CF8C.toInt(),0xFFD79A48.toInt(),0xFFF6E3B8.toInt())
+        val cool=intArrayOf(0xFFCFE3D2.toInt(),0xFFDDE8EE.toInt(),0xFFBFD9CF.toInt())
+        val rare=intArrayOf(0xFF63B8BE.toInt(),0xFFC9B2EE.toInt(),0xFF8FD6B0.toInt())
+        fun light(column:Int,floor:Int,color:Int,strength:Int,width:Float=4.5f) {
+            ink.color=color;ink.alpha=strength
+            val x=column*cell+1.5f;val y=floor*cell+2f
+            canvas.drawRect(x,y,x+width,y+4f,ink)
+        }
+        if(kind==1) {
+            for(floor in 0 until floors)if(random.nextFloat()<.42f) {
+                var column=random.nextInt(columns)
+                repeat(2+random.nextInt(4)) {light(column++%columns,floor,cool[random.nextInt(cool.size)],70+random.nextInt(110),6.5f)}
+            }
+        } else {
+            // Balcony slabs, barely visible.
+            ink.color=0xFFAEB6C6.toInt();ink.alpha=26
+            for(floor in 0 until floors)canvas.drawRect(0f,floor*cell+7f,columns*cell.toFloat(),floor*cell+8f,ink)
+            for(floor in 0 until floors)for(column in 0 until columns)if(random.nextFloat()<(if(kind==0).075f else .11f)) {
+                val pick=random.nextFloat()
+                val tones=if(pick<.70f)warm else if(pick<.90f)cool else rare
+                light(column,floor,tones[random.nextInt(tones.size)],130+random.nextInt(120))
+            }
+            if(kind==0)for(floor in 4..10) {light(7,floor,cool[floor%cool.size],215,7f);light(8,floor,cool[floor%cool.size],215,4.5f)}
+        }
+        return bitmap
+    }
+
     /** Neighbours get one of a few close tones, picked by their map id; tall buildings catch more light. */
     private fun buildings(look:LivingWorldStyle):Expression {
         val tone=look.buildings.dropLast(1).withIndex().joinToString(",") {"${it.index},${rgb(it.value)}"}
-        return Expression.raw("""["interpolate",["linear"],["number",["get","render_height"],0],
+        val plain="""["interpolate",["linear"],["number",["get","render_height"],0],
             30,["match",["%",["floor",["/",["to-number",["id"],0],10]],${look.buildings.size}],$tone,${rgb(look.buildings.last())}],
-            220,${rgb(look.tall)}]""")
+            220,${rgb(look.tall)}]"""
+        if(landmarks.isEmpty())return Expression.raw(plain)
+        val lit=mix(look.tall,look.warm,if(scene.dark).42f else .16f)
+        return Expression.raw("""["case",["in",["to-number",["id"],0],["literal",[${landmarks.joinToString(",")}]]],${rgb(lit)},$plain]""")
     }
 
     private fun classes(other:Int,vararg colors:Pair<String,Int>):Expression = Expression.raw(
@@ -283,12 +382,16 @@ internal class LivingWorldLayers(private val style:Style) {
 
     private companion object {
         const val SOURCE="openmaptiles"
+        const val SHORE="terra-shore"
         const val COAST="terra-coast"
         const val SHELF="terra-shelf"
         const val FOAM="terra-foam"
         const val CAST="terra-cast-shadow"
         const val CONTACT="terra-contact-shadow"
-        const val MAIN_ROADS=.72f
+        const val STREETS="terra-street-light"
+        const val WINDOWS="terra-windows"
+        const val ROOFS="terra-window-roofs"
+        const val STREET_WIDTH="""["interpolate",["exponential",2],["zoom"],12.5,5,15,18,18,110]"""
         const val ACTIVITY="terra-activity"
         const val MAX_RANK=30
         const val EVENTS="terra-activity-events"

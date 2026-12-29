@@ -41,7 +41,9 @@ internal class ColorGrade(val exposure:Float=1f,val contrast:Float=1f,val satura
 }
 
 /** Haze towards the horizon in the tilted view, and the colors of unexplored ground. */
-internal class Atmosphere(val horizon:Int,val haze:Int,val strength:Float,val fog:Int,val mist:Int)
+internal class Atmosphere(val horizon:Int,val haze:Int,val strength:Float,val fog:Int,val mist:Int,
+    /** Above the band at the horizon. */
+    val sky:Int=horizon)
 
 /** Lighting and colors of the map. Independent of the interface theme. */
 internal enum class MapEnvironment(
@@ -56,8 +58,8 @@ internal enum class MapEnvironment(
             buildings=listOf(0xF8EEE1,0xEEE0CD,0xE0DBD8,0xF4E1C7), tall=0xFFF9EE,
             motorway=0xD9AE84, primary=0xE3C39E, secondary=0xEDD7B8, minor=0xF3E4CC, casing=0xBB9E80, path=0xCBAE86, rail=0xB6A596,
             label=0x3B2C24, warm=0xF09A2E, food=0xEE7F45, nightlife=0xD8609A, culture=0x9870C8,
-            glow=.16f, coast=.88f, waves=.30f),
-        SceneLight(0xFFE8CB,.70f,262f,54f,contact=.30f,cast=.26f,castLength=15f),
+            glow=.16f, coast=.70f, waves=.30f),
+        SceneLight(0xFFE8CB,.54f,262f,54f,contact=.30f,cast=.26f,castLength=15f),
         ColorGrade(contrast=1.04f,saturation=1.05f,tint=0xFFB060,tintAmount=.03f),
         Atmosphere(0xFFC487,0xF6D9B4,.48f,fog=0x35344A,mist=0xBFA79A)),
     DAYLIGHT("DAYLIGHT",false,
@@ -68,34 +70,35 @@ internal enum class MapEnvironment(
             buildings=listOf(0xF4EFE7,0xE4DCD0,0xD3D7D9,0xECDDC6), tall=0xFDFAF5,
             motorway=0xE9B99E, primary=0xF1D0BA, secondary=0xF8EADA, minor=0xFFFBF4, casing=0xC9B7A3, path=0xD9C4A6, rail=0xBDB2B4,
             label=0x23405A, warm=0xF0A63C, food=0xF58B58, nightlife=0xE85FA8, culture=0x9A7BE0,
-            glow=.13f, coast=.90f, waves=.30f),
-        SceneLight(0xFFF6E6,.68f,225f,40f,contact=.24f,cast=.18f,castLength=7f),
+            glow=.13f, coast=.72f, waves=.30f),
+        SceneLight(0xFFF6E6,.48f,225f,40f,contact=.24f,cast=.18f,castLength=7f),
         ColorGrade(saturation=1.04f),
         Atmosphere(0xBFE0EE,0xDCEBEE,.42f,fog=0x2B4454,mist=0x93AEBA)),
+    // Colors follow a photo of Dubai at dusk: deep blue ground, amber roads, dark towers, a peach horizon.
     VICE_CITY_DUSK("VICE CITY DUSK",true,
         LivingWorldStyle(
-            land=0x3A3050, residential=0x403556, commercial=0x5A3C5A, industrial=0x35314C, civic=0x4A3859, leisure=0x3A4A58,
-            park=0x2F6A5A, grass=0x3A7862, wood=0x265A4A, beach=0xDDAA8C, desert=0x705658,
-            sea=0x0F355E, shallow=0x30B6B6, river=0x1B5A78, lake=0x226C80, pool=0x3AD0D2,
-            buildings=listOf(0xACA4B8,0x958DA6,0x8791AC,0xC2A9A8), tall=0xDFD0DA,
-            motorway=0x9C7896, primary=0x82698A, secondary=0x685A7E, minor=0x51486B, casing=0x231C36, path=0x6E628A, rail=0x5A5278,
-            label=0xF6E9FF, warm=0xFFB25E, food=0xFF8E66, nightlife=0xFF5AB0, culture=0xAD86FF,
-            glow=.24f, coast=.88f, waves=.24f),
-        SceneLight(0xFFE0DA,.70f,285f,55f,contact=.40f,cast=.30f,castLength=13f),
-        ColorGrade(contrast=1.03f,saturation=1.06f,tint=0xE0508C,tintAmount=.03f),
-        Atmosphere(0xD85F92,0x6A4A8C,.62f,fog=0x141026,mist=0x5E4E7C)),
+            land=0x232C3F, residential=0x283247, commercial=0x30374C, industrial=0x262E40, civic=0x2E384E, leisure=0x2A3F4A,
+            park=0x2A4F49, grass=0x33594F, wood=0x23443F, beach=0xA8927A, desert=0x4C4A50,
+            sea=0x1B3154, shallow=0x44809B, river=0x1F4263, lake=0x265069, pool=0x3FA9B8,
+            buildings=listOf(0x47536C,0x3E4A63,0x3A4866,0x4B5066), tall=0x5D6A86,
+            motorway=0xD69339, primary=0xAE7738, secondary=0x7A6048, minor=0x465069, casing=0x151B29, path=0x5F6A82, rail=0x4A546B,
+            label=0xEEF2FF, warm=0xFFB85E, food=0xFF8E66, nightlife=0xFF5AB0, culture=0xAD86FF,
+            glow=.24f, coast=.62f, waves=.16f, mainRoads=.92f, streetLight=.34f),
+        SceneLight(0xFFE2CC,.60f,250f,62f,contact=.20f,cast=.20f,castLength=13f),
+        ColorGrade(),
+        Atmosphere(0xEEB685,0x33486E,.62f,fog=0x0A101C,mist=0x46546E,sky=0x3F66A7)),
     MIDNIGHT("MIDNIGHT",true,
         LivingWorldStyle(
-            land=0x2A3049, residential=0x2D334D, commercial=0x413250, industrial=0x2B3046, civic=0x353354, leisure=0x1E3440,
-            park=0x1F5548, grass=0x26604E, wood=0x1A493F, beach=0xC4A077, desert=0x4F4447,
-            sea=0x062A47, shallow=0x15939C, river=0x0D4A61, lake=0x12596A, pool=0x22BDC4,
-            buildings=listOf(0x7F7C76,0x696661,0x606A74,0x8A7C69), tall=0xA39E94,
-            motorway=0x7B6A8E, primary=0x676084, secondary=0x54577A, minor=0x434A6A, casing=0x121628, path=0x4E5674, rail=0x40466A,
+            land=0x1C2434, residential=0x20293B, commercial=0x272D3F, industrial=0x1E2636, civic=0x252E41, leisure=0x20323C,
+            park=0x1F403B, grass=0x274A41, wood=0x1A3833, beach=0x7F7163, desert=0x3B3A41,
+            sea=0x11233F, shallow=0x2F657D, river=0x15324E, lake=0x1B3E54, pool=0x2F8C9B,
+            buildings=listOf(0x37435A,0x303C52,0x2D3A55,0x3A4155), tall=0x485672,
+            motorway=0xC4822E, primary=0x9C6A30, secondary=0x65503E, minor=0x394259, casing=0x0F1420, path=0x4E586F, rail=0x3C455A,
             label=0xE8ECFF, warm=0xFFBE62, food=0xFF9066, nightlife=0xFF4FB4, culture=0x9B7BFF,
-            glow=.24f, coast=.85f, waves=.22f),
-        SceneLight(0xF6EFE6,.62f,315f,46f,contact=.42f,cast=.26f,castLength=8f),
+            glow=.25f, coast=.56f, waves=.14f, mainRoads=.92f, streetLight=.40f),
+        SceneLight(0xE6ECF6,.55f,315f,46f,contact=.20f,cast=.18f,castLength=8f),
         ColorGrade(),
-        Atmosphere(0x0B203C,0x1B4161,1f,fog=0x081020,mist=0x36576D));
+        Atmosphere(0x0B1A34,0x1B2C48,1f,fog=0x070C16,mist=0x36455C));
 
     fun color(raw:Int):Int=grade.apply(raw) or 0xff000000.toInt()
 
@@ -154,6 +157,8 @@ internal enum class RenderDetail(val title:String) {
     val waterDepth get()=this!=LIGHT
     val waves get()=this!=LIGHT
     val relief get()=this!=LIGHT
+    val streetLight get()=this!=LIGHT
+    val windows get()=this!=LIGHT
 
     fun lower()=entries[(ordinal-1).coerceAtLeast(0)]
 

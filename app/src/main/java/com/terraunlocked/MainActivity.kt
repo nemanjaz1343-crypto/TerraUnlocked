@@ -2327,7 +2327,7 @@ class MainActivity : Activity(), SensorEventListener {
                         kotlin.math.abs(it.latitude-camera.latitude)<=latRange &&
                         kotlin.math.abs(((it.longitude-camera.longitude+540)%360)-180)
                             <=lonRange)
-                }.filter{objectiveVisible(it) && MapMarkerPolicy.objectiveVisible(mapView.zoomLevelDouble,it.id,
+                }.filter{objectiveVisible(it) && !unmarkedTower(it) && MapMarkerPolicy.objectiveVisible(mapView.zoomLevelDouble,it.id,
                     it.id==activeId || it.id==pendingId || it.id in journeyIds || it.id==hologramSelection?.id || it.id==movingObjectiveId)}
                 // Prefer active, planned, completed and original mission IDs
                 // when two catalogs describe the same real-world destination.
@@ -2498,14 +2498,14 @@ class MainActivity : Activity(), SensorEventListener {
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(!objectiveStore.enabled || mode!="VIEW")return false
                 val screen=map.screenTouch(event)
-                val hit=vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets) ?: return false
+                val hit=vectorBasemap?.objectiveAtBuilding(screen,tappableObjectives()) ?: return false
                 return selectTappedObjective(hit)
             }
             override fun onLongPress(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW")return false
                 val screen=map.screenTouch(event)
                 val hit=buildingHologram?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
-                    ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                    ?: vectorBasemap?.objectiveAtBuilding(screen,tappableObjectives())
                     ?: return false
                 if(measure)return selectTappedObjective(hit)
                 showRadialMenu(event.x.toInt(),event.y.toInt(),GeoPoint(hit.latitude,hit.longitude),hit)
@@ -2711,7 +2711,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val point=vectorBasemap?.groundAt(screen) ?: GeoPoint(raw.latitude,raw.longitude)
                 if(measure){recordRulerPoint(point);return true}
                 val hit=buildingHologram?.hitMarker(screen.x,screen.y) ?: rasterObjectiveAt(screen)
-                    ?: vectorBasemap?.objectiveAtBuilding(screen,drawnObjectiveTargets)
+                    ?: vectorBasemap?.objectiveAtBuilding(screen,tappableObjectives())
                 showRadialMenu(e.x.toInt(),e.y.toInt(),point,hit,screen)
                 return true
             }
@@ -6446,11 +6446,42 @@ class MainActivity : Activity(), SensorEventListener {
         MapEnvironmentChoice.restore(it.getString(MapEnvironmentChoice.PREFERENCE,null),
             it.getString("map_light",null),ExpeditionThemes.viceStyle)
     }
+    private var towerSource:List<ReconObjective>?=null
+    private var towerChoice=LandmarkPolicy.Choice(emptySet(),emptySet())
+
+    /** Chosen again only when the loaded places change, not on every frame. */
+    private fun ordinaryTowers():Set<String> {
+        if(towerSource!==regionalObjectives) {
+            towerSource=regionalObjectives
+            towerChoice=LandmarkPolicy.choose(allObjectives())
+            vectorBasemap?.setLandmarkBuildings(LandmarkPolicy.tileIds(towerChoice.landmarks))
+        }
+        return towerChoice.ordinary
+    }
+
+    /** An ordinary tower without its own marker until the user is beside it or has something to do with it. */
+    private fun unmarkedTower(o:ReconObjective):Boolean {
+        if(o.id !in ordinaryTowers() || mode=="JOURNEY_PLAN")return false
+        if(o.id==objectiveStore.active || o.id==pendingObjective?.id || o.id==hologramSelection?.id ||
+            o.id==movingObjectiveId || o.id in journeyStore.ids() || objectiveStore.completed(o.id))return false
+        val here=fogOverlay.currentPosition ?: return true
+        return GlobalObjectivePolicy.distanceMetres(here.latitude,here.longitude,o.latitude,o.longitude)>LandmarkPolicy.REVEAL_METRES
+    }
+
+    /** Buildings answer to a tap even while they carry no marker. */
+    private fun tappableObjectives():List<ReconObjective> {
+        val towers=ordinaryTowers()
+        return (drawnObjectiveTargets+allObjectives().filter {it.id in towers && objectiveVisible(it)}).distinctBy {it.id}
+    }
+
     private fun horizonHaze():GradientDrawable {
         val sky=environment?.atmosphere
         fun tone(color:Int,alpha:Int)=color and 0xffffff or (alpha shl 24)
         return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(tone(sky?.horizon ?: 0x0B203C,0xDC),tone(sky?.haze ?: 0x1B4161,0x68),tone(sky?.haze ?: 0x1B4161,0)))
+            if(sky!=null && sky.sky!=sky.horizon)
+                // Blue above, a narrow warm band and blue haze below it.
+                intArrayOf(tone(sky.sky,0xC8),tone(sky.horizon,0x88),tone(sky.haze,0x70),tone(sky.haze,0x30),tone(sky.haze,0))
+            else intArrayOf(tone(sky?.horizon ?: 0x0B203C,0xDC),tone(sky?.haze ?: 0x1B4161,0x68),tone(sky?.haze ?: 0x1B4161,0)))
     }
     private fun chooseEnvironment(done:()->Unit){
         val choices=MapEnvironmentChoice.order
@@ -6469,7 +6500,9 @@ class MainActivity : Activity(), SensorEventListener {
         val info=android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
         manager.isLowRamDevice to info.totalMem/1e9
     }
+    private fun litWindows()=NightLighting.read(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)).windows
     private fun applyRenderDetail() {
+        vectorBasemap?.setLitWindows(litWindows())
         val chosen=renderDetailChoice()
         val saving=(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
         vectorBasemap?.setDetail(chosen ?: RenderDetail.automatic(deviceMemory.first,deviceMemory.second,
@@ -7222,6 +7255,11 @@ class MainActivity : Activity(), SensorEventListener {
                 "DISPLAY"->listOf(
                     "LIGHTING  "+MapEnvironmentChoice.title(environmentChoice()).substringBefore(" /") to {chooseEnvironment {render(tab)}},
                     "MAP DETAIL  ${renderDetailChoice()?.title ?: "AUTO"}" to {chooseRenderDetail {render(tab)}},
+                    "LIT WINDOWS  ${if(litWindows()) "ON" else "OFF"}" to {
+                        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+                            .edit().putBoolean(NightLighting.WINDOWS,!litWindows()).apply()
+                        applyRenderDetail();render(tab)
+                    },
                     "MAP LABELS  ${basemapLabels.title}" to {chooseBasemapLabels {render(tab)}},
                     "MAP ANGLE  ${if(tiltedMap)"3D" else "2D"}" to {toggleMapPitch()},
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},

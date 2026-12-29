@@ -82,8 +82,25 @@ class LivingWorldInstrumentedTest {
             inst.runOnMainSync { assertNull(layer("terra-zones")) }
             choose("DAYLIGHT", RenderDetail.LIGHT); settle()
             inst.runOnMainSync { assertEquals("none", layer("terra-cast-shadow")!!.visibility.value) }
+            // The switch in SETTINGS > DISPLAY: on by default, off removes the windows at once.
+            choose("MIDNIGHT"); settle()
+            inst.runOnMainSync {
+                assertEquals("visible", layer("terra-windows")!!.visibility.value)
+                val prefs = app.getSharedPreferences("terra_display_options_v1", 0)
+                val apply = activity.javaClass.getDeclaredMethod("applyRenderDetail").apply { isAccessible = true }
+                prefs.edit().putBoolean(NightLighting.WINDOWS, false).commit(); apply.invoke(activity)
+                assertEquals("none", layer("terra-windows")!!.visibility.value)
+                assertEquals("none", layer("terra-window-roofs")!!.visibility.value)
+                prefs.edit().remove(NightLighting.WINDOWS).commit(); apply.invoke(activity)
+                assertEquals("visible", layer("terra-windows")!!.visibility.value)
+            }
+            choose("DAYLIGHT"); settle()
+            inst.runOnMainSync { assertEquals("none", layer("terra-windows")!!.visibility.value) }
             if (job == "shots") {
                 val views = listOf(
+                    // The direction of the photo the evening colors were taken from.
+                    "photo" to { camera(25.0715, 55.1395, 16.4, 225f, 58.0) },
+                    "downtown" to { camera(25.1945, 55.2765, 16.2, 320f, 55.0) },
                     "coast" to { camera(25.0775, 55.1350, 17.2, 130f, 48.0) },
                     "wide" to { camera(25.0790, 55.1420, 16.0, 150f, 45.0) },
                     "close" to { camera(25.0772, 55.1345, 18.6, 40f, 55.0) },
@@ -115,6 +132,7 @@ class LivingWorldInstrumentedTest {
                     }
                     SystemClock.sleep(14)
                 }
+                inst.runOnMainSync { basemap.setLitWindows(InstrumentationRegistry.getArguments().getString("terraWindows") != "no") }
                 camera(25.0800, 55.1370, 17.6, 0f, 50.0); settle(); pan(180)
                 for (round in 1..2) for (v in (listOf("THEME_NIGHT" to RenderDetail.FULL) + RenderDetail.entries.map { "MIDNIGHT" to it }).let { if (round == 1) it else it.reversed() }) {
                     choose(v.first, v.second); settle(); pan(20)

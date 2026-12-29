@@ -2,6 +2,22 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.56 (versionCode 185) - 2026-12-29
+
+### Changed
+- Vice City Dusk and Midnight have new colors: deep blue ground, amber main roads as the brightest lines, dark blue-grey buildings and a narrow peach band on the horizon. Pink and purple stay only as small accents.
+- Water fades more softly and further from the coast, in every map lighting.
+- Buildings are less dark on the shaded side during the day.
+- Ordinary towers no longer carry a marker from afar. It appears within 150 m of your position or when you tap the building. Landmarks, visited towers, the active objective and places in a journey keep theirs. Every tower can still be searched, opened and marked as visited, and nothing in your history changes.
+- Landmark buildings are slightly brighter.
+
+### Fixed
+- The Burj Khalifa marker was about 900 m away from the tower.
+
+### Added
+- Lit windows on towers after sunset, seen from close up. SETTINGS > DISPLAY > LIT WINDOWS turns them off. They are a drawing and do not show who is at home.
+- Burj Al Arab among the landmarks.
+
 ## 0.5.55 (versionCode 184) - 2026-12-29
 
 ### Added

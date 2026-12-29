@@ -17,12 +17,14 @@ class MapEnvironmentTest {
             assertEquals(name, 4, setOf(s.beach, s.desert, s.land, s.park).map(e::color).toSet().size)
             // Water gets lighter towards the shore.
             assertTrue(name, light(s.shallow) > light(s.sea) + 60)
-            // Buildings stand out from the ground, and tall ones from the roads.
-            assertTrue(name, light(s.tall) > light(s.motorway) && light(s.tall) > light(s.land))
+            assertTrue(name, light(s.tall) > light(s.land))
+            // After sunset the lit main roads are the brightest lines and the towers stay darker.
+            assertTrue(name, if (e.dark) light(s.motorway) > light(s.tall) else light(s.tall) > light(s.motorway))
+            assertEquals(name, e.dark, s.streetLight > 0f)
             if (e.dark) assertTrue(name, light(s.motorway) > light(s.primary) && light(s.primary) > light(s.secondary) && light(s.secondary) > light(s.minor))
             // Unexplored ground is clearly darker than explored ground.
             assertTrue(name, sum(e.atmosphere.fog) < light(s.land) * .6)
-            assertTrue(name, e.light.intensity in .6f..0.8f && s.glow <= .25f)
+            assertTrue(name, e.light.intensity in .45f..0.8f && s.glow <= .25f)
         }
     }
 

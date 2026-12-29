@@ -347,12 +347,77 @@ internal class VectorBasemap(
     /** Fixed hour for comparable screenshots; null follows the clock. */
     internal var previewHour:Int? = null
 
+    private var litWindows=true
+
+    fun setLitWindows(on:Boolean) {
+        if(litWindows==on)return
+        litWindows=on
+        if(environment!=null)style?.let(::applyLivingWorld)
+    }
+
+    private var shoreRequested=false
+
+    /** The address of the current map tiles, asked once per run. Without it the coast keeps the narrower band. */
+    private fun requestShoreTiles() {
+        if(shoreRequested)return
+        shoreRequested=true
+        Thread {
+            val address=runCatching {
+                val connection=TerraNetwork.open(java.net.URL("https://tiles.openfreemap.org/planet")).apply {
+                    connectTimeout=7000;readTimeout=9000
+                }
+                try {
+                    org.json.JSONObject(connection.inputStream.bufferedReader().use {it.readText()})
+                        .getJSONArray("tiles").getString(0).takeIf {it.startsWith("https://tiles.openfreemap.org/")}
+                } finally {connection.disconnect()}
+            }.getOrNull()
+            view.post {
+                if(address==null)shoreRequested=false
+                else {shoreTiles=address;style?.let(::applyLivingWorld)}
+            }
+        }.apply {isDaemon=true}.start()
+    }
+
+    /** Landmarks modelled in parts: the parts carry their own ids, so they are found inside the footprint. */
+    private fun lightLandmarkParts(features:List<org.maplibre.geojson.Feature>) {
+        fun id(f:org.maplibre.geojson.Feature)=f.id()?.toDoubleOrNull()?.toLong()
+        val outlines=features.filter {it.hasProperty("hide_3d") && id(it) in landmarkBuildings}
+        if(outlines.isEmpty())return
+        val parts=features.filter {!it.hasProperty("hide_3d") && it.hasProperty("render_height")}.filter {part->
+            val ring=when(val shape=part.geometry()) {
+                is org.maplibre.geojson.Polygon -> shape.coordinates().firstOrNull()
+                is org.maplibre.geojson.MultiPolygon -> shape.coordinates().firstOrNull()?.firstOrNull()
+                else -> null
+            }
+            !ring.isNullOrEmpty() && ring.map {it.longitude()}.average().let {lon->
+                val lat=ring.map {it.latitude()}.average()
+                outlines.any {DestinationBuildingPolicy.contains(it,lon,lat)}
+            }
+        }.mapNotNull(::id).toSet()
+        setLandmarkBuildings(landmarkBuildings+parts)
+    }
+
+    private var landmarkBuildings:Set<Long> = emptySet()
+
+    /** Seen landmarks stay lit while the map moves on, so tiles are not colored again at every step. */
+    fun setLandmarkBuildings(ids:Set<Long>) {
+        if(landmarkBuildings.containsAll(ids))return
+        landmarkBuildings=if(landmarkBuildings.size+ids.size>400)ids else landmarkBuildings+ids
+        if(environment!=null)livingLayers?.landmarks(landmarkBuildings)
+    }
+
     private fun currentHour()=previewHour ?: CityRhythm.localHour(System.currentTimeMillis(),overlayMap.mapCenter.longitude)
 
     private fun applyLivingWorld(style:Style) {
         val scene=environment ?: return
         val layers=livingLayers ?: LivingWorldLayers(style).also {it.install();livingLayers=it}
         livingHour=currentHour()
+        if(detail.waterDepth) {
+            val tiles=shoreTiles
+            if(tiles!=null)layers.deepShore(tiles) else requestShoreTiles()
+        }
+        layers.litWindows=litWindows
+        layers.landmarks(landmarkBuildings)
         layers.apply(scene,detail,livingHour)
         layers.events(livingEvents,System.currentTimeMillis())
     }
@@ -572,6 +637,7 @@ internal class VectorBasemap(
         if(lastRoofCamera!==lastCamera)probedRoofs.clear()
         lastRoofCamera=lastCamera
         val features=source.querySourceFeatures(arrayOf("building"),null)
+        lightLandmarkParts(features)
         var changed=false
         candidates.forEach {o->
             probedRoofs.add(roofKey(o))
@@ -707,5 +773,10 @@ internal class VectorBasemap(
             val value = if (visible) Property.VISIBLE else Property.NONE
             if (layer.visibility.value != value) layer.setProperties(visibility(value))
         }
+    }
+
+    private companion object {
+        /** Template of the map tiles; the same for every map view of this run. */
+        var shoreTiles:String?=null
     }
 }
