@@ -76,6 +76,21 @@ class MapEnvironmentTest {
         assertTrue(tones.toSet().size >= 8 && tones.max() - tones.min() > 150)
     }
 
+    @Test fun dayBuildingsAreGreyWithAFewBeigeOnesAndStandOutFromTheGround() {
+        val day = MapEnvironment.DAY
+        fun spread(c: Int) = listOf(c ushr 16 and 255, c ushr 8 and 255, c and 255).let { it.max() - it.min() }
+        for (look in listOf(day.palette, day.far)) {
+            val beige = look.buildings.filter { spread(it) > 20 }
+            assertEquals(1, beige.size)
+            assertTrue(look.buildings.map(::sum).let { it.max() - it.min() } > 200)
+            val ground = sum(look.land)
+            assertTrue(look.buildings.count { kotlin.math.abs(sum(it) - ground) > 60 } >= 6)
+        }
+        assertSame(MapEnvironment.VICE_CITY.palette, MapEnvironment.VICE_CITY.far)
+        assertEquals(1f, DayDistance.share(12.0), 0f); assertEquals(0f, DayDistance.share(17.0), 0f)
+        assertEquals(.5f, DayDistance.share((DayDistance.FAR + DayDistance.NEAR) / 2), .001f)
+    }
+
     @Test fun detailFollowsTheDevice() {
         assertEquals(RenderDetail.LIGHT, RenderDetail.automatic(false, 8.0, 8, true))
         assertEquals(RenderDetail.LIGHT, RenderDetail.automatic(true, 8.0, 8, false))

@@ -182,74 +182,75 @@ internal class LivingWorldLayers(private val style:Style) {
         show(SHELF,detail.waterDepth)
         show(FOAM,detail.waterDepth)
         show(STREETS,detail.streetLight && look.streetLight>0f)
-        style.getLayer(STREETS)?.setProperties(lineColor(argb(mix(look.motorway,look.warm,.35f))),lineOpacity(look.streetLight))
+        style.getLayer(STREETS)?.setProperties(lineColor(tone {mix(it.motorway,it.warm,.35f)}),lineOpacity(look.streetLight))
         show("terra-waves",detail.waves)
         show("terra-relief",detail.relief)
-        val shadow=mix(look.casing,0x000000,.55f)
+        val shadow=tone {mix(it.casing,0x000000,.55f)}
         val (east,south)=sun.shadow(1f)
         fun reach(share:Float)=sun.castLength*share
-        style.getLayer(CAST)?.setProperties(fillColor(argb(shadow)),fillOpacity(sun.cast),fillAntialias(false),
+        style.getLayer(CAST)?.setProperties(fillColor(shadow),fillOpacity(sun.cast),fillAntialias(false),
             fillTranslateAnchor(Property.FILL_TRANSLATE_ANCHOR_MAP),
             fillTranslate(Expression.raw("""["interpolate",["exponential",2],["zoom"],
                 15,["literal",[${east*reach(.125f)},${south*reach(.125f)}]],
                 18,["literal",[${east*reach(1f)},${south*reach(1f)}]],
                 20,["literal",[${east*reach(4f)},${south*reach(4f)}]]]""")))
-        style.getLayer(CONTACT)?.setProperties(lineColor(argb(shadow)),lineOpacity(sun.contact))
+        style.getLayer(CONTACT)?.setProperties(lineColor(shadow),lineOpacity(sun.contact))
         style.layers.forEach {layer->
             when(layer) {
-                is BackgroundLayer -> layer.setProperties(backgroundColor(argb(look.land)))
+                is BackgroundLayer -> layer.setProperties(backgroundColor(tone {it.land}))
                 is HillshadeLayer -> layer.setProperties(
                     hillshadeIlluminationAnchor(Property.HILLSHADE_ILLUMINATION_ANCHOR_MAP),
                     hillshadeIlluminationDirection(sun.azimuth),
                     hillshadeExaggeration(if(night).30f else .42f),
-                    hillshadeShadowColor(argb(shadow)),hillshadeHighlightColor(argb(look.beach)),
-                    hillshadeAccentColor(argb(look.casing)))
+                    hillshadeShadowColor(shadow),hillshadeHighlightColor(tone {it.beach}),
+                    hillshadeAccentColor(tone {it.casing}))
                 is FillLayer -> when {
                     layer.id==CAST -> Unit
-                    layer.id=="terra-zones" -> layer.setProperties(fillColor(classes(look.land,
+                    layer.id=="terra-zones" -> layer.setProperties(fillColor(classes {look->listOf("" to look.land,
                         "residential" to look.residential,"suburb" to look.residential,"neighbourhood" to look.residential,
                         "commercial" to look.commercial,"retail" to look.commercial,
                         "industrial" to look.industrial,"garages" to look.industrial,"railway" to look.industrial,
                         "hospital" to look.civic,"school" to look.civic,"university" to look.civic,"college" to look.civic,"kindergarten" to look.civic,"library" to look.civic,
-                        "stadium" to look.leisure,"pitch" to look.leisure,"playground" to look.leisure,"theme_park" to look.leisure,"zoo" to look.leisure,"track" to look.leisure)),
+                        "stadium" to look.leisure,"pitch" to look.leisure,"playground" to look.leisure,"theme_park" to look.leisure,"zoo" to look.leisure,"track" to look.leisure)}),
                         fillOpacity(Expression.raw("""["match",["get","class"],["residential","suburb","neighbourhood","commercial","retail","industrial","garages","railway","hospital","school","university","college","kindergarten","library","stadium","pitch","playground","theme_park","zoo","track"],0.9,0]""")))
-                    layer.sourceLayer=="building" -> layer.setProperties(fillColor(buildings(look)),fillOutlineColor(argb(look.casing)))
-                    layer.sourceLayer=="park" || layer.id=="landuse_park" -> layer.setProperties(fillColor(argb(look.park)),fillOpacity(.9f))
+                    layer.sourceLayer=="building" -> layer.setProperties(fillColor(buildings()),fillOutlineColor(tone {it.casing}))
+                    layer.sourceLayer=="park" || layer.id=="landuse_park" -> layer.setProperties(fillColor(tone {it.park}),fillOpacity(.9f))
                     layer.id.contains("wetland") -> layer.setProperties(fillOpacity(if(night).14f else .45f))
                     layer.id=="terra-waves" -> layer.setProperties(fillOpacity(look.waves))
-                    layer.id=="water" -> layer.setProperties(fillColor(classes(look.river,
-                        "ocean" to look.sea,"lake" to look.lake,"pond" to look.lake,"swimming_pool" to look.pool)))
-                    layer.id=="landcover_sand" -> layer.setProperties(fillOpacity(1f),fillColor(Expression.raw(
-                        """["match",["get","subclass"],["beach"],${rgb(look.beach)},${rgb(look.desert)}]""")))
-                    layer.id=="landcover_wood" || layer.id=="landuse_wood" -> layer.setProperties(fillColor(argb(look.wood)),fillOpacity(.9f))
-                    layer.id=="landcover_grass" || layer.id=="landuse_grass" -> layer.setProperties(fillColor(argb(look.grass)),fillOpacity(.85f))
+                    layer.id=="water" -> layer.setProperties(fillColor(classes {look->listOf("" to look.river,"ocean" to look.sea,"lake" to look.lake,"pond" to look.lake,"swimming_pool" to look.pool)}))
+                    layer.id=="landcover_sand" -> layer.setProperties(fillOpacity(1f),fillColor(blend {look->"""["match",["get","subclass"],["beach"],${rgb(look.beach)},${rgb(look.desert)}]"""}))
+                    layer.id=="landcover_wood" || layer.id=="landuse_wood" -> layer.setProperties(fillColor(tone {it.wood}),fillOpacity(.9f))
+                    layer.id=="landcover_grass" || layer.id=="landuse_grass" -> layer.setProperties(fillColor(tone {it.grass}),fillOpacity(.85f))
                 }
                 is LineLayer -> when {
                     layer.id==CONTACT || layer.id==STREETS -> Unit
-                    layer.id==COAST -> layer.setProperties(lineColor(argb(mix(look.sea,look.shallow,.8f))),lineOpacity(look.coast))
-                    layer.id==SHELF -> layer.setProperties(lineColor(argb(mix(look.sea,look.shallow,.62f))),lineOpacity(look.coast))
-                    layer.id==FOAM -> layer.setProperties(lineColor(argb(mix(look.shallow,0xFFFFFF,if(night).30f else .62f))),
+                    layer.id==COAST -> layer.setProperties(lineColor(tone {mix(it.sea,it.shallow,.8f)}),lineOpacity(look.coast))
+                    layer.id==SHELF -> layer.setProperties(lineColor(tone {mix(it.sea,it.shallow,.62f)}),lineOpacity(look.coast))
+                    layer.id==FOAM -> layer.setProperties(lineColor(tone {mix(it.shallow,0xFFFFFF,if(night).30f else .62f)}),
                         lineOpacity(if(night).14f else .28f))
                     layer.id=="terra-water-edge" -> layer.setProperties(lineOpacity(0f))
-                    layer.id=="terra-sand-edge" -> layer.setProperties(lineColor(argb(look.beach)),lineOpacity(.5f))
-                    layer.id.startsWith("waterway") -> layer.setProperties(lineColor(argb(look.river)))
+                    layer.id=="terra-sand-edge" -> layer.setProperties(lineColor(tone {it.beach}),lineOpacity(.5f))
+                    layer.id.startsWith("waterway") -> layer.setProperties(lineColor(tone {it.river}))
                     layer.sourceLayer!="transportation" || layer.id=="terra-dotted-paths" || layer.id.contains("path") -> Unit
                     layer.id.endsWith("_casing") -> {
-                        layer.setProperties(lineColor(argb(mix(look.land,look.casing,.7f))))
+                        layer.setProperties(lineColor(tone {mix(it.land,it.casing,.7f)}))
                         quiet(layer,true)
                     }
-                    layer.id.contains("rail") -> layer.setProperties(lineColor(argb(look.rail)))
+                    layer.id.contains("rail") -> layer.setProperties(lineColor(tone {it.rail}))
                     else -> {
                         // Main roads stay readable by hierarchy, but lean towards the ground color.
-                        fun road(color:Int)=mix(look.land,color,look.mainRoads)
-                        layer.setProperties(lineColor(classes(look.minor,
-                            "motorway" to road(look.motorway),"trunk" to road(look.motorway),"primary" to road(look.primary),
-                            "secondary" to look.secondary,"tertiary" to look.secondary)))
+                        layer.setProperties(lineColor(classes {look->
+                            fun road(color:Int)=mix(look.land,color,look.mainRoads)
+                            listOf("" to look.minor,"motorway" to road(look.motorway),"trunk" to road(look.motorway),"primary" to road(look.primary),
+                            "secondary" to look.secondary,"tertiary" to look.secondary)}))
                         quiet(layer,false)
                     }
                 }
-                is SymbolLayer -> if(layer.sourceLayer=="water_name")layer.setProperties(textHaloColor(argb(if(night)look.sea else look.shallow)))
-                is FillExtrusionLayer -> if(layer.sourceLayer=="building" && layer.id!=WINDOWS)layer.setProperties(fillExtrusionColor(buildings(look)))
+                is SymbolLayer -> when(layer.sourceLayer) {
+                    "water_name" -> layer.setProperties(textHaloColor(tone {if(night)it.sea else it.shallow}))
+                    "place","transportation_name","poi" -> layer.setProperties(textHaloColor(tone {it.land}))
+                }
+                is FillExtrusionLayer -> if(layer.sourceLayer=="building" && layer.id!=WINDOWS)layer.setProperties(fillExtrusionColor(buildings()))
             }
         }
         windows(night)
@@ -293,7 +294,7 @@ internal class LivingWorldLayers(private val style:Style) {
     fun landmarks(ids:Set<Long>) {
         if(ids==landmarks)return
         landmarks=ids
-        val color=buildings(scene.palette)
+        val color=buildings()
         for(layer in style.layers)if(layer is FillExtrusionLayer && layer.sourceLayer=="building" && layer.id!=WINDOWS)
             layer.setProperties(fillExtrusionColor(color))
     }
@@ -314,7 +315,7 @@ internal class LivingWorldLayers(private val style:Style) {
                 fillExtrusionVerticalGradient(false)).apply {minZoom=14f},walls)
             // The pattern would also cover the roofs: a thin plain cap hides it there.
             put(FillExtrusionLayer(ROOFS,SOURCE).withSourceLayer("building").withFilter(tall).withProperties(
-                fillExtrusionColor(buildings(scene.palette))).apply {minZoom=14f},WINDOWS)
+                fillExtrusionColor(buildings())).apply {minZoom=14f},WINDOWS)
         }
         style.getLayer(WINDOWS)?.setProperties(visibility(if(wanted)Property.VISIBLE else Property.NONE),fillExtrusionVerticalGradient(false),
             fillExtrusionHeight(Expression.raw("""["number",["get","render_height"],0]""")),
@@ -372,21 +373,34 @@ internal class LivingWorldLayers(private val style:Style) {
     }
 
     /** Neighbours get their own tone, picked by their map id; tall buildings catch more light but stay different. */
-    private fun buildings(look:LivingWorldStyle):Expression {
+    private fun buildings()=blend(::buildings)
+
+    private fun buildings(look:LivingWorldStyle):String {
         val pick="""["%",["floor",["/",["to-number",["id"],0],10]],${look.buildings.size}]"""
         fun tones(light:Float)="""["match",$pick,"""+look.buildings.dropLast(1).withIndex()
             .joinToString(",") {"${it.index},${rgb(mix(it.value,look.tall,light))}"}+",${rgb(mix(look.buildings.last(),look.tall,light))}]"
         val plain="""["interpolate",["linear"],["number",["get","render_height"],0],30,${tones(0f)},220,${tones(.4f)}]"""
-        if(landmarks.isEmpty())return Expression.raw(plain)
+        if(landmarks.isEmpty())return plain
         val lit=mix(look.tall,look.warm,if(scene.dark).42f else .16f)
-        return Expression.raw("""["case",["in",["to-number",["id"],0],["literal",[${landmarks.joinToString(",")}]]],${rgb(lit)},$plain]""")
+        return """["case",["in",["to-number",["id"],0],["literal",[${landmarks.joinToString(",")}]]],${rgb(lit)},$plain]"""
     }
 
-    private fun classes(other:Int,vararg colors:Pair<String,Int>):Expression = Expression.raw(
-        """["match",["get","class"],${colors.joinToString(",") {"\"${it.first}\",${rgb(it.second)}"}},${rgb(other)}]""")
+    /** The first color is for every class that is not named. */
+    private fun classes(colors:(LivingWorldStyle)->List<Pair<String,Int>>)=blend {look->
+        val all=colors(look)
+        """["match",["get","class"],${all.drop(1).joinToString(",") {"\"${it.first}\",${rgb(it.second)}"}},${rgb(all.first().second)}]"""
+    }
+
+    private fun tone(color:(LivingWorldStyle)->Int)=blend {rgb(color(it))}
+
+    /** From afar and from close by the map may have its own colors; the map itself blends them while zooming. */
+    private fun blend(color:(LivingWorldStyle)->String):Expression {
+        val near=color(scene.palette)
+        return Expression.raw(if(scene.far===scene.palette)near
+            else """["interpolate",["linear"],["zoom"],${DayDistance.FAR},${color(scene.far)},${DayDistance.NEAR},$near]""")
+    }
 
     private fun mix(from:Int,to:Int,share:Float)=ColorUtils.blendARGB(from,to,share)
-    private fun argb(color:Int)=scene.color(color)
     private fun rgb(color:Int)=scene.color(color).let {
         """["rgb",${it ushr 16 and 255},${it ushr 8 and 255},${it and 255}]"""
     }

@@ -48,21 +48,31 @@ internal class Atmosphere(val horizon:Int,val haze:Int,val strength:Float,val fo
 /** Lighting and colors of the map. Independent of the interface theme. */
 internal enum class MapEnvironment(
     val title:String, val dark:Boolean, val palette:LivingWorldStyle,
-    val light:SceneLight, val grade:ColorGrade, val atmosphere:Atmosphere
+    val light:SceneLight, val grade:ColorGrade, val atmosphere:Atmosphere,
+    /** Colors of the map seen from afar, while buildings are flat. The map blends the two by its zoom. */
+    val far:LivingWorldStyle=palette
 ) {
-    // Muted, so that the ground does not glare in sunlight; buildings differ clearly from each other.
+    // Buildings are grey, dark to light, with a few beige ones. Close by they stand on warm dark ground, from afar on pale paper.
     DAY("DAY",false,
         LivingWorldStyle(
-            land=0xC9BEAC, residential=0xCDC3B2, commercial=0xD0BDA4, industrial=0xB6B3B2, civic=0xC9BBB4, leisure=0xADBF9C,
-            park=0x6C9F70, grass=0x82AB79, wood=0x4E8A62, beach=0xD6BB86, desert=0xC4AD85,
-            sea=0x0C5F82, shallow=0x3BA5A5, river=0x1F7B8D, lake=0x32898D, pool=0x45B3B4,
-            buildings=listOf(0xC2BCB3,0xA19A8F,0x89939D,0xB6A690,0xAFB6BB,0x79858F,0xCCC5BA,0x958A7B,0xB1A9A0), tall=0xD2CDC5,
-            motorway=0xC39171, primary=0xCDAA8E, secondary=0xD6C6B2, minor=0xDDD5C7, casing=0x9B8A76, path=0xBBA688, rail=0x9F9495,
-            label=0x1B3448, warm=0xF0A63C, food=0xF58B58, nightlife=0xE85FA8, culture=0x9A7BE0,
+            land=0xB79C78, residential=0xBCA27F, commercial=0xB3936C, industrial=0xA0917F, civic=0xB59A80, leisure=0x7E9A5E,
+            park=0x4F8A4E, grass=0x679A55, wood=0x37703F, beach=0xE3C486, desert=0xB5935F,
+            sea=0x0A4A70, shallow=0x2F9AA0, river=0x17687C, lake=0x2A7C84, pool=0x38AFB8,
+            buildings=listOf(0xE2E4E6,0x868C94,0xC2C6CA,0x5A616A,0xE0D0B2,0xA2A8AF,0x6E757E,0xF0F0EF,0xB3B8BD), tall=0xDDE0E3,
+            motorway=0x8A5A38, primary=0x9C7048, secondary=0xD8C2A0, minor=0xD3BE9C, casing=0x6F5337, path=0x86663F, rail=0x75665C,
+            label=0x1E1A16, warm=0xF0A63C, food=0xF58B58, nightlife=0xE85FA8, culture=0x9A7BE0,
             glow=.13f, coast=.66f, waves=.22f),
-        SceneLight(0xFFF6E6,.48f,225f,40f,contact=.24f,cast=.18f,castLength=7f),
-        ColorGrade(saturation=1.04f),
-        Atmosphere(0x8AB3C7,0xADC1C7,.34f,fog=0x3A5666,mist=0xA9C0CA)),
+        SceneLight(0xFFF1D8,.60f,225f,48f,contact=.34f,cast=.34f,castLength=11f),
+        ColorGrade(saturation=1.05f),
+        Atmosphere(0x8AB3C7,0xADC1C7,.34f,fog=0x3A5666,mist=0xA9C0CA),
+        far=LivingWorldStyle(
+            land=0xE6DAC2, residential=0xE2D4BA, commercial=0xDFCDB0, industrial=0xD3CABB, civic=0xE0D0BC, leisure=0xA9C08A,
+            park=0x5E9A5C, grass=0x84B070, wood=0x3F7A48, beach=0xF0D79E, desert=0xDDC79C,
+            sea=0x0E5674, shallow=0x3FA9A8, river=0x1F7688, lake=0x318A8C, pool=0x45B8B8,
+            buildings=listOf(0x858C94,0x5A616A,0xA3A8AE,0x6E757E,0xBFA97F,0x949AA1,0x4C535C,0xB0B4B8,0x7A8189), tall=0x6A727B,
+            motorway=0xD08A4A, primary=0xDDA468, secondary=0xFBF4E4, minor=0xF8F1E0, casing=0xA38B6B, path=0xA58A60, rail=0x9A8C7C,
+            label=0x241C16, warm=0xF0A63C, food=0xF58B58, nightlife=0xE85FA8, culture=0x9A7BE0,
+            glow=.13f, coast=.66f, waves=.22f)),
     // Colors follow a photo of Dubai at dusk: deep blue ground, amber roads, dark towers, a peach horizon.
     VICE_CITY("VICE CITY",true,
         LivingWorldStyle(
@@ -83,6 +93,16 @@ internal enum class MapEnvironment(
         /** Sun altitude in degrees: the day ends as the sun touches the horizon. */
         fun forSun(altitude:Double)=if(altitude>=-1.0)DAY else VICE_CITY
     }
+}
+
+/** Where the map changes from its look from afar to the one from close by: as the buildings rise. Map zoom. */
+internal object DayDistance {
+    // Short, because light and dark swap between buildings and ground and would meet halfway.
+    const val FAR=14.0
+    const val NEAR=14.3
+
+    /** 1 from afar, 0 from close by. */
+    fun share(zoom:Double)=((NEAR-zoom)/(NEAR-FAR)).coerceIn(0.0,1.0).toFloat()
 }
 
 /** What the user chose: day and night by the sun, or one of the two kept on. */

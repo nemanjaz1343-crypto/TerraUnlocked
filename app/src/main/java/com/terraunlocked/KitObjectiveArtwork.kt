@@ -78,10 +78,14 @@ internal class KitObjectiveArtwork(@Suppress("UNUSED_PARAMETER") context:Context
     fun draw(canvas:Canvas,category:String,x:Float,y:Float,size:Float,alpha:Int=255,visited:Boolean=false,near:Boolean=false) {
         val key=category.takeIf {it in KitObjectiveCategory.names} ?: "attraction"
         val opacity=alpha.coerceIn(0,255)
-        val night=MapMarkerPolicy.night
-        val bright=tint(key,visited)
-        // On a sunlit map a pale light disappears, so the glow is deeper there.
-        val light=if(night)bright else KitChrome.mix(bright,Color.rgb(150,74,14),.42f)
+        if(!MapMarkerPolicy.night) {
+            // Light cannot be seen in sunlight, so by day a place is a small printed sign.
+            val far=MapMarkerPolicy.dayDistance.coerceIn(0f,1f)
+            if(far>0f)daySign(canvas,key,x,y,size,(opacity*far).toInt(),visited,true,near)
+            if(far<1f)daySign(canvas,key,x,y,size,(opacity*(1f-far)).toInt(),visited,false,near)
+            return
+        }
+        val light=tint(key,visited)
         canvas.save()
         canvas.translate(x,y)
         canvas.scale(size,size)
@@ -96,12 +100,12 @@ internal class KitObjectiveArtwork(@Suppress("UNUSED_PARAMETER") context:Context
             canvas.drawCircle(0f,0f,.34f,ink)
             canvas.scale(.2f,.2f)
             ink.style=Paint.Style.STROKE;ink.strokeWidth=.19f
-            ink.color=KitChrome.mix(bright,Color.WHITE,.35f);ink.alpha=opacity
+            ink.color=KitChrome.mix(light,Color.WHITE,.35f);ink.alpha=opacity
             canvas.drawPath(sign(key),ink)
             canvas.scale(5f,5f)
         } else {
             ink.style=Paint.Style.FILL
-            ink.color=KitChrome.mix(bright,Color.WHITE,.72f);ink.alpha=opacity
+            ink.color=KitChrome.mix(light,Color.WHITE,.72f);ink.alpha=opacity
             canvas.drawCircle(0f,0f,.075f,ink)
         }
         if(visited) {
@@ -109,6 +113,35 @@ internal class KitObjectiveArtwork(@Suppress("UNUSED_PARAMETER") context:Context
             ink.color=light;ink.alpha=opacity*200/255
             canvas.drawCircle(0f,0f,if(near).39f else .2f,ink)
         }
+        canvas.restore()
+    }
+
+    private fun deep(category:String,visited:Boolean):Int=when {
+        visited->Color.rgb(28,112,84)
+        category=="beach" || category=="water"->Color.rgb(16,94,128)
+        category=="park" || category=="camp"->Color.rgb(48,104,52)
+        category=="food"->Color.rgb(176,74,30)
+        category=="event"->Color.rgb(140,46,126)
+        else->Color.rgb(150,88,18)
+    }
+
+    /** From afar a pale disc with a dark rim and its drawing; from close by a dark dot with a pale rim. */
+    private fun daySign(canvas:Canvas,key:String,x:Float,y:Float,size:Float,opacity:Int,visited:Boolean,far:Boolean,near:Boolean) {
+        val dark=Color.rgb(28,34,46)
+        val cream=Color.rgb(255,246,226)
+        val radius=if(near).36f else if(far).3f else .23f
+        val rim=if(visited).07f else .045f
+        canvas.save();canvas.translate(x,y);canvas.scale(size,size)
+        ink.style=Paint.Style.FILL
+        ink.color=Color.BLACK;ink.alpha=opacity*50/255;canvas.drawCircle(0f,.05f,radius*1.12f,ink)
+        ink.color=if(visited)deep(key,true) else if(far)dark else cream;ink.alpha=opacity;canvas.drawCircle(0f,0f,radius,ink)
+        ink.color=if(far)cream else dark;ink.alpha=opacity;canvas.drawCircle(0f,0f,radius-rim,ink)
+        if(far || near) {
+            canvas.scale(radius*.55f,radius*.55f)
+            ink.style=Paint.Style.STROKE;ink.strokeWidth=.2f
+            ink.color=if(far)deep(key,visited) else cream;ink.alpha=opacity
+            canvas.drawPath(sign(key),ink)
+        } else {ink.color=tint(key,visited);ink.alpha=opacity;canvas.drawCircle(0f,0f,.085f,ink)}
         canvas.restore()
     }
 

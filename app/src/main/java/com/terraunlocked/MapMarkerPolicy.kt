@@ -7,6 +7,8 @@ internal object MapMarkerPolicy {
         set(value){field=value.coerceIn(50,150)}
     var mapZoom=16.0
     var night=false
+    /** 1 while the day map shows its look from afar, 0 from close by. */
+    var dayDistance=0f
     var moving=false
     var focusEnabled=true
     var pulseEnabled=true

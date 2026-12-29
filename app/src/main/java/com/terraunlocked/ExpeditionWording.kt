@@ -15,6 +15,7 @@ internal object ExpeditionWording {
     fun noteKind(kind:String):String=when(kind) {
         "CHECKPOINT"->"VISITED PLACE"
         "POI"->"PLACE"
+        "EXPEDITION"->"EXPEDITION"
         else->kind
     }
 }

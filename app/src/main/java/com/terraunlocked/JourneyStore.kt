@@ -54,25 +54,42 @@ internal class JourneyStore(context:Context) {
     }
 
     fun save(ids:List<String>,validIds:Set<String>,start:Boolean=true,
-        durable:Boolean=false) {
+        durable:Boolean=false,keepGuide:Boolean=false) {
         val normalized=JourneyPlanner.normalize(ids,validIds)
         val json=JSONArray()
         normalized.forEach{json.put(it)}
         val edit=prefs.edit().putString("objective_ids",json.toString())
             .putBoolean("enabled",start && normalized.isNotEmpty())
+        if(!keepGuide || normalized.isEmpty())edit.remove("guide_title").remove("guide_started")
         if(durable)check(edit.commit()) {"Journey could not be saved"}
         else edit.apply()
     }
 
     fun clear() {
-        prefs.edit().remove("objective_ids").putBoolean("enabled",false).apply()
+        prefs.edit().remove("objective_ids").remove("guide_title").remove("guide_started").putBoolean("enabled",false).apply()
     }
+
+    /** An expedition composed by the app: its places come out of the fog one after another. */
+    val guided:Boolean get()=started>0L && ids().isNotEmpty()
+    val started:Long get()=prefs.getLong("guide_started",0L)
+    val title:String get()=prefs.getString("guide_title",null) ?: "Expedition"
+    fun begin(ids:List<String>,title:String,now:Long) {
+        save(ids,ids.toSet())
+        prefs.edit().putString("guide_title",title).putLong("guide_started",now).apply()
+    }
+    fun drop(id:String) {
+        val rest=ids()-id
+        save(rest,rest.toSet(),enabled,keepGuide=true)
+    }
+    /** The stops after the next one. Nobody knows them yet. */
+    fun veiled(completed:(String)->Boolean):List<String> =
+        if(guided)ids().filterNot(completed).drop(1) else emptyList()
 
     fun addOrRemove(id:String,validIds:Set<String>):Boolean {
         val existing=ids().toMutableList()
         val added=if(id in existing) {existing.remove(id);false}
             else {existing.add(id);true}
-        save(existing,validIds,existing.isNotEmpty() && enabled)
+        save(existing,validIds,existing.isNotEmpty() && enabled,keepGuide=true)
         return added
     }
 

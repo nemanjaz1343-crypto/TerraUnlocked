@@ -140,8 +140,9 @@ class ExplorationInstrumentedTest {
                 val picture = inst.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
                 File(out, "horizon-$name.jpg").outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                 for (row in listOf(.20f, .22f, .24f)) {
-                    val tones = (picture.width / 8 until picture.width * 3 / 4 step 6).map { android.graphics.Color.green(picture.getPixel(it, (picture.height * row).toInt())) }
-                    worst = maxOf(worst, tones.max() - tones.min())
+                    val tones = (picture.width / 8 until picture.width * 3 / 4 step 6).map { android.graphics.Color.green(picture.getPixel(it, (picture.height * row).toInt())) }.sorted()
+                    // A street name or a road may cross the row, so the outer 5 % on each side do not count.
+                    worst = maxOf(worst, tones[tones.size * 95 / 100] - tones[tones.size * 5 / 100])
                 }
             }
             android.util.Log.i("TERRA_HORIZON", "tone range $worst")

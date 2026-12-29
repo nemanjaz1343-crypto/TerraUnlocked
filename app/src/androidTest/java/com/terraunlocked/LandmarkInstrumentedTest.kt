@@ -41,8 +41,9 @@ class LandmarkInstrumentedTest {
             SystemClock.sleep(2_000)
             inst.runOnMainSync {
                 @Suppress("UNCHECKED_CAST") val tappable = call("tappableObjectives") as List<ReconObjective>
-                assertTrue(drawn().none { it.id in ordinary() })
-                val tower = tappable.first { it.id in ordinary() }
+                // A tower beside the user does carry a marker, and the test may start among them.
+                assertTrue(drawn().none { call("unmarkedTower", it) == true })
+                val tower = tappable.first { call("unmarkedTower", it) == true }
                 android.util.Log.i("TERRA_LANDMARK", "ordinary=$count drawn=${drawn().size} landmarks=${(field("towerChoice").get(activity) as LandmarkPolicy.Choice).landmarks.mapNotNull { id -> tappable.find { it.id == id }?.name }}")
                 assertEquals(true, call("selectTappedObjective", tower))
                 assertEquals(false, call("unmarkedTower", tower))

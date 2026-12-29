@@ -2,6 +2,17 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.60 (versionCode 189) - 2026-12-29
+
+### Added
+- Expeditions: say how much time you have and get a walk of two to six places nearby. Only the next place is known, the others are lights in the fog. Another walk is one tap away, and a place can be skipped.
+- A finished expedition stays in the journal with its places, distance and photos, and opens on the map.
+
+### Changed
+- The day map has more contrast: warm ground, stronger greens, deeper water and grey buildings from dark to light with a few beige ones. From afar the ground is pale, and it turns darker as the buildings rise.
+- By day places are small printed signs instead of lights, which could not be seen in sunlight.
+- Choosing the stops yourself moved to Plan my own.
+
 ## 0.5.59 (versionCode 188) - 2026-12-29
 
 ### Added

@@ -737,7 +737,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun hiddenByFog(o:ReconObjective):Boolean {
         if(!fogOverlay.fogVisible || fogOverlay.opacity==0 || mode=="JOURNEY_PLAN")return false
         if(o.category=="SAVED" || o.id==objectiveStore.active || o.id==pendingObjective?.id || o.id==hologramSelection?.id ||
-            o.id==movingObjectiveId || o.id in journeyStore.ids() || objectiveStore.completed(o.id))return false
+            o.id==movingObjectiveId || objectiveStore.completed(o.id) ||
+            o.id in journeyStore.ids() && o.id !in journeyStore.veiled(objectiveStore::completed))return false
         fogOverlay.currentPosition?.let {
             if(GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=
                 RevealedGround.RADIUS+RevealedGround.REACH)return false
@@ -1902,7 +1903,7 @@ class MainActivity : Activity(), SensorEventListener {
             {if(historyCutoff==null)records else records.filter{it.timestamp<=historyCutoff!!}},
             {if(historyCutoff==null)demo else emptyList()},
             {if(historyCutoff==null)segments else emptyList()},
-            {visibleJournalNotes()}
+            {visibleJournalNotes().filter {it.kind!="EXPEDITION"}}
         )
         // First install: hide GPS route line, keep map reveal. A user who
         // explicitly enables ROUTE retains their choice after restart.
@@ -1999,7 +2000,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.overlays.add(object : Overlay() {
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW") return false
-                val clicked=visibleJournalNotes().asReversed().takeIf{fogOverlay.showCheckpoints}?.firstOrNull { note ->
+                val clicked=visibleJournalNotes().filter {it.kind!="EXPEDITION"}.asReversed().takeIf{fogOverlay.showCheckpoints}?.firstOrNull { note ->
                     val p=mapView.projection.toPixels(GeoPoint(note.latitude,note.longitude),Point())
                     kotlin.math.hypot((event.x-p.x).toDouble(),(event.y-p.y).toDouble())<dp(24)
                 }
@@ -2361,11 +2362,13 @@ class MainActivity : Activity(), SensorEventListener {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
                 if(shadow)return
                 MapMarkerPolicy.mapZoom=mapView.zoomLevelDouble
+                MapMarkerPolicy.dayDistance=DayDistance.share(VectorCameraPolicy.zoom(mapView.projection.worldMapSize,resources.displayMetrics.density))
                 val painter=markerArt
                 val width=mapView.width.toFloat()
                 val height=mapView.height.toFloat()
-                val journeyIds=if(mode=="JOURNEY_PLAN")
-                    journeyDraft.toList() else journeyStore.ids()
+                val guided=mode!="JOURNEY_PLAN" && journeyStore.guided
+                val journeyIds=if(mode=="JOURNEY_PLAN")journeyDraft.toList()
+                    else if(guided)listOfNotNull(journeyStore.next(objectiveStore::completed)) else journeyStore.ids()
                 // Compass rotation redraws the entire map. Reject far-away
                 // world/Dubai pins by cheap geographic bounds before expensive
                 // projection, Paint and canvas operations.
@@ -2423,6 +2426,7 @@ class MainActivity : Activity(), SensorEventListener {
                 buildingHologram?.updateMarkers(qualified.mapNotNull {o->
                     basemap?.floatingObjective(o,o.id==activeId || o.id in journeyIds)
                 })
+                drawExpedition(canvas,mapView)
                 // Plan line is a straight visual sequence, NOT a navigable road.
                 // Draw beneath all objective markers to keep numbers readable.
                 if(journeyIds.size>=2) {
@@ -2519,7 +2523,7 @@ class MainActivity : Activity(), SensorEventListener {
                             rasterHits.add(ObjectiveHit(o,center))
                         }
                         rendered.add(o)
-                        if(inJourney) {
+                        if(inJourney && !guided) {
                             // Ordered Journey badge: the line between stops is
                             // intentionally NOT painted as a navigable road.
                             val bx=x+dp(14)
@@ -4613,10 +4617,350 @@ class MainActivity : Activity(), SensorEventListener {
         status.text=terms.journey+" / NEXT: "+o.name.take(26)
     }
 
-    /** Operations opens the map editor directly; no intermediate menu. */
+    private var expeditionCard:View?=null
+    private var expeditionOffer:ExpeditionPlanner.Route?=null
+    private var expeditionSeed=0
+    private var afterPlaceCard:(()->Unit)?=null
+    private var guideKey:List<String> =emptyList()
+    private var guidePlaces:List<ReconObjective> =emptyList()
+
+    private fun guideStops():List<ReconObjective> {
+        if(!journeyStore.guided)return emptyList()
+        val ids=journeyStore.ids()
+        if(ids!=guideKey) {
+            val known=knownObjectives().associateBy {it.id}
+            guidePlaces=ids.mapNotNull {known[it]}
+            guideKey=ids
+        }
+        return guidePlaces
+    }
+
+    /** An expedition under way continues; otherwise a new walk is offered at once. */
     private fun showOperations() {
         if(mode=="JOURNEY_PLAN")return
-        showJourneyPlanner()
+        if(mode!="VIEW") {status.text="FINISH THE CURRENT MAP EDIT FIRST";return}
+        objectivesPopup?.dismiss()
+        radialMenu?.dismiss()
+        dismissMapSelection()
+        closeWalkCard()
+        if(journeyStore.guided)showExpeditionUnderWay() else {
+            expeditionSeed=(System.currentTimeMillis()/1000).toInt()
+            offerExpedition()
+        }
+    }
+
+    private fun closeExpeditionCard() {
+        expeditionCard?.let {hologramHost.removeView(it)}
+        expeditionCard=null
+        if(expeditionOffer!=null) {expeditionOffer=null;map.invalidate()}
+        if(walkCard==null)mapControlsToggle?.visibility=View.VISIBLE
+    }
+
+    private val expeditionGold=0xffffd79a.toInt()
+    private fun expeditionButton(caption:String,main:Boolean,click:()->Unit)=action(caption).apply {
+        textSize=if(main)16f else 14f
+        isAllCaps=false
+        if(main) {
+            setTextColor(0xff1a2030.toInt());typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            background=GradientDrawable().apply {cornerRadius=dp(14).toFloat();setColor(expeditionGold)}
+        } else {setTextColor(ExpeditionThemes.current.light);background=null}
+        setOnClickListener {click()}
+    }
+    private fun expeditionTitle(text:String)=label(text,23,0xfff8efe0.toInt()).apply {
+        typeface=Typeface.SERIF;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+    }
+    private fun expeditionLine(text:String)=label(text,17,ExpeditionThemes.current.light).apply {
+        typeface=Typeface.create(Typeface.SERIF,Typeface.ITALIC);setPadding(0,dp(10),0,dp(4))
+        breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED
+    }
+    private fun expeditionSheet(animate:Boolean,fill:LinearLayout.()->Unit) {
+        expeditionCard?.let {hologramHost.removeView(it)}
+        val card=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(20),dp(16),dp(20),dp(12))
+            background=KitChrome.panel(ExpeditionThemes.current,dp(20).toFloat())
+            isClickable=true
+            fill()
+        }
+        expeditionCard=card
+        hologramHost.addView(card,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply {setMargins(dp(12),0,dp(12),dp(14))})
+        mapControlsToggle?.visibility=View.GONE
+        if(animate) {
+            card.alpha=0f;card.translationY=dp(24).toFloat()
+            card.animate().alpha(1f).translationY(0f).setDuration(260L).start()
+        }
+        map.invalidate()
+    }
+
+    private fun expeditionTime()=getSharedPreferences("terra_journey_v1",Context.MODE_PRIVATE).getString("time",null)
+        ?.let {saved->ExpeditionTime.entries.firstOrNull {it.name==saved}} ?: ExpeditionTime.TWO_HOURS
+
+    private fun offerExpedition(refreshing:Boolean=false) {
+        val theme=ExpeditionThemes.current
+        val time=expeditionTime()
+        val position=fogOverlay.currentPosition
+        val start=position ?: GeoPoint(map.mapCenter.latitude,map.mapCenter.longitude)
+        val towers=ordinaryTowers()
+        val places=GlobalObjectivePolicy.distinct(emptyList(),(explorationSeeds+
+            globalObjectiveStore.nearby(start.latitude,start.longitude,15.0)+regionalObjectives).distinctBy {it.id}.filter {
+                ExplorationFocus.suggest(it) && objectiveVisible(it) && profileVisible(it) && !objectiveStore.completed(it.id) &&
+                    it.id !in towers && it.category!="SAVED" && !it.category.startsWith("EVENT_")
+            })
+        val route=ExpeditionPlanner.compose(start.latitude,start.longitude,places,time,expeditionSeed)
+        expeditionOffer=route
+        val title=ExpeditionPlanner.title(vectorBasemap?.districtNear(start.latitude,start.longitude),
+            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+        expeditionSheet(!refreshing) {
+            addView(LinearLayout(context).apply {
+                orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+                addView(label("You have",14,theme.muted),LinearLayout.LayoutParams(0,-2,1f))
+                ExpeditionTime.entries.forEach {option->
+                    addView(label(option.label,14,if(option==time)0xff1a2030.toInt() else theme.light).apply {
+                        gravity=Gravity.CENTER;setPadding(dp(14),0,dp(14),0)
+                        isClickable=true;isSelected=option==time;contentDescription="You have ${option.label}"
+                        background=GradientDrawable().apply {
+                            cornerRadius=dp(20).toFloat()
+                            if(option==time)setColor(expeditionGold) else setStroke(dp(1),subtleOutline(theme.muted,130))
+                        }
+                        setOnClickListener {
+                            getSharedPreferences("terra_journey_v1",Context.MODE_PRIVATE).edit().putString("time",option.name).apply()
+                            offerExpedition(true)
+                        }
+                    },LinearLayout.LayoutParams(-2,dp(40)).apply {leftMargin=dp(6)})
+                }
+            },LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(14)})
+            if(route==null) {
+                addView(expeditionTitle("Nothing new within reach"))
+                addView(expeditionLine(if(time==ExpeditionTime.HALF_DAY)"Move the map or come back when more places have loaded." else "Give yourself a little more time."))
+            } else {
+                addView(expeditionTitle(title))
+                addView(label("${route.stops.size} places · about ${ExpeditionPlanner.distance(route.metres)} on foot"+
+                    (if(position==null)" · from the middle of the map" else ""),14,theme.muted).apply {setPadding(0,dp(4),0,0)})
+                addView(expeditionLine(ObjectiveTeasers.forObjective(route.stops.first())))
+                addView(LinearLayout(context).apply {
+                    orientation=LinearLayout.HORIZONTAL
+                    addView(expeditionButton("Set out",true) {beginExpedition(route,title)},LinearLayout.LayoutParams(0,dp(50),1.7f))
+                    addView(expeditionButton("Another",false) {expeditionSeed++;offerExpedition(true)},LinearLayout.LayoutParams(0,dp(50),1f))
+                },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(12)})
+            }
+            addView(label("Plan my own",14,theme.muted).apply {
+                gravity=Gravity.CENTER;isClickable=true
+                setOnClickListener {closeExpeditionCard();showJourneyPlanner()}
+            },LinearLayout.LayoutParams(-1,dp(44)))
+        }
+        if(route!=null)frameOnMap(listOf(start)+route.stops.map {GeoPoint(it.latitude,it.longitude)},.24)
+    }
+
+    private fun beginExpedition(route:ExpeditionPlanner.Route,title:String) {
+        fun start() {
+            route.stops.forEach {globalObjectiveStore.remember(it)}
+            journeyStore.begin(route.stops.map {it.id},title,System.currentTimeMillis())
+            objectiveStore.enabled=true
+            objectiveStore.active=route.stops.first().id
+            closeExpeditionCard()
+            showExpeditionUnderWay()
+            refresh()
+        }
+        if(journeyStore.ids().isEmpty())start()
+        else terraDialog().setTitle("Replace your own plan?")
+            .setMessage("Your saved list of stops will be replaced. Visited places are kept.")
+            .setNegativeButton("Keep it",null).setPositiveButton("Replace") {_,_->start()}.show()
+    }
+
+    private fun showExpeditionUnderWay() {
+        val stops=guideStops()
+        val done=stops.count {objectiveStore.completed(it.id)}
+        val next=stops.firstOrNull {!objectiveStore.completed(it.id)}
+        if(next==null) {finishExpedition();return}
+        val theme=ExpeditionThemes.current
+        expeditionSheet(true) {
+            addView(expeditionTitle(journeyStore.title))
+            addView(label(listOfNotNull("Light ${done+1} of ${stops.size}",ObjectiveTeasers.kind(next),distanceLabel(next)).joinToString(" · "),14,theme.muted)
+                .apply {setPadding(0,dp(4),0,0)})
+            addView(expeditionLine(ObjectiveTeasers.forObjective(next)))
+            addView(LinearLayout(context).apply {
+                orientation=LinearLayout.HORIZONTAL
+                addView(expeditionButton("Show the light",true) {
+                    closeExpeditionCard()
+                    objectiveStore.active=next.id
+                    focusObjective(next)
+                    showObjective(next)
+                },LinearLayout.LayoutParams(0,dp(50),1.7f))
+                addView(expeditionButton("Skip it",false) {
+                    journeyStore.drop(next.id)
+                    objectiveStore.active=journeyStore.next(objectiveStore::completed)
+                    refresh();showExpeditionUnderWay()
+                },LinearLayout.LayoutParams(0,dp(50),1f))
+            },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(12)})
+            addView(label("End expedition",14,theme.muted).apply {
+                gravity=Gravity.CENTER;isClickable=true
+                setOnClickListener {
+                    terraDialog().setTitle("End this expedition?")
+                        .setMessage("Visited places are kept. The remaining lights return to the fog.")
+                        .setNegativeButton("Keep going",null).setPositiveButton("End") {_,_->finishExpedition()}.show()
+                }
+            },LinearLayout.LayoutParams(-1,dp(44)))
+        }
+        val from=fogOverlay.currentPosition
+        frameOnMap(listOfNotNull(from)+GeoPoint(next.latitude,next.longitude),.2)
+    }
+
+    /** Writes the walk into the journal. An expedition without a single visit leaves nothing behind. */
+    private fun finishExpedition() {
+        val visited=guideStops().filter {objectiveStore.completed(it.id)}
+        val started=journeyStore.started;val title=journeyStore.title;val now=System.currentTimeMillis()
+        if(objectiveStore.active in journeyStore.ids())objectiveStore.active=null
+        journeyStore.clear()
+        closeExpeditionCard()
+        if(visited.isEmpty()) {status.text="EXPEDITION ENDED";refresh();return}
+        val walked=ExplorationStats.eligibleSteps(records.filter {!it.manual && it.timestamp in started..now}).sumOf {(a,b)->
+            GlobalObjectivePolicy.distanceMetres(a.latitude,a.longitude,b.latitude,b.longitude)
+        }
+        val between=visited.zipWithNext().sumOf {(a,b)->GlobalObjectivePolicy.distanceMetres(a.latitude,a.longitude,b.latitude,b.longitude)}
+        val distance=if(walked>=between*.8 && walked>50)ExpeditionPlanner.distance(walked)
+            else "about "+ExpeditionPlanner.distance(between*ExpeditionPlanner.STREETS)
+        val last=visited.last()
+        // The time of setting out is kept as the first visit, so notes and backups need no new format.
+        val entry=FieldNote(last.latitude,last.longitude,title,"EXPEDITION",
+            ExpeditionPlanner.record(visited.map {it.name},distance,now-started),now,"✦",emptyList(),listOf(started))
+        notes.clear();notes.addAll(fieldNotes.load())
+        notes.add(entry);fieldNotes.save(notes)
+        status.text="EXPEDITION / IN YOUR JOURNAL"
+        refresh()
+        showExpeditionRecap(entry)
+    }
+
+    private fun expeditionVisits(entry:FieldNote):List<FieldNote> =ExpeditionPlanner.names(entry.body).mapNotNull {name->
+        notes.filter {it.kind=="CHECKPOINT" && it.title==name}.minByOrNull {
+            GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,entry.latitude,entry.longitude)
+        }
+    }
+    private fun expeditionPhotos(entry:FieldNote)=expeditionVisits(entry).mapNotNull {photoFiles(it).lastOrNull()}
+
+    private fun showExpeditionRecap(entry:FieldNote) {
+        val theme=ExpeditionThemes.current
+        dismissMapSelection()
+        closeExpeditionCard()
+        closeWalkCard()
+        val started=entry.visits.firstOrNull() ?: entry.time
+        val visits=expeditionVisits(entry)
+        val steps=records.filter {!it.manual && it.timestamp in started..entry.time}
+        val stops=visits.map {GeoPoint(it.latitude,it.longitude)}.ifEmpty {listOf(GeoPoint(entry.latitude,entry.longitude))}
+        val trail=if(steps.size<10)listOf(stops) else {
+            val parts=ArrayList<MutableList<GeoPoint>>()
+            steps.forEachIndexed {i,p->
+                if(i==0 || !joinsTrace(steps,i))parts.add(ArrayList())
+                parts.last().add(GeoPoint(p.latitude,p.longitude))
+            }
+            parts
+        }
+        walkTrail=trail
+        val card=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(20),dp(16),dp(20),dp(12))
+            background=KitChrome.panel(theme,dp(20).toFloat())
+            isClickable=true
+        }
+        card.addView(label(java.text.SimpleDateFormat("d MMMM yyyy",java.util.Locale.ENGLISH).format(java.util.Date(started)),14,theme.muted))
+        card.addView(expeditionTitle(entry.title))
+        card.addView(label(ExpeditionPlanner.facts(entry.body),14,expeditionGold).apply {setPadding(0,dp(4),0,0)})
+        val photos=expeditionPhotos(entry)
+        if(photos.isNotEmpty())card.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled=false
+            addView(LinearLayout(context).apply {
+                photos.forEach {file->
+                    addView(android.widget.ImageView(context).apply {
+                        scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+                        background=GradientDrawable().apply {cornerRadius=dp(10).toFloat();setColor(theme.dark)}
+                        clipToOutline=true
+                        contentDescription="Photo from this expedition"
+                        setImageBitmap(runCatching {loadOrientedPhoto(File(filesDir,file),360)}.getOrNull())
+                        setOnClickListener {
+                            loadOrientedPhoto(File(filesDir,file))?.let {picture->
+                                terraDialog().setView(android.widget.ImageView(context).apply {setImageBitmap(picture);adjustViewBounds=true})
+                                    .setNegativeButton("Close",null).show()
+                            }
+                        }
+                    },LinearLayout.LayoutParams(dp(104),dp(104)).apply {rightMargin=dp(8)})
+                }
+            })
+        },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(12)})
+        card.addView(expeditionLine(ExpeditionPlanner.names(entry.body).joinToString(ExpeditionPlanner.ARROW)).apply {
+            textSize=15f;maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
+        })
+        card.addView(LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            addView(expeditionButton("Close",true) {closeWalkCard()},LinearLayout.LayoutParams(0,dp(50),1.7f))
+            addView(expeditionButton("Remove",false) {
+                terraDialog().setTitle("Remove this entry?").setMessage("Only this journal entry is removed. Visited places and photos are kept.")
+                    .setNegativeButton("Keep",null).setPositiveButton("Remove") {_,_->
+                        notes.clear();notes.addAll(fieldNotes.load().filterNot {it.kind=="EXPEDITION" && it.time==entry.time})
+                        fieldNotes.save(notes);closeWalkCard();refresh()
+                    }.show()
+            },LinearLayout.LayoutParams(0,dp(50),1f))
+        },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(10)})
+        walkCard=card
+        hologramHost.addView(card,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply {setMargins(dp(12),0,dp(12),dp(14))})
+        mapControlsToggle?.visibility=View.GONE
+        frameOnMap(trail.flatten(),.24)
+        map.invalidate()
+    }
+
+    /** Brings [points] into the part of the map above a card. */
+    private fun frameOnMap(points:List<GeoPoint>,lift:Double,done:()->Unit={}) {
+        if(points.isEmpty() || map.width==0 || map.height==0)return
+        releaseCamera()
+        followUser=false
+        if(::followButton.isInitialized)followButton.text="LOCATE ○"
+        val north=points.maxOf {it.latitude};val south=points.minOf {it.latitude}
+        val west=points.minOf {it.longitude};val east=points.maxOf {it.longitude}
+        val scale=tilesScale()
+        val zoom=(CameraJumpPolicy.zoomForBounds(west,north,east,south,(map.width/scale).toInt(),(map.height/scale).toInt())-.5)
+            .coerceIn(9.0,16.4)
+        val latitude=(north+south)/2
+        val metres=map.height*lift*40075016.0*kotlin.math.cos(Math.toRadians(latitude))/(256*Math.pow(2.0,zoom)*scale)
+        val down=Math.toRadians(VectorCameraPolicy.bearing(map.mapOrientation)+180)
+        flyCamera(GeoPoint(latitude+metres*kotlin.math.cos(down)/111320,
+            (west+east)/2+metres*kotlin.math.sin(down)/(111320*kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(.01))),zoom) {done()}
+    }
+
+    private val expeditionInk=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
+    private val expeditionDots by lazy {android.graphics.DashPathEffect(floatArrayOf(1f,dp(8).toFloat()),0f)}
+    private val expeditionPath=android.graphics.Path()
+    /** Lights joined by a thin thread. It shows the order of the places and is not a street to follow. */
+    private fun drawExpedition(canvas:Canvas,mapView:MapView) {
+        val offer=expeditionOffer
+        if(offer==null && (mode=="JOURNEY_PLAN" || !journeyStore.guided))return
+        val stops=offer?.stops ?: guideStops()
+        fun visited(o:ReconObjective)=offer==null && objectiveStore.completed(o.id)
+        val next=stops.indexOfFirst {!visited(it)}
+        if(next<0)return
+        val points=stops.map {mapView.projection.toPixels(GeoPoint(it.latitude,it.longitude),Point())}
+        fun thread(a:Point,b:Point,bend:Float,alpha:Int,dotted:Boolean) {
+            expeditionPath.rewind()
+            expeditionPath.moveTo(a.x.toFloat(),a.y.toFloat())
+            expeditionPath.quadTo((a.x+b.x)/2f-(b.y-a.y)*bend,(a.y+b.y)/2f+(b.x-a.x)*bend,b.x.toFloat(),b.y.toFloat())
+            expeditionInk.color=if(MapMarkerPolicy.night)0xffffdca6.toInt() else 0xff8a4d12.toInt()
+            expeditionInk.alpha=alpha
+            expeditionInk.strokeWidth=dp(2).toFloat()
+            expeditionInk.pathEffect=if(dotted)expeditionDots else null
+            canvas.drawPath(expeditionPath,expeditionInk)
+        }
+        for(i in 1 until points.size) {
+            val bend=if(i%2==0).12f else -.12f
+            if(i<next)thread(points[i-1],points[i],bend,120,false)
+            else if(i>next)thread(points[i-1],points[i],bend,190,true)
+        }
+        fogOverlay.currentPosition?.let {thread(mapView.projection.toPixels(it,Point()),points[next],.1f,235,false)}
+        stops.forEachIndexed {i,o->
+            if(i<next || i==next && offer==null)return@forEachIndexed
+            val last=i==stops.lastIndex
+            canvas.save()
+            canvas.rotate(-mapView.mapOrientation,points[i].x.toFloat(),points[i].y.toFloat())
+            designKitArt.draw(canvas,"attraction",points[i].x.toFloat(),points[i].y.toFloat(),
+                dp(if(last)64 else if(i==next)56 else 40).toFloat(),if(last || i==next)255 else 170)
+            canvas.restore()
+        }
     }
 
     private fun showObjectives() {
@@ -4857,7 +5201,7 @@ class MainActivity : Activity(), SensorEventListener {
                     journeyDraft.remove(o.id)
                     if(hologramSelection?.id==o.id)closeHologramCard(false)
                     journeyStore.save(journeyStore.ids().filterNot{it==o.id},
-                        validObjectiveIds(),journeyStore.enabled)
+                        validObjectiveIds(),journeyStore.enabled,keepGuide=true)
                     if(movingObjectiveId==o.id)cancelPinMove()
                     if(pendingObjective?.id==o.id)clearMapPreview()
                     objectiveBubble?.dismiss()
@@ -5402,7 +5746,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var placeCard:android.app.Dialog?=null
     /** The card fills the screen until it is touched. [reveal] clears the fog after the first visit. */
     private fun showPlaceCard(o:ReconObjective,reveal:Boolean=false) {
-        val guardian=PlaceGuardian.of(o) ?: return
+        val guardian=PlaceGuardian.of(o)
+        if(guardian==null) {afterPlaceCard?.let {afterPlaceCard=null;it()};return}
         placeCard?.dismiss()
         val visited=objectiveStore.completed(o.id)
         val card=PlaceCardView(this,guardian,o.name,ObjectiveTeasers.forObjective(o))
@@ -5423,7 +5768,10 @@ class MainActivity : Activity(), SensorEventListener {
             addView(hint,LinearLayout.LayoutParams(-1,-2))
             setOnClickListener {dialog.dismiss()}
         })
-        dialog.setOnDismissListener {if(placeCard===dialog)placeCard=null}
+        dialog.setOnDismissListener {
+            if(placeCard===dialog)placeCard=null
+            if(!isFinishing && !isDestroyed)afterPlaceCard?.let {afterPlaceCard=null;it()}
+        }
         placeCard=dialog
         dialog.show()
         if(moving)android.animation.ValueAnimator.ofFloat(0f,1f).apply {
@@ -5537,7 +5885,7 @@ class MainActivity : Activity(), SensorEventListener {
                     orientation=LinearLayout.HORIZONTAL
                     gravity=Gravity.CENTER_VERTICAL
                 }
-                photoFiles(entry).firstOrNull()?.let{filename->
+                (if(entry.kind=="EXPEDITION")expeditionPhotos(entry) else photoFiles(entry)).firstOrNull()?.let{filename->
                     contents.addView(android.widget.ImageView(this).apply{
                         scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
                         setImageBitmap(runCatching {loadOrientedPhoto(File(filesDir,filename),180)}.getOrNull())
@@ -5548,8 +5896,12 @@ class MainActivity : Activity(), SensorEventListener {
                     maxLines=2
                     ellipsize=android.text.TextUtils.TruncateAt.END
                 })
-                summary.addView(label("$date · ${entry.visits.size} visits · $photos photos",11,sepia))
-                if(entry.body.isNotBlank()&&entry.kind!="VOICE"&&entry.kind!="PHOTO")
+                summary.addView(label(if(entry.kind=="EXPEDITION")"$date · "+ExpeditionPlanner.facts(entry.body)
+                    else "$date · ${entry.visits.size} visits · $photos photos",11,sepia))
+                if(entry.kind=="EXPEDITION")summary.addView(label(ExpeditionPlanner.names(entry.body).joinToString(ExpeditionPlanner.ARROW),12,ink).apply {
+                    maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+                })
+                else if(entry.body.isNotBlank()&&entry.kind!="VOICE"&&entry.kind!="PHOTO")
                     summary.addView(label(entry.body.take(100),12,ink))
                 contents.addView(summary,LinearLayout.LayoutParams(0,-2,1f))
                 card.addView(contents)
@@ -5566,6 +5918,7 @@ class MainActivity : Activity(), SensorEventListener {
         dialog.show()
     }
     private fun showExisting(note:FieldNote) {
+        if(note.kind=="EXPEDITION") {showExpeditionRecap(note);return}
         if(!GpsDisplayPolicy.validCoordinate(note.latitude,note.longitude))return
         val current=notes.find { it.time==note.time } ?: return
         val ink=sand
@@ -7636,6 +7989,8 @@ class MainActivity : Activity(), SensorEventListener {
                         // UI failure must never delete a successfully stored image.
                         runCatching {
                             refresh();showObjectiveDetails(objective)
+                            if(!wasCompleted && journeyStore.guided && id in journeyStore.ids())
+                                afterPlaceCard={dismissMapSelection();showExpeditionUnderWay()}
                             if(!wasCompleted)showPlaceCard(objective,reveal=true)
                         }
                     }.onFailure {
@@ -8130,6 +8485,7 @@ class MainActivity : Activity(), SensorEventListener {
         val points=walk.trail.flatten()
         if(points.isEmpty() || map.width==0 || map.height==0)return
         dismissMapSelection()
+        closeExpeditionCard()
         releaseCamera()
         closeWalkCard()
         followUser=false
@@ -8399,6 +8755,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if(recoveryMode) {super.onBackPressed();return}
+        if(expeditionCard!=null) {closeExpeditionCard();return}
         if(walkCard!=null) {closeWalkCard();return}
         if(measure)toggleRuler(false)
         else if(hologramCard!=null)closeHologramCard(false)
