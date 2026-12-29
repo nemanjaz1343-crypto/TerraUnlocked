@@ -50,7 +50,8 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 
 class MainActivity : Activity(), SensorEventListener {
-    private companion object {const val REQUEST_RECOVERY_FILE=95}
+    private companion object {const val REQUEST_RECOVERY_FILE=95
+        const val REQUEST_PLACE_PHOTO=97}
     private val markerArt by lazy { ObjectiveMarkerArt(this) }
     private val olive:Int get()=ExpeditionThemes.current.screen
     private val sand:Int get()=ExpeditionThemes.current.light
@@ -66,14 +67,19 @@ class MainActivity : Activity(), SensorEventListener {
     private var mapControlsToggle:Button? = null
     private var markJournalDrawer:View?=null
 
+    /** The journal tab gives way to everything that needs the full width. */
+    private fun placeJournalTab() {
+        val wanted=if(mapControlsHidden || mode=="MOVE" || expeditionCard!=null || walkCard!=null ||
+            expeditionPalette?.visibility==View.VISIBLE || (hologramCard!=null && !compactHologram))View.GONE else View.VISIBLE
+        markJournalDrawer?.let {if(it.visibility!=wanted)it.visibility=wanted}
+    }
     private fun updateMapChrome() {
         val opacity=1f
         mapChrome.forEach {
             it.alpha=opacity
-            it.visibility=if(mapControlsHidden)View.GONE else View.VISIBLE
+            it.visibility=if(mapControlsHidden || mode=="MOVE")View.GONE else View.VISIBLE
         }
-        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE ||
-            (hologramCard!=null && !compactHologram))View.GONE else View.VISIBLE
+        placeJournalTab()
         mapControlsToggle?.apply {
             text=if(mapControlsHidden)"⌃" else "⌄"
             contentDescription=if(mapControlsHidden)"Show map controls" else "Hide map controls"
@@ -1352,65 +1358,88 @@ class MainActivity : Activity(), SensorEventListener {
     private var navigationTarget:Long?=null
     private var movingPinTime:Long?=null
     private var movingObjectiveId:String?=null
-    private var movePinBar:LinearLayout?=null
-    private var movingPreview:GeoPoint?=null
-    private var movingOriginalNote:FieldNote?=null
-    private var pinMoveReticle:View?=null
+    private var movingFrom:GeoPoint?=null
+    private var movingCaption:TextView?=null
 
-    private fun chooseMoveDestination(point:GeoPoint) {
-        if(movingPinTime==null && movingObjectiveId==null)return
-        if(!GpsDisplayPolicy.validCoordinate(point.latitude,point.longitude))return
-        val target=GeoPoint(point.latitude,point.longitude)
-        movingPreview=target
-        movingPinTime?.let {id->
-            val index=notes.indexOfFirst {it.time==id}
-            if(index>=0)notes[index]=notes[index].copy(
-                latitude=target.latitude,longitude=target.longitude)
+    /** The mark stands still and the map slides below it, so the finger never covers the spot. */
+    private fun startPinMove(from:GeoPoint) {
+        dismissMapSelection()
+        closeWalkCard()
+        closeExpeditionCard()
+        movingFrom=from
+        mode="MOVE"
+        followUser=false
+        expeditionPalette?.visibility=View.GONE
+        updateMapChrome()
+        expeditionSheet(true) {
+            addView(expeditionTitle("Slide the map under the needle"))
+            movingCaption=label("",14,ExpeditionThemes.current.muted).apply {setPadding(0,dp(4),0,0)}
+            addView(movingCaption)
+            addView(LinearLayout(context).apply {
+                orientation=LinearLayout.HORIZONTAL
+                addView(expeditionButton("Leave it here",true) {savePinMove()},LinearLayout.LayoutParams(0,dp(50),1.7f))
+                addView(expeditionButton("Cancel",false) {cancelPinMove(true)},LinearLayout.LayoutParams(0,dp(50),1f))
+            },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(12)})
         }
-        status.text="MOVE PIN / DRAG OR TAP MAP / CONFIRM TO SAVE"
-        pinMoveReticle?.invalidate()
+        updateMoveCaption()
+        flyCamera(from,maxOf(map.zoomLevelDouble,16.4))
+        status.text="MOVE PIN"
         refresh()
     }
-    private fun cancelPinMove() {
-        movingOriginalNote?.let {original->
-            val index=notes.indexOfFirst {it.time==original.time}
-            if(index>=0)notes[index]=original
-        }
-        movingOriginalNote=null
-        movingPreview=null
+    private fun moveTarget()=GeoPoint(map.mapCenter.latitude,map.mapCenter.longitude)
+    /** Zero until the map really was slid: its centre is only as exact as a pixel. */
+    private fun movedMetres(from:GeoPoint):Double {
+        val target=moveTarget()
+        val metres=GlobalObjectivePolicy.distanceMetres(from.latitude,from.longitude,target.latitude,target.longitude)
+        val pixel=40075016.0*kotlin.math.cos(Math.toRadians(from.latitude))/(256*Math.pow(2.0,map.zoomLevelDouble)*tilesScale())
+        return if(metres<maxOf(.5,3*pixel))0.0 else metres
+    }
+    private fun updateMoveCaption() {
+        val from=movingFrom ?: return
+        val metres=movedMetres(from)
+        val text=if(metres==0.0)"Still where it was" else if(metres<1000)"${metres.toInt()} m from where it was" else "%.1f km from where it was".format(java.util.Locale.US,metres/1000)
+        movingCaption?.let {if(it.text.toString()!=text)it.text=text}
+    }
+    private fun endPinMove() {
         movingPinTime=null
         movingObjectiveId=null
-        movePinBar?.visibility=View.GONE
+        movingFrom=null
+        movingCaption=null
         mode="VIEW"
-        pinMoveReticle?.invalidate()
-        status.text="MOVE PIN / CANCELLED"
+        closeExpeditionCard()
+        updateMapChrome()
         refresh()
     }
+    private fun cancelPinMove(reopen:Boolean=false) {
+        cameraFlight?.cancel()
+        val note=if(reopen)movingPinTime?.let {id->notes.find {it.time==id}} else null
+        endPinMove()
+        status.text="MOVE PIN / CANCELLED"
+        if(note!=null)showExisting(note)
+    }
     private fun savePinMove() {
-        val target=movingPreview
-        if(target==null){status.text="MOVE PIN / CHOOSE A LOCATION FIRST";return}
+        // A flight that has not landed yet would leave the mark on the way.
+        cameraFlight?.end()
+        val target=moveTarget()
+        val from=movingFrom ?: return
         if(!GpsDisplayPolicy.validCoordinate(target.latitude,target.longitude))return
+        val moved=movedMetres(from)>0
         val noteId=movingPinTime
+        var note:FieldNote?=null
         if(noteId!=null) {
             val index=notes.indexOfFirst{it.time==noteId}
             if(index>=0) {
-                notes[index]=notes[index].copy(
-                    latitude=target.latitude,longitude=target.longitude)
-                fieldNotes.save(notes)
+                if(moved) {
+                    notes[index]=notes[index].copy(latitude=target.latitude,longitude=target.longitude)
+                    fieldNotes.save(notes)
+                }
+                note=notes[index]
             }
         }
-        movingObjectiveId?.let {id->
-            objectiveStore.moveCustom(id,target.latitude,target.longitude)
-        }
-        movingOriginalNote=null
-        movingPreview=null
-        movingPinTime=null
-        movingObjectiveId=null
-        movePinBar?.visibility=View.GONE
-        mode="VIEW"
-        pinMoveReticle?.invalidate()
+        if(moved)movingObjectiveId?.let {id->objectiveStore.moveCustom(id,target.latitude,target.longitude)}
+        endPinMove()
         status.text="MOVE PIN / LOCATION SAVED"
-        refresh()
+        note?.let {showExisting(it)}
     }
 
     private var historyCutoff:Long?=null
@@ -1860,7 +1889,7 @@ class MainActivity : Activity(), SensorEventListener {
         })
         root.addView(startupCredit,LinearLayout.LayoutParams(-1,-2))
         map = FreeRotationMapView(this,
-            canRotate={mapRotationMode==MapRotationMode.FREE && mode=="VIEW"},
+            canRotate={mapRotationMode==MapRotationMode.FREE && (mode=="VIEW" || mode=="MOVE")},
             canTilt={vectorBasemap?.isAvailable()==true},
             onRotate={northAnimation?.cancel();followUser=false
                 updateMiniCompass()
@@ -1902,8 +1931,7 @@ class MainActivity : Activity(), SensorEventListener {
         fogOverlay = DiscoveryFogOverlay(
             {if(historyCutoff==null)records else records.filter{it.timestamp<=historyCutoff!!}},
             {if(historyCutoff==null)demo else emptyList()},
-            {if(historyCutoff==null)segments else emptyList()},
-            {visibleJournalNotes().filter {it.kind!="EXPEDITION"}}
+            {if(historyCutoff==null)segments else emptyList()}
         )
         // First install: hide GPS route line, keep map reveal. A user who
         // explicitly enables ROUTE retains their choice after restart.
@@ -2000,10 +2028,7 @@ class MainActivity : Activity(), SensorEventListener {
         map.overlays.add(object : Overlay() {
             override fun onSingleTapConfirmed(event:MotionEvent,mapView:MapView):Boolean {
                 if(mode!="VIEW") return false
-                val clicked=visibleJournalNotes().filter {it.kind!="EXPEDITION"}.asReversed().takeIf{fogOverlay.showCheckpoints}?.firstOrNull { note ->
-                    val p=mapView.projection.toPixels(GeoPoint(note.latitude,note.longitude),Point())
-                    kotlin.math.hypot((event.x-p.x).toDouble(),(event.y-p.y).toDouble())<dp(24)
-                }
+                val clicked=fieldMarkAt(map.screenTouch(event))
                 if(measure) {
                     val point=clicked?.let{GeoPoint(it.latitude,it.longitude)}
                         ?: mapView.projection.fromPixels(event.x.toInt(),event.y.toInt())
@@ -2482,7 +2507,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val rasterHits=ArrayList<ObjectiveHit>()
                 val rendered=ArrayList<ReconObjective>()
                 all.forEach {o->
-                    val location=if(o.id==movingObjectiveId) movingPreview else null
+                    val location:GeoPoint?=null
                     val p=mapView.projection.toPixels(location ?: GeoPoint(o.latitude,o.longitude),Point())
                     val x=p.x.toFloat();val y=p.y.toFloat()
                     val selected=objectiveStore.active==o.id || pendingObjective?.id==o.id
@@ -2667,43 +2692,9 @@ class MainActivity : Activity(), SensorEventListener {
                 return false
             }
         })
-        // Relocation gesture has priority over map pan, markers and radial tools.
-        // The dragged pin follows the finger; neither GPS data nor the original
-        // saved location is changed until CONFIRM is pressed.
+        // The user's own marks stand upright above the buildings and the fog.
         map.overlays.add(object:Overlay() {
-            private var dragging=false
-            override fun onTouchEvent(event:MotionEvent,mapView:MapView):Boolean {
-                if(mode!="MOVE" || (movingPinTime==null && movingObjectiveId==null))return false
-                if(event.pointerCount>1){dragging=false;return false}
-                when(event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        dragging=true
-                        val p=mapView.projection.fromPixels(event.x.toInt(),event.y.toInt())
-                        chooseMoveDestination(GeoPoint(p.latitude,p.longitude))
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if(dragging) {
-                            val p=mapView.projection.fromPixels(event.x.toInt(),event.y.toInt())
-                            val next=GeoPoint(p.latitude,p.longitude)
-                            val prior=movingPreview
-                            if(prior==null || gap(prior,next)>1.5f)
-                                chooseMoveDestination(next)
-                        }
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if(dragging) {
-                            val p=mapView.projection.fromPixels(event.x.toInt(),event.y.toInt())
-                            chooseMoveDestination(GeoPoint(p.latitude,p.longitude))
-                        }
-                        dragging=false
-                        return true
-                    }
-                    MotionEvent.ACTION_CANCEL -> {dragging=false;return true}
-                }
-                return true
-            }
+            override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {if(!shadow)drawFieldMarks(canvas,mapView)}
         })
         map.overlays.add(object:Overlay() {
             override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {
@@ -2906,38 +2897,6 @@ class MainActivity : Activity(), SensorEventListener {
             refresh()
         }},LinearLayout.LayoutParams(0,dp(48),1f))
         mapArea.addView(previewControls,FrameLayout.LayoutParams(-1,dp(54),Gravity.BOTTOM))
-        val movingBar=LinearLayout(this).apply {
-            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
-            background=tacticalPanel();visibility=View.GONE
-        }
-        movePinBar=movingBar
-        movingBar.addView(action("× CANCEL").apply {
-            setOnClickListener{cancelPinMove()}
-        },LinearLayout.LayoutParams(0,dp(49),1f))
-        movingBar.addView(action("✓ CONFIRM NEW LOCATION").apply {
-            setOnClickListener{savePinMove()}
-        },LinearLayout.LayoutParams(0,dp(49),2f))
-        // The crosshair follows the touched location, never the map center.
-        val moveReticle=object:View(this) {
-            private val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color=Color.rgb(246,211,132);strokeWidth=dp(2).toFloat();style=Paint.Style.STROKE
-            }
-            override fun onDraw(c:Canvas) {
-                super.onDraw(c)
-                val target=movingPreview ?: return
-                val projected=map.projection.toPixels(target,Point())
-                val x=projected.x.toFloat();val y=projected.y.toFloat()
-                c.drawCircle(x,y,dp(13).toFloat(),ink)
-                c.drawLine(x-dp(23),y,x-dp(16),y,ink)
-                c.drawLine(x+dp(16),y,x+dp(23),y,ink)
-                c.drawLine(x,y-dp(23),x,y-dp(16),ink)
-                c.drawLine(x,y+dp(16),x,y+dp(23),ink)
-            }
-        }
-        pinMoveReticle=moveReticle
-        mapArea.addView(moveReticle,FrameLayout.LayoutParams(-1,-1))
-        moveReticle.isClickable=false
-        mapArea.addView(movingBar,FrameLayout.LayoutParams(-1,dp(54),Gravity.BOTTOM))
         // SNAP placement stays visible as a small high-contrast overlay.
         val snapBar=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL
@@ -3137,10 +3096,18 @@ class MainActivity : Activity(), SensorEventListener {
                 mapControlsHidden=!mapControlsHidden
                 updateMapChrome()
             }
-        }.also {
-            mapArea.addView(it,FrameLayout.LayoutParams(dp(44),dp(44),
+        }.also {toggle->
+            mapArea.addView(toggle,FrameLayout.LayoutParams(dp(44),dp(44),
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {bottomMargin=dp(8)})
+            // The bars and sheets at the bottom edge need this spot for their own text.
+            mapArea.viewTreeObserver.addOnGlobalLayoutListener {
+                val covered=expeditionCard!=null || walkCard!=null || previewBar?.visibility==View.VISIBLE || snapPickBar?.visibility==View.VISIBLE
+                val wanted=if(covered)View.GONE else View.VISIBLE
+                if(toggle.visibility!=wanted)toggle.visibility=wanted
+                placeJournalTab()
+            }
         }
+
         updateHeadingLockUi()
         root.addView(mapArea,LinearLayout.LayoutParams(-1,0,1f))
         // Hidden adapter buttons preserve existing activity actions; visual chrome is Canvas based.
@@ -3756,16 +3723,12 @@ class MainActivity : Activity(), SensorEventListener {
         val ring=RadialMenuView(this,anchor,{radialMenu?.dismiss()}) { choice ->
             radialMenu?.dismiss()
             when(choice) {
-                0 -> showNoteEditor(destinationPoint,"CHECKPOINT")
+                0 -> showMarkSheet(destinationPoint,target?.name ?: building?.second)
                 1 -> showMapPhotoOptions(destinationPoint)
                 2 -> showMapLookup()
-                3 -> if(GpsDisplayPolicy.validCoordinate(destinationPoint.latitude,destinationPoint.longitude)){
-                    notes.add(FieldNote(destinationPoint.latitude,destinationPoint.longitude,target?.name ?: building?.second ?: "Quick pin","POI","",System.currentTimeMillis(),"◆"))
-                    fieldNotes.save(notes);status.text="QUICK PIN SAVED";refresh()
-                }
+                3 -> showMarkSheet(destinationPoint,target?.name ?: building?.second,"CHECKPOINT")
                 4 -> toggleRuler(!measure)
-                5 -> showNoteEditor(destinationPoint,"MEMORY")
-                6 -> showCreateMapObjective(destinationPoint,target,building?.second)
+                5 -> showCreateMapObjective(destinationPoint,target,building?.second)
             }
         }
         val location=IntArray(2)
@@ -3890,51 +3853,196 @@ class MainActivity : Activity(), SensorEventListener {
             showAtLocation(map,Gravity.START or Gravity.CENTER_VERTICAL,dp(8),0)
         }
     }
-    private fun showNoteEditor(where:GeoPoint,kind:String="POI") {
+    private fun showNoteEditor(where:GeoPoint,kind:String="POI")=showMarkSheet(where,null,kind)
+
+    private val markArt by lazy {FieldMarkArt(this)}
+    private val markHits=ArrayList<Pair<FieldNote,android.graphics.PointF>>()
+    /** A mark that is being placed, and the one whose sheet is open. */
+    private var markDraft:FieldNote?=null
+    private var openMark:Long?=null
+
+    private fun drawFieldMarks(canvas:Canvas,mapView:MapView) {
+        markHits.clear()
+        val draft=markDraft
+        val moving=mode=="MOVE"
+        if(!fogOverlay.showCheckpoints && draft==null && openMark==null && !moving)return
+        val size=MapMarkerPolicy.iconScale/100f
+        val zoom=mapView.zoomLevelDouble
+        val far=zoom<15.0
+        map.drawInViewport(canvas) {
+            val camera=vectorBasemap?.hologramCamera()
+            fun place(latitude:Double,longitude:Double):android.graphics.PointF? {
+                if(camera==null)return uprightMarkerPosition(latitude,longitude)
+                return camera.project(latitude,longitude,0.0)?.let {android.graphics.PointF(it.x,it.y)}
+            }
+            fun inside(p:android.graphics.PointF)=p.x>=-dp(30) && p.x<=mapView.width+dp(30) && p.y>=0f && p.y<=mapView.height+dp(60)
+            val head=dp(FieldMarkArt.HEAD.toInt())*size
+            if(fogOverlay.showCheckpoints) {
+                val gap=dp(if(far)30 else 26)*size
+                val shown=ArrayList<Pair<FieldNote,android.graphics.PointF>>()
+                // The newest mark wins where several would cover each other, the others stay as dots; from close by all are drawn.
+                for(note in visibleJournalNotes().asReversed()) {
+                    if(note.kind=="EXPEDITION" || note.time==openMark || moving && note.time==movingPinTime)continue
+                    val p=place(note.latitude,note.longitude) ?: continue
+                    if(!inside(p))continue
+                    if(zoom<18 && shown.any {kotlin.math.hypot(it.second.x-p.x,it.second.y-p.y)<gap}) {markArt.dot(canvas,p.x,p.y);continue}
+                    shown.add(note to p)
+                }
+                shown.sortBy {it.second.y}
+                val quiet=if(draft!=null || openMark!=null || moving)110 else 255*MapMarkerPolicy.iconOpacity/100
+                shown.forEach {(note,p)->
+                    markArt.draw(canvas,p.x,p.y,FieldMark.of(note),if(far).8f*size else size,quiet,far)
+                    markHits.add(note to android.graphics.PointF(p.x,p.y-head*(if(far).8f else 1f)))
+                }
+            }
+            openMark?.let {id->notes.find {it.time==id}}?.let {note->
+                place(note.latitude,note.longitude)?.let {markArt.draw(canvas,it.x,it.y,FieldMark.of(note),1.3f*size)}
+            }
+            if(draft!=null)place(draft.latitude,draft.longitude)?.let {markArt.draw(canvas,it.x,it.y,FieldMark.of(draft),1.3f*size)}
+            if(moving) {
+                val mark=movingPinTime?.let {id->notes.find {it.time==id}}?.let {FieldMark.of(it)} ?: FieldMark.PLACE
+                place(mapView.mapCenter.latitude,mapView.mapCenter.longitude)?.let {markArt.draw(canvas,it.x,it.y,mark,1.45f*size)}
+            }
+        }
+        if(moving)handler.post {updateMoveCaption()}
+    }
+
+    private fun fieldMarkAt(screen:android.graphics.PointF):FieldNote? =markHits.minByOrNull {
+        kotlin.math.hypot(screen.x-it.second.x,screen.y-it.second.y)
+    }?.takeIf {kotlin.math.hypot(screen.x-it.second.x,screen.y-it.second.y)<=dp(26)}?.first
+
+    private fun markChoices(selected:FieldMark?,pick:(FieldMark)->Unit)=LinearLayout(this).apply {
+        orientation=LinearLayout.HORIZONTAL
+        FieldMark.choices.forEach {mark->
+            addView(FieldMarkButton(context,mark).apply {
+                isSelected=mark==selected
+                setOnClickListener {
+                    for(i in 0 until (parent as android.view.ViewGroup).childCount)(parent as android.view.ViewGroup).getChildAt(i).isSelected=false
+                    isSelected=true
+                    pick(mark)
+                }
+            },LinearLayout.LayoutParams(0,dp(52),1f).apply {setMargins(dp(3),0,dp(3),0)})
+        }
+    }
+
+    /** Leaving a mark: it already stands on the map while its meaning is chosen. A name, a note and a photo are optional. */
+    private fun showMarkSheet(where:GeoPoint,name:String?=null,kind:String="POI") {
         if(!GpsDisplayPolicy.validCoordinate(where.latitude,where.longitude))return
-        val ink=sand
-        val sepia=sage
-        val layout=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(17),dp(16),dp(17),dp(15))
-            background=tacticalPanel()
+        dismissMapSelection()
+        closeWalkCard()
+        closeExpeditionCard()
+        val visited=kind=="CHECKPOINT"
+        val start=if(visited)FieldMark.VISITED else if(kind=="MEMORY")FieldMark.NOTE else FieldMark.WORTH
+        markDraft=FieldNote(where.latitude,where.longitude,name.orEmpty(),if(visited)kind else "POI","",0L,start.icon)
+        val theme=ExpeditionThemes.current
+        val area=vectorBasemap?.districtNear(where.latitude,where.longitude)
+        expeditionSheet(true) {
+            val title=expeditionTitle(name ?: if(visited)"You were here" else "Mark this place")
+            addView(title)
+            if(!area.isNullOrBlank())addView(label(area,14,theme.muted).apply {setPadding(0,dp(4),0,0)})
+            if(!visited) {
+                val meaning=label(start.title,18,0xfff8efe0.toInt()).apply {typeface=Typeface.SERIF;setPadding(0,dp(12),0,0)}
+                val line=expeditionLine(start.line).apply {textSize=15f;setPadding(0,dp(3),0,0)}
+                addView(markChoices(start) {mark->
+                    markDraft=markDraft?.copy(icon=mark.icon)
+                    meaning.text=mark.title;line.text=mark.line
+                    map.invalidate()
+                },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(14)})
+                addView(meaning);addView(line)
+            }
+            val words=label("Add a name or a note",14,FieldMarkArt.BRASS).apply {
+                gravity=Gravity.CENTER_VERTICAL;isClickable=true
+                setOnClickListener {
+                    val draft=markDraft ?: return@setOnClickListener
+                    askForWords(draft.title,draft.body) {newTitle,newBody->
+                        markDraft=markDraft?.copy(title=newTitle,body=newBody)
+                        if(newTitle.isNotBlank())title.text=newTitle
+                        text=newBody.ifBlank {"Change the name or the note"}
+                        maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+                    }
+                }
+            }
+            addView(words,LinearLayout.LayoutParams(-1,dp(44)))
+            addView(LinearLayout(context).apply {
+                orientation=LinearLayout.HORIZONTAL
+                addView(expeditionButton("Leave the mark",true) {saveMarkDraft()?.let {status.text="MARK SAVED / "+terms.journal}},LinearLayout.LayoutParams(0,dp(50),1.7f))
+                addView(expeditionButton("Add photo",false) {saveMarkDraft()?.let(::addNotePhoto)},LinearLayout.LayoutParams(0,dp(50),1f))
+            },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
+            addView(label("Cancel",14,theme.muted).apply {
+                gravity=Gravity.CENTER;isClickable=true;setOnClickListener {closeExpeditionCard()}
+            },LinearLayout.LayoutParams(-1,dp(44)))
         }
-        layout.addView(label(terms.journal+" / NEW "+terms.noteKind(kind),13,ink).apply {
-            setTypeface(null,Typeface.BOLD)
-        })
-        val preview=label("◆  SELECT MARKER",14,sepia)
-        layout.addView(preview)
-        val iconBar=LinearLayout(this).apply {gravity=Gravity.CENTER;orientation=LinearLayout.HORIZONTAL}
-        val icons=listOf("◆","⚑","★","✎","▲","●","⌖","▣")
-        var selected=when(kind) {"CHECKPOINT"->"⚑";"MEMORY"->"✎";"CAMP"->"▲";else->"◆"}
-        fun updatePreview() { preview.text=selected+"  MARKER SELECTED" }
-        icons.forEach { glyph ->
-            iconBar.addView(action(glyph).apply {
-                textSize=16f
-                setOnClickListener {selected=glyph;updatePreview()}
-            },LinearLayout.LayoutParams(0,dp(42),1f))
+        bringIntoView(where)
+    }
+
+    private fun saveMarkDraft():FieldNote? {
+        val draft=markDraft ?: return null
+        val mark=FieldMark.of(draft)
+        val note=draft.copy(title=draft.title.ifBlank {mark.title},time=System.currentTimeMillis())
+        notes.clear();notes.addAll(fieldNotes.load())
+        notes.add(note)
+        fieldNotes.save(notes)
+        closeExpeditionCard()
+        refresh()
+        return note
+    }
+
+    private fun askForWords(title:String,body:String,done:(String,String)->Unit) {
+        fun field(value:String,hintText:String)=EditText(this).apply {
+            setText(value);hint=hintText;textSize=16f
+            setTextColor(ExpeditionThemes.current.light);setHintTextColor(ExpeditionThemes.current.muted)
         }
-        layout.addView(iconBar)
-        updatePreview()
-        val title=EditText(this).apply {
-            hint="Name / callsign";setTextColor(ink);setHintTextColor(sepia)
-            textSize=15f;setSingleLine(true)
+        val name=field(title,"Name").apply {setSingleLine(true)}
+        val words=field(body,"What should you remember?").apply {minLines=2;maxLines=5}
+        terraDialog().setView(LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(14),dp(18),dp(6))
+            addView(name);addView(words)
+        }).setNegativeButton("Cancel",null).setPositiveButton("Keep") {_,_->
+            done(name.text.toString().trim(),words.text.toString().trim())
+        }.show()
+    }
+
+    /** Take or choose a photo for a note. Earlier photos stay with it. */
+    private fun addNotePhoto(note:FieldNote) {
+        terraDialog().setItems(arrayOf("Take photo","Choose from gallery")) {_,choice->
+            attachmentNoteTime=note.time
+            val started=runCatching {
+                if(choice==1)startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE);type="image/*"
+                },83) else startActivityForResult(cameraIntent() ?: error("No storage"),84)
+            }.isSuccess
+            if(!started) {attachmentNoteTime=null;status.text="CAMERA OR GALLERY UNAVAILABLE"}
+        }.setNegativeButton("Cancel",null).show()
+    }
+
+    private fun cameraIntent():Intent? {
+        val uri=contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,"terra_"+System.currentTimeMillis()+".jpg")
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
+        }) ?: return null
+        cameraUri=uri
+        return Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(android.provider.MediaStore.EXTRA_OUTPUT,uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
-        val detail=EditText(this).apply {
-            hint="Add a note (optional)";minLines=2;maxLines=4
-            setTextColor(ink);setHintTextColor(sepia);textSize=14f
+    }
+
+    /** A visit belongs to its place, so a new photo has to show up on the card of the place as well. */
+    private fun changeNotePhoto(note:FieldNote) {
+        val place=if(note.kind!="CHECKPOINT")null else knownObjectives().filter {objectiveStore.completed(it.id)}.firstOrNull {o->
+            note.attachments.any {it.startsWith("mission_${o.id}_")} || o.name.equals(note.title,true) &&
+                GlobalObjectivePolicy.distanceMetres(o.latitude,o.longitude,note.latitude,note.longitude)<100
         }
-        layout.addView(title);layout.addView(detail)
-        val dialog=terraDialog()
-            .setView(layout).setNegativeButton("CANCEL",null)
-            .setPositiveButton("SAVE") { _,_ ->
-                notes.add(FieldNote(where.latitude,where.longitude,
-                    title.text.toString().ifBlank{"Untitled"},kind,
-                    detail.text.toString(),System.currentTimeMillis(),selected))
-                fieldNotes.save(notes)
-                status.text="MARKER SAVED"
-                refresh()
-            }.show()
+        if(place!=null)changeObjectivePhoto(place) else addNotePhoto(note)
+    }
+
+    /** The newest photo stands for the note. */
+
+    private fun mainPhoto(note:FieldNote):String? =note.attachments.lastOrNull {it in photoFiles(note)} ?: photoFiles(note).firstOrNull()
+
+    /** Moves the map so that the place stands above an open sheet; [near] also comes close to it. */
+    private fun bringIntoView(point:GeoPoint,near:Boolean=false) {
+        frameOnMap(listOf(point),.2,if(near)maxOf(map.zoomLevelDouble,16.6) else map.zoomLevelDouble)
     }
 
     private fun photoFiles(note:FieldNote):List<String> =
@@ -4641,6 +4749,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(mode!="VIEW") {status.text="FINISH THE CURRENT MAP EDIT FIRST";return}
         objectivesPopup?.dismiss()
         radialMenu?.dismiss()
+        closeExpeditionCard()
         dismissMapSelection()
         closeWalkCard()
         if(journeyStore.guided)showExpeditionUnderWay() else {
@@ -4653,6 +4762,9 @@ class MainActivity : Activity(), SensorEventListener {
         expeditionCard?.let {hologramHost.removeView(it)}
         expeditionCard=null
         if(expeditionOffer!=null) {expeditionOffer=null;map.invalidate()}
+        markDraft=null
+        openMark=null
+        if(mode=="MOVE")cancelPinMove()
         if(walkCard==null)mapControlsToggle?.visibility=View.VISIBLE
     }
 
@@ -4835,7 +4947,7 @@ class MainActivity : Activity(), SensorEventListener {
             GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,entry.latitude,entry.longitude)
         }
     }
-    private fun expeditionPhotos(entry:FieldNote)=expeditionVisits(entry).mapNotNull {photoFiles(it).lastOrNull()}
+    private fun expeditionPhotos(entry:FieldNote)=expeditionVisits(entry).mapNotNull(::mainPhoto)
 
     private fun showExpeditionRecap(entry:FieldNote) {
         val theme=ExpeditionThemes.current
@@ -4864,23 +4976,18 @@ class MainActivity : Activity(), SensorEventListener {
         card.addView(label(java.text.SimpleDateFormat("d MMMM yyyy",java.util.Locale.ENGLISH).format(java.util.Date(started)),14,theme.muted))
         card.addView(expeditionTitle(entry.title))
         card.addView(label(ExpeditionPlanner.facts(entry.body),14,expeditionGold).apply {setPadding(0,dp(4),0,0)})
-        val photos=expeditionPhotos(entry)
+        val photos=visits.mapNotNull {visit->mainPhoto(visit)?.let {visit to it}}
         if(photos.isNotEmpty())card.addView(android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled=false
             addView(LinearLayout(context).apply {
-                photos.forEach {file->
+                photos.forEach {(visit,file)->
                     addView(android.widget.ImageView(context).apply {
                         scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
                         background=GradientDrawable().apply {cornerRadius=dp(10).toFloat();setColor(theme.dark)}
                         clipToOutline=true
-                        contentDescription="Photo from this expedition"
+                        contentDescription="Show where this photo was taken: "+visit.title
                         setImageBitmap(runCatching {loadOrientedPhoto(File(filesDir,file),360)}.getOrNull())
-                        setOnClickListener {
-                            loadOrientedPhoto(File(filesDir,file))?.let {picture->
-                                terraDialog().setView(android.widget.ImageView(context).apply {setImageBitmap(picture);adjustViewBounds=true})
-                                    .setNegativeButton("Close",null).show()
-                            }
-                        }
+                        setOnClickListener {showExisting(visit,near=true)}
                     },LinearLayout.LayoutParams(dp(104),dp(104)).apply {rightMargin=dp(8)})
                 }
             })
@@ -4907,7 +5014,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     /** Brings [points] into the part of the map above a card. */
-    private fun frameOnMap(points:List<GeoPoint>,lift:Double,done:()->Unit={}) {
+    private fun frameOnMap(points:List<GeoPoint>,lift:Double,exact:Double?=null,done:()->Unit={}) {
         if(points.isEmpty() || map.width==0 || map.height==0)return
         releaseCamera()
         followUser=false
@@ -4915,7 +5022,7 @@ class MainActivity : Activity(), SensorEventListener {
         val north=points.maxOf {it.latitude};val south=points.minOf {it.latitude}
         val west=points.minOf {it.longitude};val east=points.maxOf {it.longitude}
         val scale=tilesScale()
-        val zoom=(CameraJumpPolicy.zoomForBounds(west,north,east,south,(map.width/scale).toInt(),(map.height/scale).toInt())-.5)
+        val zoom=exact ?: (CameraJumpPolicy.zoomForBounds(west,north,east,south,(map.width/scale).toInt(),(map.height/scale).toInt())-.5)
             .coerceIn(9.0,16.4)
         val latitude=(north+south)/2
         val metres=map.height*lift*40075016.0*kotlin.math.cos(Math.toRadians(latitude))/(256*Math.pow(2.0,zoom)*scale)
@@ -5121,7 +5228,22 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
     private var proofGpsPending=false
+    /** A visited place stays visited: a nicer photo needs neither GPS nor being there. */
+    private fun changeObjectivePhoto(o:ReconObjective) {
+        if(!objectiveStore.completed(o.id) || objectivePhotoTargetId!=null || proofGpsPending)return
+        terraDialog().setTitle(o.name).setItems(arrayOf("Take photo","Choose from gallery")) {_,choice->
+            objectivePhotoTargetId=o.id
+            val started=runCatching {
+                if(choice==1)startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE);type="image/*"
+                },REQUEST_PLACE_PHOTO) else startActivityForResult(cameraIntent() ?: error("No storage"),87)
+            }.isSuccess
+            if(!started) {objectivePhotoTargetId=null;status.text="CAMERA OR GALLERY UNAVAILABLE"}
+        }.setNegativeButton("Cancel",null).show()
+    }
+
     private fun requestObjectiveProofPhoto(o:ReconObjective) {
+
         if(!PublicExplorationPolicy.allowed(o)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         // Completed destinations can receive a new verified photo. The old
         // photograph and original completion remain intact until save succeeds.
@@ -5362,7 +5484,8 @@ class MainActivity : Activity(), SensorEventListener {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             setOnClickListener {
                 if(compact){expandObjective(o);return@setOnClickListener}
-                if(previous==CheckInPolicy.State.READY || previous==CheckInPolicy.State.VISITED)requestObjectiveProofPhoto(o)
+                if(previous==CheckInPolicy.State.VISITED)changeObjectivePhoto(o)
+                else if(previous==CheckInPolicy.State.READY)requestObjectiveProofPhoto(o)
                 else {
                     val heading=objectiveStore.active==o.id
                     objectiveStore.active=if(heading)null else o.id
@@ -5383,7 +5506,7 @@ class MainActivity : Activity(), SensorEventListener {
                     now-lastKnownFixTime,objectiveStore.completed(o.id))
                 val ready=state==CheckInPolicy.State.READY
                 val title=when(state) {
-                    CheckInPolicy.State.VISITED->if(compact)"Visited" else "Take another photo"
+                    CheckInPolicy.State.VISITED->if(compact)"Visited" else "Change photo"
                     CheckInPolicy.State.READY->if(compact)"Check in" else "Take a photo"
                     CheckInPolicy.State.OUT_OF_RANGE->if(compact)"Check in" else if(objectiveStore.active==o.id)"On your way" else "I want to go there"
                     else->if(compact)"Check in" else if(objectiveStore.active==o.id)"On your way" else "I want to go there"
@@ -5422,6 +5545,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showCompactObjective(o:ReconObjective,detail:String,openDetails:()->Unit) {
         objectiveBubble?.dismiss()
+        closeExpeditionCard()
         closeHologramCard()
         hologramSelection=o
         dismissedHologramId=null
@@ -5460,6 +5584,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun showObjectiveDetails(o:ReconObjective) {
         if(!PublicExplorationPolicy.allowed(o)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
+        closeExpeditionCard()
+        closeWalkCard()
         globalObjectiveStore.remember(o)
         objectiveBubble?.dismiss()
         closeHologramCard(restoreCamera=hologramSelection?.id!=o.id)
@@ -5636,12 +5762,8 @@ class MainActivity : Activity(), SensorEventListener {
             if(saved)options.add("Move pin" to {
                 closeHologramCard(false,restoreCamera=false)
                 restoreCardCamera(false)
-                movingObjectiveId=o.id;movingPinTime=null;movingOriginalNote=null
-                movingPreview=GeoPoint(o.latitude,o.longitude)
-                mode="MOVE";followUser=false
-                map.controller.animateTo(GeoPoint(o.latitude,o.longitude))
-                movePinBar?.visibility=View.VISIBLE;pinMoveReticle?.invalidate()
-                status.text="MOVE "+terms.single+" / TOUCH MAP TO RELOCATE, THEN CONFIRM"
+                movingObjectiveId=o.id;movingPinTime=null
+                startPinMove(GeoPoint(o.latitude,o.longitude))
             })
             options.add("Remove objective" to {confirmDeleteObjective(o)})
             terraDialog().setTitle(o.name).setItems(options.map{it.first}.toTypedArray()){_,index->
@@ -5719,7 +5841,8 @@ class MainActivity : Activity(), SensorEventListener {
                 visibility=View.GONE
             }
             photoPanel.addView(thumb,LinearLayout.LayoutParams(-1,dp(116)))
-            val photoStatus=label("CHECK-IN PHOTO",10,palette.muted)
+            // The button below changes the photo; this line only speaks when there is none.
+            val photoStatus=label("",13,palette.muted).apply {visibility=View.GONE}
             photoPanel.addView(photoStatus)
             info.addView(photoPanel,2)
             hostObjectiveCard(body)
@@ -5737,7 +5860,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
             },onMissing={
-                photoStatus.text="NO SAVED PHOTO"
+                photoStatus.text="No photo saved yet";photoStatus.visibility=View.VISIBLE
             })
             return
         }
@@ -5870,7 +5993,8 @@ class MainActivity : Activity(), SensorEventListener {
         },LinearLayout.LayoutParams(-1,dp(44)).apply {topMargin=dp(8)})
         fun populate(query:String) {
             list.removeAllViews()
-            val entries=visibleJournalNotes().filter{it.title.contains(query,true)||it.body.contains(query,true)}
+            // Unlike the map, the journal also lists visits whose place has its own light.
+            val entries=notes.filter {GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)}.filter{it.title.contains(query,true)||it.body.contains(query,true)}
                 .sortedByDescending{maxOf(it.time,it.visits.lastOrNull()?:0L)}
             if(entries.isEmpty())list.addView(label("Save a pin, photo or note to see it here.",12,sepia))
             entries.forEach {entry->
@@ -5885,7 +6009,7 @@ class MainActivity : Activity(), SensorEventListener {
                     orientation=LinearLayout.HORIZONTAL
                     gravity=Gravity.CENTER_VERTICAL
                 }
-                (if(entry.kind=="EXPEDITION")expeditionPhotos(entry) else photoFiles(entry)).firstOrNull()?.let{filename->
+                (if(entry.kind=="EXPEDITION")expeditionPhotos(entry).firstOrNull() else mainPhoto(entry))?.let{filename->
                     contents.addView(android.widget.ImageView(this).apply{
                         scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
                         setImageBitmap(runCatching {loadOrientedPhoto(File(filesDir,filename),180)}.getOrNull())
@@ -5897,7 +6021,7 @@ class MainActivity : Activity(), SensorEventListener {
                     ellipsize=android.text.TextUtils.TruncateAt.END
                 })
                 summary.addView(label(if(entry.kind=="EXPEDITION")"$date · "+ExpeditionPlanner.facts(entry.body)
-                    else "$date · ${entry.visits.size} visits · $photos photos",11,sepia))
+                    else listOfNotNull(date,"${entry.visits.size} visits".takeIf {entry.visits.size>1},(if(photos==1)"1 photo" else "$photos photos").takeIf {photos>0}).joinToString(" · "),11,sepia))
                 if(entry.kind=="EXPEDITION")summary.addView(label(ExpeditionPlanner.names(entry.body).joinToString(ExpeditionPlanner.ARROW),12,ink).apply {
                     maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
                 })
@@ -5905,7 +6029,7 @@ class MainActivity : Activity(), SensorEventListener {
                     summary.addView(label(entry.body.take(100),12,ink))
                 contents.addView(summary,LinearLayout.LayoutParams(0,-2,1f))
                 card.addView(contents)
-                card.setOnClickListener {dialog.dismiss();showExisting(entry)}
+                card.setOnClickListener {dialog.dismiss();showExisting(entry,near=true)}
                 list.addView(card,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(7)})
             }
         }
@@ -5917,8 +6041,76 @@ class MainActivity : Activity(), SensorEventListener {
         populate("")
         dialog.show()
     }
-    private fun showExisting(note:FieldNote) {
+    /** The sheet of a mark: its photo first, then its name and words. [near] flies to where it was left. */
+    private fun showExisting(note:FieldNote,near:Boolean=false) {
         if(note.kind=="EXPEDITION") {showExpeditionRecap(note);return}
+        if(!GpsDisplayPolicy.validCoordinate(note.latitude,note.longitude) || mode!="VIEW")return
+        val current=notes.find {it.time==note.time} ?: return
+        dismissMapSelection()
+        closeWalkCard()
+        closeExpeditionCard()
+        openMark=current.time
+        val theme=ExpeditionThemes.current
+        val mark=FieldMark.of(current)
+        val photo=mainPhoto(current)
+        expeditionSheet(true) {
+            if(photo!=null)addView(FrameLayout(context).apply {
+                background=GradientDrawable().apply {cornerRadius=dp(12).toFloat();setColor(theme.dark)}
+                clipToOutline=true
+                addView(android.widget.ImageView(context).apply {
+                    scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+                    contentDescription="Photo of "+current.title
+                    setImageBitmap(runCatching {loadOrientedPhoto(File(filesDir,photo),900)}.getOrNull())
+                    setOnClickListener {showPhotoLarge(photo)}
+                },FrameLayout.LayoutParams(-1,-1))
+                addView(photoPill("Change photo") {changeNotePhoto(current)},FrameLayout.LayoutParams(-2,dp(40),Gravity.BOTTOM or Gravity.END).apply {setMargins(0,0,dp(8),dp(8))})
+            },LinearLayout.LayoutParams(-1,dp(170)).apply {bottomMargin=dp(12)})
+            addView(expeditionTitle(current.title))
+            val away=fogOverlay.currentPosition?.let {
+                val metres=GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,current.latitude,current.longitude)
+                if(metres<1000)"${metres.toInt()} m away" else "%.1f km away".format(java.util.Locale.US,metres/1000)
+            }
+            addView(label(listOfNotNull(mark.title.takeIf {it!=current.title},
+                java.text.SimpleDateFormat("d MMMM yyyy",java.util.Locale.ENGLISH).format(java.util.Date(current.time)),away).joinToString(" · "),14,theme.muted)
+                .apply {setPadding(0,dp(4),0,0)})
+            val words=current.body.takeUnless {it.isBlank() || current.kind=="PHOTO" || current.kind=="VOICE" || it.startsWith("OpenStreetMap") || it.startsWith("DESTINATION_MEDIA")}
+            (words ?: mark.line.takeIf {it.isNotEmpty() && photo==null})?.let {addView(expeditionLine(it).apply {textSize=16f;maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END})}
+            val others=photoFiles(current).size-1
+            val media=LinearLayout(context).apply {orientation=LinearLayout.HORIZONTAL}
+            fun extra(text:String,click:()->Unit)=media.addView(label(text,14,FieldMarkArt.BRASS).apply {
+                gravity=Gravity.CENTER_VERTICAL;isClickable=true;setPadding(0,0,dp(20),0);setOnClickListener {click()}
+            },LinearLayout.LayoutParams(-2,dp(44)))
+            voiceFiles(current).firstOrNull()?.let {file->extra("Play voice memo") {playVoiceMemo(file)}}
+            videoFiles(current).firstOrNull()?.let {file->extra("Play video") {playSnapVideo(file)}}
+            if(others>0)extra(if(others==1)"1 earlier photo" else "$others earlier photos") {editNote(current)}
+            if(media.childCount>0)addView(media)
+            addView(LinearLayout(context).apply {
+                orientation=LinearLayout.HORIZONTAL
+                addView(if(photo==null)expeditionButton("Add photo",true) {changeNotePhoto(current)} else expeditionButton("Close",true) {closeExpeditionCard()},
+                    LinearLayout.LayoutParams(0,dp(50),1.5f))
+                addView(expeditionButton("Move",false) {moveFieldPin(current)},LinearLayout.LayoutParams(0,dp(50),1f))
+                addView(expeditionButton("Edit",false) {closeExpeditionCard();editNote(current)},LinearLayout.LayoutParams(0,dp(50),.9f))
+            },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(12)})
+            if(photo==null)addView(label("Close",14,theme.muted).apply {
+                gravity=Gravity.CENTER;isClickable=true;setOnClickListener {closeExpeditionCard()}
+            },LinearLayout.LayoutParams(-1,dp(44)))
+        }
+        bringIntoView(GeoPoint(current.latitude,current.longitude),near)
+    }
+
+    private fun photoPill(text:String,click:()->Unit)=label(text,13,0xfffff3d2.toInt()).apply {
+        gravity=Gravity.CENTER;isClickable=true;setPadding(dp(14),0,dp(14),0)
+        background=GradientDrawable().apply {cornerRadius=dp(20).toFloat();setColor(0xe00b1626.toInt())}
+        setOnClickListener {click()}
+    }
+
+    private fun showPhotoLarge(file:String) {
+        loadOrientedPhoto(File(filesDir,file))?.let {picture->
+            terraDialog().setView(android.widget.ImageView(this).apply {setImageBitmap(picture);adjustViewBounds=true}).setNegativeButton("Close",null).show()
+        }
+    }
+
+    private fun editNote(note:FieldNote) {
         if(!GpsDisplayPolicy.validCoordinate(note.latitude,note.longitude))return
         val current=notes.find { it.time==note.time } ?: return
         val ink=sand
@@ -5930,7 +6122,7 @@ class MainActivity : Activity(), SensorEventListener {
             isClickable=true
             alpha=1f
         }
-        panel.addView(label(terms.journal+" / PIN DETAILS",14,ink).apply {
+        panel.addView(label("Edit mark",14,ink).apply {
             setTypeface(Typeface.SERIF,Typeface.BOLD)
         })
         panel.addView(label("RECORDED / "+java.text.SimpleDateFormat("dd MMM yyyy HH:mm",java.util.Locale.getDefault()).format(java.util.Date(current.time))+" / "+current.visits.size+" VISITS",11,sepia))
@@ -5940,12 +6132,6 @@ class MainActivity : Activity(), SensorEventListener {
             android.location.Location.distanceBetween(position.latitude,position.longitude,current.latitude,current.longitude,out)
             panel.addView(label("DISTANCE / "+(if(out[0]>=1000f)"%.1f km".format(java.util.Locale.US,out[0]/1000f) else "${out[0].toInt()} m"),12,sepia))
         }
-        val moveButton=action("↔ MOVE PIN").apply {
-            applyExpeditionStyle(this)
-        }
-        panel.addView(moveButton,LinearLayout.LayoutParams(-1,dp(43)).apply{
-            topMargin=dp(7);bottomMargin=dp(6)
-        })
         val name=EditText(this).apply {
             setText(current.title);textSize=15f;setSingleLine(true)
             setTextColor(ink);setHintTextColor(sepia);hint="Marker title"
@@ -5960,50 +6146,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         if(current.kind!="PHOTO"&&current.kind!="VOICE")panel.addView(memo)
         var selected=current.icon
-        val iconPreview=label("PIN ICON / $selected   •   TAP TO CHANGE",11,sepia)
-        panel.addView(iconPreview,LinearLayout.LayoutParams(-1,dp(27)).apply{
-            topMargin=dp(4)
+        panel.addView(markChoices(FieldMark.of(current).takeIf {it in FieldMark.choices}) {selected=it.icon},LinearLayout.LayoutParams(-1,-2).apply {
+            topMargin=dp(8);bottomMargin=dp(6)
         })
-        val choices=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
-        val iconButtons=mutableListOf<Pair<String,Button>>()
-        fun highlightSelection() {
-            iconButtons.forEach { (glyph,button) ->
-                button.background=GradientDrawable().apply {
-                    cornerRadius=dp(5).toFloat()
-                    setColor(if(glyph==selected)Color.rgb(123,88,52)
-                        else ExpeditionThemes.current.surface)
-                    setStroke(dp(if(glyph==selected)2 else 1),
-                        if(glyph==selected)Color.rgb(240,217,174)
-                        else ExpeditionThemes.current.gold)
-                }
-                button.setTextColor(if(glyph==selected)Color.WHITE
-                    else ExpeditionThemes.current.light)
-            }
-        }
-        listOf("◆","⚑","★","✎","▲","●","⌖","▣").forEach {glyph->
-            val button=action(glyph).apply {
-                textSize=17f
-                setOnClickListener {
-                    selected=glyph
-                    val idx=notes.indexOfFirst{it.time==current.time}
-                    if(idx>=0) {
-                        // Persist icon immediately; the user need not find SAVE.
-                        notes[idx]=notes[idx].copy(icon=glyph)
-                        fieldNotes.save(notes)
-                        refresh()
-                    }
-                    iconPreview.text="PIN ICON / $glyph   ✓ SAVED"
-                    status.text="PIN ICON UPDATED / $glyph"
-                    highlightSelection()
-                }
-            }
-            iconButtons.add(glyph to button)
-            choices.addView(button,LinearLayout.LayoutParams(0,dp(38),1f).apply{
-                setMargins(dp(1),0,dp(1),0)
-            })
-        }
-        highlightSelection()
-        panel.addView(choices)
         val count=label("PHOTOS / "+photoFiles(current).size+
             "    VIDEO / "+videoFiles(current).size+
             "    AUDIO / "+voiceFiles(current).size,11,sepia)
@@ -6120,7 +6265,6 @@ class MainActivity : Activity(), SensorEventListener {
                 notes.removeAll{it.time==current.time}
                 fieldNotes.save(notes);refresh()
             }.create()
-        moveButton.setOnClickListener {dialog.dismiss();moveFieldPin(current)}
         actions.addView(action("＋ ATTACH").apply {
             setOnClickListener {
                 updateNote();attachmentNoteTime=current.time
@@ -7003,16 +7147,9 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun moveFieldPin(note:FieldNote) {
         movingObjectiveId=null
-        movingOriginalNote=note
+        closeExpeditionCard()
         movingPinTime=note.time
-        movingPreview=GeoPoint(note.latitude,note.longitude)
-        mode="MOVE"
-        followUser=false
-        clearMapPreview()
-        map.controller.animateTo(GeoPoint(note.latitude,note.longitude))
-        movePinBar?.visibility=View.VISIBLE
-        pinMoveReticle?.invalidate()
-        status.text="MOVE PIN / TOUCH OR DRAG PIN, THEN CONFIRM"
+        startPinMove(GeoPoint(note.latitude,note.longitude))
     }
     /**
      * Long-press Journal or choose Known Locations in its drawer.
@@ -7942,10 +8079,11 @@ class MainActivity : Activity(), SensorEventListener {
             finishSnapCamera(requestCode,resultCode,data)
             return
         }
-        if(requestCode==87) {
+        if(requestCode==87 || requestCode==REQUEST_PLACE_PHOTO) {
             val id=objectivePhotoTargetId
-            val uri=cameraUri
-            if(resultCode==RESULT_OK && id!=null && uri!=null) {
+            val uri=if(requestCode==REQUEST_PLACE_PHOTO)data?.data else cameraUri
+            // A picture from the gallery only replaces a photo; it never marks a place as visited.
+            if(resultCode==RESULT_OK && id!=null && uri!=null && (requestCode==87 || objectiveStore.completed(id))) {
                 val objective=knownObjectives()
                     .firstOrNull{it.id==id}
                 if(objective!=null) {
@@ -8001,8 +8139,10 @@ class MainActivity : Activity(), SensorEventListener {
                 } else status.text=terms.single+" NOT COMPLETED / DESTINATION NOT FOUND"
             } else status.text=if(id!=null && objectiveStore.completed(id))
                 "PHOTO UPDATE CANCELLED / COMPLETION KEPT" else terms.single+" NOT COMPLETED / PHOTO CANCELLED"
-            uri?.let {runCatching{contentResolver.delete(it,null,null)}}
-            cameraUri=null
+            if(requestCode==87) {
+                uri?.let {runCatching{contentResolver.delete(it,null,null)}}
+                cameraUri=null
+            }
             objectivePhotoTargetId=null
             return
         }
@@ -8596,8 +8736,7 @@ class MainActivity : Activity(), SensorEventListener {
         refresh()
     }
     private fun refresh() {
-        markJournalDrawer?.visibility=if(mapControlsHidden || expeditionPalette?.visibility==View.VISIBLE ||
-            (hologramCard!=null && !compactHologram))View.GONE else View.VISIBLE
+        placeJournalTab()
         map.invalidate()
     }
     private fun metres(a: DiscoveryPoint, b: DiscoveryPoint): Float {
@@ -8755,6 +8894,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if(recoveryMode) {super.onBackPressed();return}
+        if(mode=="MOVE") {cancelPinMove(true);return}
         if(expeditionCard!=null) {closeExpeditionCard();return}
         if(walkCard!=null) {closeWalkCard();return}
         if(measure)toggleRuler(false)

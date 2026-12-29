@@ -2,6 +2,21 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.61 (versionCode 190) - 2026-12-29
+
+### Added
+- Leave a mark: hold a spot on the map and choose one of six signs (Worth it, Return, Table, Lookout, Hidden, Note). A name, a note and a photo are optional.
+- Change photo: a visited place can get a nicer photo from the camera or the gallery, without going back. It stays visited and the earlier photo is kept.
+
+### Changed
+- Your own marks are fine instruments with a needle on the exact spot, by night and by day. Marks saved earlier are kept and get the new look.
+- Moving a mark: it stands still and the map slides beneath it, with the distance from the old spot. Everything else is out of the way.
+- A photo in the journal leads to the place on the map where it was taken. In an expedition each photo leads to its own place.
+- The journal also lists visits whose place has its own light on the map.
+
+### Fixed
+- Cards at the bottom of the map no longer overlap the journal tab, the arrow button or each other.
+
 ## 0.5.60 (versionCode 189) - 2026-12-29
 
 ### Added

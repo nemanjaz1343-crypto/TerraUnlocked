@@ -19,7 +19,6 @@ class DiscoveryFogOverlay(
     private val records: () -> List<DiscoveryPoint>,
     private val demo: () -> List<DiscoveryPoint>,
     private val segments: () -> List<ManualSegment>,
-    private val notes: () -> List<FieldNote>,
     var radiusMeters: Double = RevealedGround.RADIUS
 ) : Overlay() {
     private data class RevealPulse(val lat:Double,val lon:Double,val start:Long)
@@ -510,50 +509,6 @@ class DiscoveryFogOverlay(
             canvas.drawCircle(xy.x.toFloat(),xy.y.toFloat(),base*(0.45f+0.62f*progress),pulsePaint)
         }
         if(pulses.isNotEmpty())mapView.postInvalidateDelayed(45L)
-        if (showCheckpoints) {
-            val palette = mapOf("CHECKPOINT" to Color.rgb(228,183,85),
-                "POI" to Color.rgb(91,204,210), "MEMORY" to Color.rgb(203,150,220),
-                "CAMP" to Color.rgb(147,198,105), "PHOTO" to Color.rgb(237,174,118), "VOICE" to Color.rgb(239,118,126))
-            notes().forEach { note ->
-                val p=toPoint(mapView,note.latitude,note.longitude)
-                // Do not create multiple Paints, distance badges or strings
-                // for journal markers completely outside the viewport.
-                if(p.x < -90 || p.y < -90 ||
-                    p.x > canvas.width+90 || p.y > canvas.height+90)
-                    return@forEach
-                val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color=palette[note.kind] ?: Color.rgb(228,183,85)
-                }
-                val symbol=if(note.icon=="◆" && note.kind!="POI") when(note.kind) {
-                    "CHECKPOINT"->"⚑";"MEMORY"->"✎";"PHOTO"->"▣";"VOICE"->"◉";"CAMP"->"▲";else->"◆"
-                } else note.icon
-                val iconPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color=MapMarkerPolicy.passive(Color.WHITE,.82f); textSize=29f; textAlign=Paint.Align.CENTER
-                    typeface=android.graphics.Typeface.DEFAULT_BOLD
-                    setShadowLayer(3f,0f,1f,Color.BLACK)
-                }
-                canvas.drawCircle(p.x.toFloat(),p.y.toFloat(),18f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color=MapMarkerPolicy.passive(Color.rgb(25,36,30),.62f)
-                })
-                canvas.drawText(symbol,p.x.toFloat(),p.y+10f,iconPaint)
-                currentPosition?.let { origin ->
-                    val result=FloatArray(1)
-                    android.location.Location.distanceBetween(origin.latitude,origin.longitude,
-                        note.latitude,note.longitude,result)
-                    val distance=if(result[0]<1000) "${result[0].toInt()} m" else "%.1f km".format(result[0]/1000f)
-                    val badge=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color=MapMarkerPolicy.passive(Color.rgb(28,41,33),.61f)
-                    }
-                    val text=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color=MapMarkerPolicy.passive(Color.rgb(238,224,180),.82f);textSize=24f
-                        textAlign=Paint.Align.CENTER;typeface=android.graphics.Typeface.DEFAULT_BOLD
-                    }
-                    val width=text.measureText(distance)+24f
-                    canvas.drawRoundRect(p.x-width/2f,p.y+23f,p.x+width/2f,p.y+55f,11f,11f,badge)
-                    canvas.drawText(distance,p.x.toFloat(),p.y+46f,text)
-                }
-            }
-        }
         if (backtrack && records().size > 1) {
             val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color=Color.rgb(120,210,246);strokeWidth=5f;style=Paint.Style.STROKE
