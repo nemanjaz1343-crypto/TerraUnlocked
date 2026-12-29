@@ -70,7 +70,7 @@ internal object CityRhythm {
 
 /** Adds and colors the Living World layers. Everything is drawn from the tiles already loaded for the map. */
 internal class LivingWorldLayers(private val style:Style) {
-    private var scene=MapEnvironment.DAYLIGHT
+    private var scene=MapEnvironment.DAY
 
     /** Kinds of places in the order they are tested. One layer draws them all, to keep frames cheap. */
     private val kinds=linkedMapOf(
@@ -252,7 +252,7 @@ internal class LivingWorldLayers(private val style:Style) {
                 is FillExtrusionLayer -> if(layer.sourceLayer=="building" && layer.id!=WINDOWS)layer.setProperties(fillExtrusionColor(buildings(look)))
             }
         }
-        windows(night && detail.windows)
+        windows(night)
         style.getLayer(ACTIVITY)?.setProperties(
             circleColor(Expression.raw("""["case",${kinds.entries.joinToString(",") {"${it.value},${rgb(color(look,it.key))}"}},${rgb(look.warm)}]""")),
             circleOpacity(Expression.raw("""["case",${kinds.entries.joinToString(",") {"${it.value},${look.glow*CityRhythm.strength(it.key,hour)}"}},0]""")))
@@ -307,13 +307,13 @@ internal class LivingWorldLayers(private val style:Style) {
         if(wanted && style.getLayer(WINDOWS)==null) {
             val walls=style.layers.lastOrNull {it is FillExtrusionLayer && it.sourceLayer=="building"}?.id ?: return
             val tall=Expression.raw("""[">=",["number",["get","render_height"],0],35]""")
-            for(i in 0..2)style.addImage("$WINDOWS-$i",windowPattern(i))
+            for(i in 0 until FACADES)style.addImage("$WINDOWS-$i",windowPattern(i))
             put(FillExtrusionLayer(WINDOWS,SOURCE).withSourceLayer("building").withFilter(tall).withProperties(
-                fillExtrusionPattern(Expression.raw("""["match",["%",["floor",["/",["to-number",["id"],0],10]],3],0,"$WINDOWS-0",1,"$WINDOWS-1","$WINDOWS-2"]""")),
-                fillExtrusionVerticalGradient(false)).apply {minZoom=16f},walls)
+                fillExtrusionPattern(Expression.raw("""["match",["%",["floor",["/",["to-number",["id"],0],10]],$FACADES],${(0 until FACADES-1).joinToString(",") {"$it,\"$WINDOWS-$it\""}},"$WINDOWS-${FACADES-1}"]""")),
+                fillExtrusionVerticalGradient(false)).apply {minZoom=14f},walls)
             // The pattern would also cover the roofs: a thin plain cap hides it there.
             put(FillExtrusionLayer(ROOFS,SOURCE).withSourceLayer("building").withFilter(tall).withProperties(
-                fillExtrusionColor(buildings(scene.palette))).apply {minZoom=16f},WINDOWS)
+                fillExtrusionColor(buildings(scene.palette))).apply {minZoom=14f},WINDOWS)
         }
         style.getLayer(WINDOWS)?.setProperties(visibility(if(wanted)Property.VISIBLE else Property.NONE),fillExtrusionVerticalGradient(false),
             fillExtrusionHeight(Expression.raw("""["number",["get","render_height"],0]""")),
@@ -326,46 +326,56 @@ internal class LivingWorldLayers(private val style:Style) {
     /**
      * Rhythm of real Dubai facades at night: most rooms are dark, apartments are scattered warm lights,
      * a stairwell is a vertical run of cool ones, and offices light up in short horizontal runs.
+     * Glass towers have thin mullions, stone ones few lights.
      */
     private fun windowPattern(kind:Int):Bitmap {
-        val columns=16;val floors=32;val cell=8
-        val bitmap=Bitmap.createBitmap(columns*cell,floors*cell,Bitmap.Config.ARGB_8888)
+        val columns=12;val floors=24;val cell=12
+        val width=columns*cell;val height=floors*cell
+        val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap)
         val random=java.util.Random(41L+kind)
         val ink=Paint()
-        val warm=intArrayOf(0xFFE9B45C.toInt(),0xFFF3CF8C.toInt(),0xFFD79A48.toInt(),0xFFF6E3B8.toInt())
-        val cool=intArrayOf(0xFFCFE3D2.toInt(),0xFFDDE8EE.toInt(),0xFFBFD9CF.toInt())
+        val warm=intArrayOf(0xFFF2BC62.toInt(),0xFFFAD898.toInt(),0xFFE3A24C.toInt(),0xFFFFEBC2.toInt())
+        val cool=intArrayOf(0xFFD9EDDC.toInt(),0xFFE6F1F7.toInt(),0xFFC9E3D9.toInt())
         val rare=intArrayOf(0xFF63B8BE.toInt(),0xFFC9B2EE.toInt(),0xFF8FD6B0.toInt())
-        fun light(column:Int,floor:Int,color:Int,strength:Int,width:Float=4.5f) {
+        fun light(column:Int,floor:Int,color:Int,strength:Int,share:Float=.62f) {
             ink.color=color;ink.alpha=strength
-            val x=column*cell+1.5f;val y=floor*cell+2f
-            canvas.drawRect(x,y,x+width,y+4f,ink)
+            val x=column*cell+2f;val y=floor*cell+2.5f
+            canvas.drawRect(x,y,x+cell*share,y+6.5f,ink)
         }
-        if(kind==1) {
-            for(floor in 0 until floors)if(random.nextFloat()<.42f) {
+        val glass=kind==3
+        if(glass) {
+            // Thin mullions; the wall itself keeps one even color.
+            ink.color=0xFFC4DCF2.toInt();ink.alpha=34
+            for(column in 0 until columns step 2)canvas.drawRect(column*cell.toFloat(),0f,column*cell+1.5f,height.toFloat(),ink)
+        } else if(kind!=1) {
+            // Balcony slabs, barely visible.
+            ink.color=0xFFAEB6C6.toInt();ink.alpha=if(kind==4)36 else 26
+            for(floor in 0 until floors)canvas.drawRect(0f,floor*cell+10.5f,width.toFloat(),(floor+1)*cell.toFloat(),ink)
+        }
+        if(kind==1 || glass) {
+            for(floor in 0 until floors)if(random.nextFloat()<(if(glass).22f else .42f)) {
                 var column=random.nextInt(columns)
-                repeat(2+random.nextInt(4)) {light(column++%columns,floor,cool[random.nextInt(cool.size)],70+random.nextInt(110),6.5f)}
+                repeat(2+random.nextInt(4)) {light(column++%columns,floor,cool[random.nextInt(cool.size)],110+random.nextInt(120),.86f)}
             }
         } else {
-            // Balcony slabs, barely visible.
-            ink.color=0xFFAEB6C6.toInt();ink.alpha=26
-            for(floor in 0 until floors)canvas.drawRect(0f,floor*cell+7f,columns*cell.toFloat(),floor*cell+8f,ink)
-            for(floor in 0 until floors)for(column in 0 until columns)if(random.nextFloat()<(if(kind==0).075f else .11f)) {
+            val share=when(kind) {0->.10f;2->.16f;else->.05f}
+            for(floor in 0 until floors)for(column in 0 until columns)if(random.nextFloat()<share) {
                 val pick=random.nextFloat()
-                val tones=if(pick<.70f)warm else if(pick<.90f)cool else rare
-                light(column,floor,tones[random.nextInt(tones.size)],130+random.nextInt(120))
+                val tones=if(pick<.72f)warm else if(pick<.92f)cool else rare
+                light(column,floor,tones[random.nextInt(tones.size)],170+random.nextInt(86))
             }
-            if(kind==0)for(floor in 4..10) {light(7,floor,cool[floor%cool.size],215,7f);light(8,floor,cool[floor%cool.size],215,4.5f)}
+            if(kind==0)for(floor in 4..10) {light(5,floor,cool[floor%cool.size],235,.95f);light(6,floor,cool[floor%cool.size],235)}
         }
         return bitmap
     }
 
-    /** Neighbours get one of a few close tones, picked by their map id; tall buildings catch more light. */
+    /** Neighbours get their own tone, picked by their map id; tall buildings catch more light but stay different. */
     private fun buildings(look:LivingWorldStyle):Expression {
-        val tone=look.buildings.dropLast(1).withIndex().joinToString(",") {"${it.index},${rgb(it.value)}"}
-        val plain="""["interpolate",["linear"],["number",["get","render_height"],0],
-            30,["match",["%",["floor",["/",["to-number",["id"],0],10]],${look.buildings.size}],$tone,${rgb(look.buildings.last())}],
-            220,${rgb(look.tall)}]"""
+        val pick="""["%",["floor",["/",["to-number",["id"],0],10]],${look.buildings.size}]"""
+        fun tones(light:Float)="""["match",$pick,"""+look.buildings.dropLast(1).withIndex()
+            .joinToString(",") {"${it.index},${rgb(mix(it.value,look.tall,light))}"}+",${rgb(mix(look.buildings.last(),look.tall,light))}]"
+        val plain="""["interpolate",["linear"],["number",["get","render_height"],0],30,${tones(0f)},220,${tones(.4f)}]"""
         if(landmarks.isEmpty())return Expression.raw(plain)
         val lit=mix(look.tall,look.warm,if(scene.dark).42f else .16f)
         return Expression.raw("""["case",["in",["to-number",["id"],0],["literal",[${landmarks.joinToString(",")}]]],${rgb(lit)},$plain]""")
@@ -389,6 +399,8 @@ internal class LivingWorldLayers(private val style:Style) {
         const val CAST="terra-cast-shadow"
         const val CONTACT="terra-contact-shadow"
         const val STREETS="terra-street-light"
+        /** Apartments, offices, lively apartments, glass, quiet stone. */
+        const val FACADES=5
         const val WINDOWS="terra-windows"
         const val ROOFS="terra-window-roofs"
         const val STREET_WIDTH="""["interpolate",["exponential",2],["zoom"],12.5,5,15,18,18,110]"""

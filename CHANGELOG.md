@@ -2,6 +2,21 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.57 (versionCode 186) - 2026-12-29
+
+### Changed
+- The map now has two looks: Vice City for the night and Day. They change by sunrise and sunset of the viewed place, or with the button and the sun/moon icon beside the TERRA logo. SETTINGS > DISPLAY > MODE can keep one of them on.
+- Day is calmer and darker, so it does not glare.
+- At night the main roads are softer and the sand is darker.
+- Neighbouring buildings differ clearly in tone, and each wall keeps one even color.
+- Hold the sun/moon icon to see sunrise and sunset times.
+
+### Fixed
+- Lit windows were visible only from very close up and not at all with MAP DETAIL on LIGHT. They now show as soon as buildings are drawn in 3D.
+
+### Removed
+- Golden Hour and Midnight lighting, the Expedition interface colors and the extra night palettes.
+
 ## 0.5.56 (versionCode 185) - 2026-12-29
 
 ### Changed

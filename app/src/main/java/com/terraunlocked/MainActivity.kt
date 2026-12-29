@@ -1660,7 +1660,6 @@ class MainActivity : Activity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         offline=getSharedPreferences("terra_privacy_v1",Context.MODE_PRIVATE).getBoolean("offline",false)
         TerraNetwork.offline=offline
-        ExpeditionThemes.load(this)
         MapMarkerPolicy.iconOpacity=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
             .getInt("icon_opacity",MapMarkerPolicy.DEFAULT_OPACITY)
         MapMarkerPolicy.iconScale=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getInt("icon_scale",100)
@@ -1746,7 +1745,7 @@ class MainActivity : Activity(), SensorEventListener {
         weatherView=label("--°",10,sage)
         val cachedTemperature=if(BuildConfig.PLAY_DISTRIBUTION)Int.MIN_VALUE else weatherPrefs.getInt("last_temperature",Int.MIN_VALUE)
         expeditionHeader=ExpeditionHeaderView(this,
-            onTheme={showKitThemes()},
+            onDayNight={toggleDayNight()},
             onExplore={showObjectives()},
             onExpeditions={showOperations()},
             onMap={chooseMapSource()},
@@ -4565,7 +4564,7 @@ class MainActivity : Activity(), SensorEventListener {
             background=tacticalPanel()
             clipToOutline=true
         }
-        panel.addView(label("◎ "+terms.plural+" / "+ExpeditionThemes.current.label.uppercase(),14,sand))
+        panel.addView(label("◎ "+terms.plural,14,sand))
         if(objectiveStore.hasRemoved())panel.addView(action("Restore removed map places").apply {
             setOnClickListener {objectiveStore.restoreRemoved();refresh();showObjectives()}
         },LinearLayout.LayoutParams(-1,dp(40)))
@@ -4799,79 +4798,6 @@ class MainActivity : Activity(), SensorEventListener {
                 } else status.text=terms.single+" / DELETE FAILED"
             }.show().getButton(android.app.AlertDialog.BUTTON_POSITIVE)
             .setTextColor(Color.rgb(227,128,112))
-    }
-
-    private fun applyKitTheme(id:String,force:Boolean=false) {
-        if(!force && ExpeditionThemes.current.id==id)return
-        ExpeditionThemes.select(this,id)
-        styleCameraButtons()
-        updateMapChrome()
-        window.statusBarColor=ExpeditionThemes.current.dark
-        window.navigationBarColor=ExpeditionThemes.current.dark
-        status.setBackgroundColor(ExpeditionThemes.current.dark)
-        status.setTextColor(sage)
-        (status.parent as? View)?.setBackgroundColor(ExpeditionThemes.current.dark)
-        (status.parent?.parent as? View)?.setBackgroundColor(ExpeditionThemes.current.screen)
-        expeditionHeader?.invalidate()
-        expeditionBottom?.invalidate()
-        expeditionPalette?.invalidate()
-        applyAdaptiveMapStyle(true)
-        if(hologramCard!=null)hologramSelection?.let {
-            val eventGroup=selectedEventGroup
-            when {
-                it.id==FOUND_PLACE_ID -> closeHologramCard(false)
-                eventGroup!=null -> {
-                    closeHologramCard(false)
-                    showEventSelection(eventGroup.first,eventGroup.second)
-                }
-                compactHologram -> showObjective(it)
-                else -> showObjectiveDetails(it)
-            }
-        }
-        refresh()
-        refreshOpenObjectives?.invoke()
-    }
-
-    private fun showKitThemes() {
-        val modes=ExpeditionThemes.all()
-        val row=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(9),dp(14),dp(12))}
-        val dialog=terraDialog().setTitle("TERRA STYLE").setView(row)
-            .setNegativeButton("CLOSE",null).create()
-        modes.forEach {theme->
-            row.addView(action(theme.label.uppercase()).apply {
-                background=KitChrome.capsule(theme,theme.id==ExpeditionThemes.current.id,dp(18).toFloat())
-                setTextColor(theme.light)
-                setOnClickListener {applyKitTheme(theme.id);dialog.dismiss()}
-            },LinearLayout.LayoutParams(-1,dp(48)).apply {topMargin=dp(6)})
-        }
-        row.addView(label("VICE CITY  /  NIGHT PALETTES",11,Color.GRAY).apply {setPadding(dp(4),dp(14),0,dp(5))})
-        ExpeditionThemes.viceOptions.forEach { (style,colors) ->
-            val swatch=VectorBasemapPalette.viceNight(style)
-            val item=LinearLayout(this).apply {
-                gravity=Gravity.CENTER_VERTICAL
-                setPadding(dp(14),0,dp(12),0)
-                background=GradientDrawable().apply {
-                    setColor(colors.dark);cornerRadius=dp(14).toFloat()
-                    if(ExpeditionThemes.viceStyle==style)setStroke(dp(1),colors.accent)
-                }
-                setOnClickListener {
-                    ExpeditionThemes.chooseVice(this@MainActivity,style)
-                    // These palettes are night colors of the interface theme, so the map follows the theme.
-                    getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
-                        .putString(MapEnvironmentChoice.PREFERENCE,MapEnvironmentChoice.THEME_NIGHT).apply()
-                    applyKitTheme("VICE_CITY",true)
-                    dialog.dismiss()
-                }
-            }
-            item.addView(label(style,13,colors.light),LinearLayout.LayoutParams(0,-2,1f))
-            for(tint in listOf(swatch.land,swatch.water,swatch.majorRoad,colors.accent,colors.secondary)) {
-                item.addView(View(this).apply { background=GradientDrawable().apply {
-                    shape=GradientDrawable.OVAL;setColor(tint);setStroke(uiStroke(),0x40ffffff)
-                } },LinearLayout.LayoutParams(dp(17),dp(17)).apply{leftMargin=dp(3)})
-            }
-            row.addView(item,LinearLayout.LayoutParams(-1,dp(46)).apply {topMargin=dp(5)})
-        }
-        dialog.show()
     }
 
     private fun hologramCardWidth():Int = minOf(dp(280),(map.width*.84f).toInt(),map.width-dp(16))
@@ -6038,10 +5964,7 @@ class MainActivity : Activity(), SensorEventListener {
             root.addView(spinner,LinearLayout.LayoutParams(-1,dp(46)))
             return spinner
         }
-        heading("1 / YOUR STYLE")
-        val kitModes=ExpeditionThemes.all()
-        val style=choices(kitModes.map{it.label.uppercase()},ExpeditionThemes.current.label.uppercase())
-        heading("2 / WHAT INTERESTS YOU?")
+        heading("1 / WHAT INTERESTS YOU?")
         val checks=DiscoveryPreferences.interests.map{(id,name)->
             id to android.widget.CheckBox(this).apply{
                 text=name
@@ -6049,9 +5972,9 @@ class MainActivity : Activity(), SensorEventListener {
                 root.addView(this)
             }
         }
-        heading("3 / HOW DO YOU EXPLORE?")
+        heading("2 / HOW DO YOU EXPLORE?")
         val travel=choices(DiscoveryPreferences.travelModes,discoveryProfile.travel)
-        heading("4 / WHAT MOTIVATES YOU?")
+        heading("3 / WHAT MOTIVATES YOU?")
         val motivation=choices(DiscoveryPreferences.motivations,discoveryProfile.motivation)
         val enabled=android.widget.CheckBox(this).apply {
             text="Personalize map / recommendations"
@@ -6068,13 +5991,8 @@ class MainActivity : Activity(), SensorEventListener {
                     checks.filter{it.second.isChecked}.map{it.first}.toSet(),
                     travel.selectedItem.toString(),motivation.selectedItem.toString())
                 DiscoveryPreferences.save(this,discoveryProfile)
-                val theme=kitModes[style.selectedItemPosition].id
-                if(theme!=ExpeditionThemes.current.id) {
-                    applyKitTheme(theme)
-                } else {
-                    refresh()
-                    refreshOpenObjectives?.invoke()
-                }
+                refresh()
+                refreshOpenObjectives?.invoke()
             }
             .setNegativeButton("CANCEL",null)
             .create()
@@ -6444,7 +6362,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var environment:MapEnvironment?=null
     private fun environmentChoice():String=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).let {
         MapEnvironmentChoice.restore(it.getString(MapEnvironmentChoice.PREFERENCE,null),
-            it.getString("map_light",null),ExpeditionThemes.viceStyle)
+            it.getString("map_light",null))
     }
     private var towerSource:List<ReconObjective>?=null
     private var towerChoice=LandmarkPolicy.Choice(emptySet(),emptySet())
@@ -6483,9 +6401,18 @@ class MainActivity : Activity(), SensorEventListener {
                 intArrayOf(tone(sky.sky,0xC8),tone(sky.horizon,0x88),tone(sky.haze,0x70),tone(sky.haze,0x30),tone(sky.haze,0))
             else intArrayOf(tone(sky?.horizon ?: 0x0B203C,0xDC),tone(sky?.haze ?: 0x1B4161,0x68),tone(sky?.haze ?: 0x1B4161,0)))
     }
+    private fun toggleDayNight(){
+        val centre=map.mapCenter
+        val bySun=MapEnvironmentChoice.resolve(MapEnvironmentChoice.AUTO,centre.latitude,centre.longitude,java.time.Instant.now())
+        val choice=MapEnvironmentChoice.toggled(environment ?: bySun,bySun)
+        getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
+            .putString(MapEnvironmentChoice.PREFERENCE,choice).apply()
+        applyAdaptiveMapStyle(true)
+        status.text=(environment ?: bySun).title+if(choice==MapEnvironmentChoice.AUTO)" / AUTO" else " / STAYS ON"
+    }
     private fun chooseEnvironment(done:()->Unit){
         val choices=MapEnvironmentChoice.order
-        terraDialog().setTitle("LIGHTING")
+        terraDialog().setTitle("DAY / NIGHT")
             .setSingleChoiceItems(choices.map(MapEnvironmentChoice::title).toTypedArray(),
                 choices.indexOf(environmentChoice())){dialog,i->
                 getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
@@ -6526,41 +6453,19 @@ class MainActivity : Activity(), SensorEventListener {
             environment=scene
             atmosphereView?.background=horizonHaze()
         }
-        val night=scene?.dark ?: (choice==MapEnvironmentChoice.THEME_NIGHT)
+        val night=scene.dark
+        expeditionHeader?.dayMode=!night
         MapMarkerPolicy.night=night
         atmosphereView?.alpha=if(tiltedMap && vectorBasemap?.isAvailable()==true)mapAtmosphereAlpha(freePitch) else 0f
         updateVectorBasemap()
         val options=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         MapMarkerPolicy.focusEnabled=options.getBoolean("focus_mode",true)
         MapMarkerPolicy.pulseEnabled=false
-        val theme=ExpeditionThemes.current.id
-        val weather=0
-        val key=theme+night+weather+scene
+        val key=scene.name
         if(!force && appliedMapLight==key)return
         appliedMapLight=key
         if(::fogOverlay.isInitialized)fogOverlay.setAtmosphere(night,scene)
-        val filter=if(!night && weather==0)null else if(!night)android.graphics.ColorMatrixColorFilter(floatArrayOf(.94f,0f,0f,0f,0f,0f,.96f,0f,0f,0f,0f,0f,1f,0f,3f,0f,0f,0f,1f,0f)) else if(theme=="VICE_CITY")viceCityMapFilter() else {
-            // Invert luminance while retaining source chroma: blue water, green parks,
-            // warm roads and neutral labels instead of a monochrome tint.
-            val offsets=when(theme){
-                "EXPLORER"->floatArrayOf(224f,237f,245f)
-                "CIVIL"->floatArrayOf(230f,236f,250f)
-                else->floatArrayOf(232f,239f,248f)
-            }
-            val palette=android.graphics.ColorMatrix(floatArrayOf(
-                .18f,-.78f,-.27f,0f,offsets[0]-weather*5f,
-                -.31f,-.30f,-.26f,0f,offsets[1]-weather*3f,
-                -.31f,-.78f,.22f,0f,offsets[2]+weather*5f,
-                0f,0f,0f,1f,0f))
-            val saturation=android.graphics.ColorMatrix().apply{setSaturation(.75f)}
-            palette.postConcat(saturation)
-            palette.postConcat(android.graphics.ColorMatrix(floatArrayOf(
-                .75f,0f,0f,0f,12f,
-                0f,.75f,0f,0f,12f,
-                0f,0f,.75f,0f,12f,
-                0f,0f,0f,1f,0f)))
-            android.graphics.ColorMatrixColorFilter(palette)
-        }
+        val filter=if(night)viceCityMapFilter() else null
         map.overlayManager.tilesOverlay.setColorFilter(filter)
         map.invalidate()
     }
@@ -7210,7 +7115,7 @@ class MainActivity : Activity(), SensorEventListener {
             setTypeface(Typeface.SERIF,Typeface.BOLD)
             letterSpacing=.11f
         },LinearLayout.LayoutParams(-1,dp(30)))
-        panel.addView(label("EXPEDITION / TOOLS & DISPLAY",10,sage).apply {
+        panel.addView(label("TOOLS & DISPLAY",10,sage).apply {
             gravity=Gravity.CENTER
         },LinearLayout.LayoutParams(-1,dp(20)))
         val tabBar=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
@@ -7253,7 +7158,7 @@ class MainActivity : Activity(), SensorEventListener {
                     "◷  TIME MACHINE" to {showTimeMachine()}
                 )
                 "DISPLAY"->listOf(
-                    "LIGHTING  "+MapEnvironmentChoice.title(environmentChoice()).substringBefore(" /") to {chooseEnvironment {render(tab)}},
+                    "MODE  "+MapEnvironmentChoice.title(environmentChoice()).substringBefore(" /") to {chooseEnvironment {render(tab)}},
                     "MAP DETAIL  ${renderDetailChoice()?.title ?: "AUTO"}" to {chooseRenderDetail {render(tab)}},
                     "LIT WINDOWS  ${if(litWindows()) "ON" else "OFF"}" to {
                         getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
@@ -7436,31 +7341,6 @@ class MainActivity : Activity(), SensorEventListener {
                         }
                     })
                 },LinearLayout.LayoutParams(-1,dp(42)))
-                optionGrid.addView(label("INTERFACE COLOR / CHOOSE STYLE",12,sand).apply {
-                    setPadding(dp(5),dp(7),0,dp(4))
-                    setTypeface(Typeface.SERIF,Typeface.BOLD)
-                })
-                val themes=LinearLayout(this).apply {
-                    orientation=LinearLayout.HORIZONTAL
-                }
-                ExpeditionThemes.all().forEach {palette ->
-                    val selected=palette.id==ExpeditionThemes.current.id
-                    val button=action((if(selected)"✓ " else "")+palette.label.uppercase()).apply {
-                        textSize=10f
-                        setTextColor(palette.light)
-                        background=KitChrome.capsule(palette,selected,dp(18).toFloat())
-                        setOnClickListener {
-                            if(!selected) {
-                                applyKitTheme(palette.id)
-                                render(tab)
-                            }
-                        }
-                    }
-                    themes.addView(button,LinearLayout.LayoutParams(0,dp(48),1f).apply {
-                        setMargins(dp(2),dp(2),dp(2),dp(2))
-                    })
-                }
-                optionGrid.addView(themes)
             }
         }
         tabs.forEach {tab->

@@ -24,9 +24,8 @@ internal class BuildingHologramView(
     private val density = resources.displayMetrics.density
     private fun dp(value: Float) = value * density
     private val night get() = MapMarkerPolicy.night
-    private val grading get()=VectorBasemapPalette.forTheme(ExpeditionThemes.current.id,night)
-    private val ink get() = if(night)grading.selection else
-        if(ExpeditionThemes.current.id=="VICE_CITY")Color.rgb(0,92,111) else Color.rgb(112,75,16)
+    private val grading get()=VectorBasemapPalette.base(night)
+    private val ink get() = if(night)grading.selection else Color.rgb(0,92,111)
     private val fillInk get()=grading.selection
     private val kitArt=KitObjectiveArtwork(context)
     var isVisited:(String)->Boolean={false}
@@ -66,19 +65,16 @@ internal class BuildingHologramView(
     internal var benchmarkDrawSelection=true
     private var publishedCamera:HologramCamera?=null
     private var publishedNight=false
-    private var publishedTheme=""
     private var publishedOpacity=-1
     private var publishedScale=-1
 
     fun updatePresentation(camera:HologramCamera?) {
-        val theme=ExpeditionThemes.current.id
         val opacity=MapMarkerPolicy.iconOpacity
         val scale=MapMarkerPolicy.iconScale
-        if(publishedCamera===camera && publishedNight==night && publishedTheme==theme &&
+        if(publishedCamera===camera && publishedNight==night &&
             publishedOpacity==opacity && publishedScale==scale)return
         publishedCamera=camera
         publishedNight=night
-        publishedTheme=theme
         publishedOpacity=opacity
         publishedScale=scale
         if(current!=null || previous!=null || markers.isNotEmpty() || events.isNotEmpty() || userPosition!=null)invalidate()

@@ -77,7 +77,6 @@ class BetaUpgradeInstrumentedTest {
             .putFloat("zoom",17.2f).commit()
         context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
             .putInt("fog_strength",71).putInt("building_transparency",38).commit()
-        ExpeditionThemes.select(context,"VICE_CITY")
         val theme=context.getSharedPreferences("terra_ui_theme",Context.MODE_PRIVATE)
         assertTrue(theme.edit().putString("selected","VICE_CITY").commit())
     }
@@ -422,7 +421,6 @@ class BetaUpgradeInstrumentedTest {
         val display=context.getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         assertEquals(71,display.getInt("fog_strength",0))
         assertEquals(38,display.getInt("building_transparency",0))
-        ExpeditionThemes.load(context)
         assertEquals("VICE_CITY",ExpeditionThemes.current.id)
     }
     @Test fun verifyFogRenderProjection() {

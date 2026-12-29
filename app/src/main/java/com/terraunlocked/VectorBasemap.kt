@@ -57,7 +57,6 @@ internal class VectorBasemap(
     private var renderer: MapLibreMap? = null
     private var enabled = false
     private var night = false
-    private var theme = ExpeditionThemes.current.id
     private var labels = BasemapLabels.ALL
     private var buildingOpacity = 1f
     private var footpathsVisible=true
@@ -145,15 +144,10 @@ internal class VectorBasemap(
         }
     }
 
-    private var lastViceStyle=""
     fun configure(selected:Boolean,offline:Boolean,nightMode:Boolean,labelMode:BasemapLabels) {
         val requested = selected && !offline
         val wasEnabled = enabled
         val labelsChanged = labels != labelMode
-        val selectedTheme = ExpeditionThemes.current.id
-        val themeChanged = theme != selectedTheme || lastViceStyle!=ExpeditionThemes.viceStyle
-        lastViceStyle=ExpeditionThemes.viceStyle
-        theme = selectedTheme
         enabled = requested
         val lightChanged = night != nightMode
         night = nightMode
@@ -170,7 +164,7 @@ internal class VectorBasemap(
         view.visibility = View.VISIBLE
         if (!wasEnabled) syncCamera()
         if (!styleRequested) loadStyle()
-        if (!wasEnabled || themeChanged || lightChanged || environment!=null && livingHour!=currentHour()) style?.let(::applyPalette)
+        if (!wasEnabled || lightChanged || environment!=null && livingHour!=currentHour()) style?.let(::applyPalette)
         if (!wasEnabled || labelsChanged || lightChanged) style?.let(::applyLabels)
         if (!wasEnabled && renderedStyle) updateVisibility(true)
     }
@@ -423,7 +417,7 @@ internal class VectorBasemap(
     }
 
     private fun applyPalette(style: Style) {
-        val palette = environment?.let(VectorBasemapPalette::forEnvironment) ?: VectorBasemapPalette.forTheme(theme, night)
+        val palette = environment?.let(VectorBasemapPalette::forEnvironment) ?: VectorBasemapPalette.base(night)
         style.light?.apply {
             setAnchor("map")
             setPosition(Position.fromPosition(1.35f,305f,if(night)45f else 52f))
@@ -434,7 +428,7 @@ internal class VectorBasemap(
             when (layer) {
                 is BackgroundLayer -> layer.setProperties(backgroundColor(palette.land))
                 is HillshadeLayer -> if(layer.id=="terra-relief") layer.setProperties(
-                    visibility(if(theme=="EXPEDITION")Property.VISIBLE else Property.NONE),
+                    visibility(Property.NONE),
                     hillshadeIlluminationAnchor(Property.HILLSHADE_ILLUMINATION_ANCHOR_MAP),
                     hillshadeIlluminationDirection(305f),
                     hillshadeExaggeration(if(night).27f else .48f),
@@ -511,7 +505,7 @@ internal class VectorBasemap(
         for (layer in style.layers) if (isBuilding(layer)) layer.setProperties(
             fillExtrusionHeight(Expression.raw("""["number",["get","render_height"],0]""")),
             fillExtrusionBase(Expression.raw("""["number",["get","render_min_height"],0]""")),
-            fillExtrusionVerticalGradient(true)
+            fillExtrusionVerticalGradient(false)
         )
     }
 
@@ -746,12 +740,12 @@ internal class VectorBasemap(
     }
 
     private fun applyBuildingColors(style: Style) {
-        val palette=VectorBasemapPalette.forTheme(theme,night)
+        val palette=VectorBasemapPalette.base(night)
         val color=palette.building
         style.layers.forEach { layer ->
             when {
                 layer is FillLayer && layer.sourceLayer == "building" ->
-                    layer.setProperties(fillColor(VectorBasemapPalette.forTheme(theme,night).roof),fillOutlineColor(color))
+                    layer.setProperties(fillColor(VectorBasemapPalette.base(night).roof),fillOutlineColor(color))
                 layer is FillExtrusionLayer && layer.sourceLayer == "building" ->
                     layer.setProperties(fillExtrusionColor(Expression.switchCase(
                         Expression.raw("""["all",["has","render_height"],[">=",["number",["get","render_height"],0],35]]"""),

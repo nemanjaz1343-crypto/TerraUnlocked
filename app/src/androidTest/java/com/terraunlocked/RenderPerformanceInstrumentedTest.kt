@@ -51,10 +51,9 @@ class RenderPerformanceInstrumentedTest {
         prefs(context,"terra_updates").edit().putLong("last_check",System.currentTimeMillis()).commit()
         prefs(context,"terra_map_view_v1").edit().putString("lat",center.latitude.toString())
             .putString("lon",center.longitude.toString()).putFloat("zoom",17.15f).commit()
-        prefs(context,"terra_display_options_v1").edit().putString("map_environment","THEME_NIGHT")
+        prefs(context,"terra_display_options_v1").edit().putString("map_environment","VICE_CITY")
             .putBoolean("tilted_map",true).putFloat("last_pitch",46f)
             .putInt("building_transparency",0).putInt("fog_strength",55).commit()
-        ExpeditionThemes.select(context,"VICE_CITY")
         val fixture=List(900) { i ->
             DiscoveryPoint(center.latitude+((i/30)-15)*.00012,
                 center.longitude+((i%30)-15)*.00012,true,1_785_000_000_000L+i)

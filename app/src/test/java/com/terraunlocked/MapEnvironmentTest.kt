@@ -44,28 +44,36 @@ class MapEnvironmentTest {
         fun at(time: String, lat: Double, lon: Double) =
             MapEnvironmentChoice.resolve(MapEnvironmentChoice.AUTO, lat, lon, Instant.parse(time))
         // Dubai is UTC+4: noon, shortly before sunset, after sunset and at night.
-        assertEquals(MapEnvironment.DAYLIGHT, at("2026-12-29T08:20:00Z", 25.08, 55.14))
-        assertEquals(MapEnvironment.GOLDEN_HOUR, at("2026-12-29T13:20:00Z", 25.08, 55.14))
-        assertEquals(MapEnvironment.VICE_CITY_DUSK, at("2026-12-29T14:00:00Z", 25.08, 55.14))
-        assertEquals(MapEnvironment.MIDNIGHT, at("2026-12-29T20:00:00Z", 25.08, 55.14))
+        assertEquals(MapEnvironment.DAY, at("2026-12-29T08:20:00Z", 25.08, 55.14))
+        assertEquals(MapEnvironment.DAY, at("2026-12-29T13:20:00Z", 25.08, 55.14))
+        assertEquals(MapEnvironment.VICE_CITY, at("2026-12-29T14:00:00Z", 25.08, 55.14))
+        assertEquals(MapEnvironment.VICE_CITY, at("2026-12-29T20:00:00Z", 25.08, 55.14))
         // The same moment is daytime in New York.
-        assertEquals(MapEnvironment.DAYLIGHT, at("2026-12-29T17:00:00Z", 40.71, -74.0))
+        assertEquals(MapEnvironment.DAY, at("2026-12-29T17:00:00Z", 40.71, -74.0))
         assertEquals(0.0, SolarCycle.altitude(25.08, 55.14,
             SolarCycle.snapshot(25.08, 55.14, Instant.parse("2026-12-29T08:00:00Z")).day.sunset!!), 1.2)
     }
 
-    @Test fun savedChoicesSurviveAndPresetsIgnoreTheTheme() {
-        fun restore(saved: String?, light: String? = null, vice: String = "Classic") = MapEnvironmentChoice.restore(saved, light, vice)
-        assertEquals("AUTO", restore(null))
-        assertEquals("AUTO", restore("REMOVED"))
-        assertEquals("DAYLIGHT", restore(null, "DAY"))
-        assertEquals("MIDNIGHT", restore(null, "NIGHT"))
-        assertEquals("THEME_NIGHT", restore(null, null, "Marina Blue"))
-        for (e in MapEnvironment.entries) {
-            assertEquals(e.name, restore(e.name, "DAY", "Marina Blue"))
-            assertEquals(e, MapEnvironmentChoice.resolve(e.name, 0.0, 0.0, Instant.EPOCH))
-        }
-        assertNull(MapEnvironmentChoice.resolve(MapEnvironmentChoice.THEME_DAY, 0.0, 0.0, Instant.EPOCH))
+    @Test fun savedChoicesOfEarlierVersionsBecomeDayOrNight() {
+        fun restore(saved: String?, light: String? = null) = MapEnvironmentChoice.restore(saved, light)
+        assertEquals("AUTO", restore(null)); assertEquals("AUTO", restore("REMOVED")); assertEquals("AUTO", restore("AUTO", "DAY"))
+        for (old in listOf("DAY", "DAYLIGHT", "GOLDEN_HOUR", "THEME_DAY")) assertEquals("DAY", restore(old))
+        for (old in listOf("VICE_CITY", "VICE_CITY_DUSK", "MIDNIGHT", "THEME_NIGHT")) assertEquals("VICE_CITY", restore(old))
+        assertEquals("DAY", restore(null, "DAY")); assertEquals("VICE_CITY", restore(null, "NIGHT"))
+        for (e in MapEnvironment.entries) assertEquals(e, MapEnvironmentChoice.resolve(e.name, 0.0, 0.0, Instant.EPOCH))
+    }
+
+    @Test fun theSwitchReturnsToAutomaticWhenItAgreesWithTheSun() {
+        val day = MapEnvironment.DAY; val night = MapEnvironment.VICE_CITY
+        assertEquals("VICE_CITY", MapEnvironmentChoice.toggled(day, day))
+        assertEquals("AUTO", MapEnvironmentChoice.toggled(night, day))
+        assertEquals("DAY", MapEnvironmentChoice.toggled(night, night))
+        assertEquals("AUTO", MapEnvironmentChoice.toggled(day, night))
+    }
+
+    @Test fun neighbouringBuildingsHaveClearlyDifferentTones() {
+        val tones = MapEnvironment.VICE_CITY.palette.buildings.map(::sum)
+        assertTrue(tones.toSet().size >= 8 && tones.max() - tones.min() > 150)
     }
 
     @Test fun detailFollowsTheDevice() {

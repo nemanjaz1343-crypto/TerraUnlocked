@@ -50,101 +50,64 @@ internal enum class MapEnvironment(
     val title:String, val dark:Boolean, val palette:LivingWorldStyle,
     val light:SceneLight, val grade:ColorGrade, val atmosphere:Atmosphere
 ) {
-    GOLDEN_HOUR("GOLDEN HOUR",false,
+    // Muted, so that the ground does not glare in sunlight; buildings differ clearly from each other.
+    DAY("DAY",false,
         LivingWorldStyle(
-            land=0xEADBC5, residential=0xEDDFCB, commercial=0xF1D8B2, industrial=0xD2C6BC, civic=0xE6CDC1, leisure=0xCACB9C,
-            park=0x8FA968, grass=0xA8B97A, wood=0x6C8F5A, beach=0xF8D898, desert=0xE6C28E,
-            sea=0x1B6785, shallow=0x6ACBBE, river=0x3C8C9A, lake=0x529F9F, pool=0x78D4CC,
-            buildings=listOf(0xF8EEE1,0xEEE0CD,0xE0DBD8,0xF4E1C7), tall=0xFFF9EE,
-            motorway=0xD9AE84, primary=0xE3C39E, secondary=0xEDD7B8, minor=0xF3E4CC, casing=0xBB9E80, path=0xCBAE86, rail=0xB6A596,
-            label=0x3B2C24, warm=0xF09A2E, food=0xEE7F45, nightlife=0xD8609A, culture=0x9870C8,
-            glow=.16f, coast=.70f, waves=.30f),
-        SceneLight(0xFFE8CB,.54f,262f,54f,contact=.30f,cast=.26f,castLength=15f),
-        ColorGrade(contrast=1.04f,saturation=1.05f,tint=0xFFB060,tintAmount=.03f),
-        Atmosphere(0xFFC487,0xF6D9B4,.48f,fog=0x35344A,mist=0xBFA79A)),
-    DAYLIGHT("DAYLIGHT",false,
-        LivingWorldStyle(
-            land=0xEFE5D3, residential=0xF1E7D8, commercial=0xF6E0C6, industrial=0xDDDADB, civic=0xEFE0DE, leisure=0xD6E4C4,
-            park=0x8DC78E, grass=0xA6D29B, wood=0x67B07F, beach=0xF9DFA6, desert=0xEDD6AB,
-            sea=0x0E7FA8, shallow=0x52DAD1, river=0x2CA3B4, lake=0x43B4B4, pool=0x5CE0DC,
-            buildings=listOf(0xF4EFE7,0xE4DCD0,0xD3D7D9,0xECDDC6), tall=0xFDFAF5,
-            motorway=0xE9B99E, primary=0xF1D0BA, secondary=0xF8EADA, minor=0xFFFBF4, casing=0xC9B7A3, path=0xD9C4A6, rail=0xBDB2B4,
-            label=0x23405A, warm=0xF0A63C, food=0xF58B58, nightlife=0xE85FA8, culture=0x9A7BE0,
-            glow=.13f, coast=.72f, waves=.30f),
+            land=0xC9BEAC, residential=0xCDC3B2, commercial=0xD0BDA4, industrial=0xB6B3B2, civic=0xC9BBB4, leisure=0xADBF9C,
+            park=0x6C9F70, grass=0x82AB79, wood=0x4E8A62, beach=0xD6BB86, desert=0xC4AD85,
+            sea=0x0C5F82, shallow=0x3BA5A5, river=0x1F7B8D, lake=0x32898D, pool=0x45B3B4,
+            buildings=listOf(0xC2BCB3,0xA19A8F,0x89939D,0xB6A690,0xAFB6BB,0x79858F,0xCCC5BA,0x958A7B,0xB1A9A0), tall=0xD2CDC5,
+            motorway=0xC39171, primary=0xCDAA8E, secondary=0xD6C6B2, minor=0xDDD5C7, casing=0x9B8A76, path=0xBBA688, rail=0x9F9495,
+            label=0x1B3448, warm=0xF0A63C, food=0xF58B58, nightlife=0xE85FA8, culture=0x9A7BE0,
+            glow=.13f, coast=.66f, waves=.22f),
         SceneLight(0xFFF6E6,.48f,225f,40f,contact=.24f,cast=.18f,castLength=7f),
         ColorGrade(saturation=1.04f),
-        Atmosphere(0xBFE0EE,0xDCEBEE,.42f,fog=0x2B4454,mist=0x93AEBA)),
+        Atmosphere(0x8AB3C7,0xADC1C7,.34f,fog=0x2B4454,mist=0x93AEBA)),
     // Colors follow a photo of Dubai at dusk: deep blue ground, amber roads, dark towers, a peach horizon.
-    VICE_CITY_DUSK("VICE CITY DUSK",true,
+    VICE_CITY("VICE CITY",true,
         LivingWorldStyle(
             land=0x232C3F, residential=0x283247, commercial=0x30374C, industrial=0x262E40, civic=0x2E384E, leisure=0x2A3F4A,
-            park=0x2A4F49, grass=0x33594F, wood=0x23443F, beach=0xA8927A, desert=0x4C4A50,
+            park=0x2A4F49, grass=0x33594F, wood=0x23443F, beach=0x867562, desert=0x3D3B40,
             sea=0x1B3154, shallow=0x44809B, river=0x1F4263, lake=0x265069, pool=0x3FA9B8,
-            buildings=listOf(0x47536C,0x3E4A63,0x3A4866,0x4B5066), tall=0x5D6A86,
-            motorway=0xD69339, primary=0xAE7738, secondary=0x7A6048, minor=0x465069, casing=0x151B29, path=0x5F6A82, rail=0x4A546B,
+            buildings=listOf(0x2E374B,0x4A566E,0x34425F,0x626B80,0x3E4A63,0x555362,0x2D4259,0x6C7286,0x434C5E), tall=0x586480,
+            motorway=0xA0743B, primary=0x86613A, secondary=0x605045, minor=0x3D465C, casing=0x151B29, path=0x5F6A82, rail=0x4A546B,
             label=0xEEF2FF, warm=0xFFB85E, food=0xFF8E66, nightlife=0xFF5AB0, culture=0xAD86FF,
-            glow=.24f, coast=.62f, waves=.16f, mainRoads=.92f, streetLight=.34f),
+            glow=.24f, coast=.62f, waves=.16f, mainRoads=.92f, streetLight=.24f),
         SceneLight(0xFFE2CC,.60f,250f,62f,contact=.20f,cast=.20f,castLength=13f),
         ColorGrade(),
-        Atmosphere(0xEEB685,0x33486E,.62f,fog=0x0A101C,mist=0x46546E,sky=0x3F66A7)),
-    MIDNIGHT("MIDNIGHT",true,
-        LivingWorldStyle(
-            land=0x1C2434, residential=0x20293B, commercial=0x272D3F, industrial=0x1E2636, civic=0x252E41, leisure=0x20323C,
-            park=0x1F403B, grass=0x274A41, wood=0x1A3833, beach=0x7F7163, desert=0x3B3A41,
-            sea=0x11233F, shallow=0x2F657D, river=0x15324E, lake=0x1B3E54, pool=0x2F8C9B,
-            buildings=listOf(0x37435A,0x303C52,0x2D3A55,0x3A4155), tall=0x485672,
-            motorway=0xC4822E, primary=0x9C6A30, secondary=0x65503E, minor=0x394259, casing=0x0F1420, path=0x4E586F, rail=0x3C455A,
-            label=0xE8ECFF, warm=0xFFBE62, food=0xFF9066, nightlife=0xFF4FB4, culture=0x9B7BFF,
-            glow=.25f, coast=.56f, waves=.14f, mainRoads=.92f, streetLight=.40f),
-        SceneLight(0xE6ECF6,.55f,315f,46f,contact=.20f,cast=.18f,castLength=8f),
-        ColorGrade(),
-        Atmosphere(0x0B1A34,0x1B2C48,1f,fog=0x070C16,mist=0x36455C));
+        Atmosphere(0xEEB685,0x33486E,.62f,fog=0x0A101C,mist=0x46546E,sky=0x3F66A7));
 
     fun color(raw:Int):Int=grade.apply(raw) or 0xff000000.toInt()
 
     companion object {
-        /** Sun altitude in degrees. The same light serves sunrise and sunset. */
-        fun forSun(altitude:Double):MapEnvironment=when {
-            altitude>=9.0 -> DAYLIGHT
-            altitude>=-1.0 -> GOLDEN_HOUR
-            altitude>=-9.0 -> VICE_CITY_DUSK
-            else -> MIDNIGHT
-        }
+        /** Sun altitude in degrees: the day ends as the sun touches the horizon. */
+        fun forSun(altitude:Double)=if(altitude>=-1.0)DAY else VICE_CITY
     }
 }
 
-/** What the user chose: automatic light, one preset, or the earlier map colors of the interface theme. */
+/** What the user chose: day and night by the sun, or one of the two kept on. */
 internal object MapEnvironmentChoice {
     const val PREFERENCE="map_environment"
     const val AUTO="AUTO"
-    const val THEME_DAY="THEME_DAY"
-    const val THEME_NIGHT="THEME_NIGHT"
-    val order=listOf(AUTO)+MapEnvironment.entries.map {it.name}+listOf(THEME_DAY,THEME_NIGHT)
+    val order=listOf(AUTO)+MapEnvironment.entries.map {it.name}
 
-    fun title(choice:String)=when(choice) {
-        AUTO->"AUTO / LOCAL TIME"
-        THEME_DAY->"THEME COLORS / DAY"
-        THEME_NIGHT->"THEME COLORS / NIGHT"
-        else->MapEnvironment.valueOf(choice).title
-    }
+    fun title(choice:String)=if(choice==AUTO)"AUTO / SUNRISE AND SUNSET" else MapEnvironment.valueOf(choice).title
 
-    /**
-     * Without a saved choice, an earlier explicit day or night setting is kept, and so are
-     * the hand-picked Vice City night palettes.
-     */
-    fun restore(saved:String?,earlierLight:String?,viceStyle:String):String=when {
-        saved in order -> saved!!
-        earlierLight=="DAY" -> MapEnvironment.DAYLIGHT.name
-        viceStyle!="Classic" && earlierLight!="AUTO" -> THEME_NIGHT
-        earlierLight=="NIGHT" -> MapEnvironment.MIDNIGHT.name
+    /** Choices of earlier versions become the closest of today's. */
+    fun restore(saved:String?,earlierLight:String?):String=when(saved ?: earlierLight) {
+        "DAY","DAYLIGHT","GOLDEN_HOUR","THEME_DAY" -> MapEnvironment.DAY.name
+        "VICE_CITY","NIGHT","VICE_CITY_DUSK","MIDNIGHT","THEME_NIGHT" -> MapEnvironment.VICE_CITY.name
         else -> AUTO
     }
 
-    /** Null means the earlier map colors that belong to the interface theme. */
-    fun resolve(choice:String,latitude:Double,longitude:Double,now:Instant):MapEnvironment?=when(choice) {
-        THEME_DAY,THEME_NIGHT -> null
-        AUTO -> MapEnvironment.forSun(SolarCycle.altitude(latitude,longitude,now))
-        else -> MapEnvironment.entries.find {it.name==choice}
+    fun resolve(choice:String,latitude:Double,longitude:Double,now:Instant):MapEnvironment=
+        MapEnvironment.entries.find {it.name==choice}
+            ?: MapEnvironment.forSun(SolarCycle.altitude(latitude,longitude,now))
+
+    /** The other mode. Back to automatic when that is what the sun asks for anyway. */
+    fun toggled(shown:MapEnvironment,bySun:MapEnvironment):String {
+        val next=if(shown==MapEnvironment.DAY)MapEnvironment.VICE_CITY else MapEnvironment.DAY
+        return if(next==bySun)AUTO else next.name
     }
 }
 
@@ -158,7 +121,6 @@ internal enum class RenderDetail(val title:String) {
     val waves get()=this!=LIGHT
     val relief get()=this!=LIGHT
     val streetLight get()=this!=LIGHT
-    val windows get()=this!=LIGHT
 
     fun lower()=entries[(ordinal-1).coerceAtLeast(0)]
 

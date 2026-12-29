@@ -45,13 +45,8 @@ internal object ExpeditionArt {
     }
     fun label(c:Canvas,txt:String,x:Float,y:Float,px:Float=13f,col:Int=light,serif:Boolean=false,spacing:Float=0f,maxWidth:Float=Float.POSITIVE_INFINITY) {
         p.style=Paint.Style.FILL;p.color=col;p.textAlign=Paint.Align.CENTER;p.textSize=px
-        p.typeface=when(ExpeditionThemes.current.id) {
-            "EXPLORER" -> Typeface.create(Typeface.SERIF,
-                if(serif)Typeface.BOLD else Typeface.NORMAL)
-            "CIVIL" -> Typeface.create("sans-serif-medium",Typeface.BOLD)
-            else -> if(serif)Typeface.create(Typeface.SERIF,Typeface.BOLD)
-                else Typeface.create("sans-serif-condensed",Typeface.BOLD)
-        }
+        p.typeface=if(serif)Typeface.create(Typeface.SERIF,Typeface.BOLD)
+            else Typeface.create("sans-serif-condensed",Typeface.BOLD)
         val measured=p.measureText(txt)+spacing*(txt.length-1).coerceAtLeast(0)
         if(measured>maxWidth && maxWidth>0f) {
             p.textSize=px*(maxWidth/measured).coerceIn(.65f,1f)
@@ -200,10 +195,12 @@ internal object ExpeditionArt {
 internal class ExpeditionHeaderView(context:Context,
     val onExplore:()->Unit,val onExpeditions:()->Unit,
     val onMap:()->Unit,val onSolar:()->Unit,
-    val onNorth:()->Unit,val onTheme:()->Unit):View(context) {
+    val onNorth:()->Unit,val onDayNight:()->Unit):View(context) {
     var bearing:Int?=null;set(value){field=value;invalidate()}
     var rotationMode=MapRotationMode.NORTH;set(value){if(field!=value){field=value;invalidate()}}
     var temperature:Int?=null;set(value){field=value;invalidate()}
+    /** The map lighting now shown; the dot on the dial still follows the real sun. */
+    var dayMode=false;set(value){if(field!=value){field=value;invalidate()}}
     var solarSnapshot:SolarCycle.Snapshot?=null;set(value){field=value;invalidate()}
     private val d=resources.displayMetrics.density
     private val crest by lazy { android.graphics.BitmapFactory.decodeResource(resources,R.drawable.terra_mark) }
@@ -230,7 +227,7 @@ internal class ExpeditionHeaderView(context:Context,
         p.shader=LinearGradient(mode.left,0f,mode.right,0f,theme.accent,theme.secondary,Shader.TileMode.CLAMP)
         c.drawRoundRect(mode,14f,14f,p)
         p.shader=null
-        ExpeditionArt.label(c,theme.label.uppercase(),mode.centerX(),hh/2f+3.5f,10f,theme.light,maxWidth=79f)
+        ExpeditionArt.label(c,if(dayMode)"DAY" else "VICE CITY",mode.centerX(),hh/2f+3.5f,10f,theme.light,maxWidth=79f)
         // Compact offline Solar Dial. Gold daylight arc, moss night arc;
         // the moving dot marks the current point in the day/night cycle.
         val cy=hh/2f-7f
@@ -249,15 +246,14 @@ internal class ExpeditionHeaderView(context:Context,
             ExpeditionArt.p.color=if(solar.isDay)Color.rgb(245,204,115) else Color.rgb(190,204,174)
             c.drawCircle(339f+12f*cos(angle).toFloat(),
                 cy+12f*sin(angle).toFloat(),2.8f,ExpeditionArt.p)
-            if(solar.isDay) {
-                ExpeditionArt.icon(c,"sun",339f,cy,10f,ExpeditionArt.light)
-            } else {
+        }
+        if(dayMode)ExpeditionArt.icon(c,"sun",339f,cy,10f,ExpeditionArt.light)
+        else {
                 ExpeditionArt.p.color=ExpeditionArt.light
                 c.drawCircle(339f,cy,4.0f,ExpeditionArt.p)
                 ExpeditionArt.p.color=ExpeditionArt.dark
                 c.drawCircle(341f,cy-1.7f,3.6f,ExpeditionArt.p)
-            }
-        } else ExpeditionArt.icon(c,"sun",339f,cy,10f)
+        }
         ExpeditionArt.label(c,(temperature?.toString()?:"--")+"°",339f,hh/2f+19f,10f)
         ExpeditionArt.rule(c,359f,7f,359f,hh-7f,ExpeditionArt.muted)
         ExpeditionArt.icon(c,"map",375f,hh/2f-7f,21f)
@@ -275,8 +271,10 @@ internal class ExpeditionHeaderView(context:Context,
                     frac<66f/393f->onExplore()
                     frac<128f/393f->onExpeditions()
                     frac<226f/393f->onNorth()
-                    frac<322f/393f->onTheme()
-                    frac<359f/393f->onSolar()
+                    // A long press on the dial opens the times of the sun.
+                    frac>=322f/393f && frac<359f/393f &&
+                        event.eventTime-event.downTime>=android.view.ViewConfiguration.getLongPressTimeout()->onSolar()
+                    frac<359f/393f->onDayNight()
                     else->onMap()
                 }
             }

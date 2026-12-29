@@ -193,22 +193,12 @@ class DiscoveryFogOverlay(
     internal fun setAtmosphere(night:Boolean,scene:MapEnvironment?=null) {
         nightMist=night
         environment=scene
-        val color=if(scene!=null)scene.atmosphere.fog or 0xff000000.toInt() else if(ExpeditionThemes.current.id=="VICE_CITY") {
-            if(night && ExpeditionThemes.viceStyle!="Classic")ExpeditionThemes.current.dark
-            else if(night)0xff081827.toInt() else 0xff263e4c.toInt()
-        } else {
-            if(night)0xff101f18.toInt() else 0xff3c4a37.toInt()
-        }
+        val color=if(scene!=null)scene.atmosphere.fog or 0xff000000.toInt() else if(night)0xff081827.toInt() else 0xff263e4c.toInt()
         bitmapRoutePaint.colorFilter=android.graphics.PorterDuffColorFilter(
             ExpeditionThemes.current.gold,android.graphics.PorterDuff.Mode.SRC_IN)
         fogPaint.color=color
         maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
-        val elevated=if(scene!=null)scene.atmosphere.mist or 0xff000000.toInt() else if(ExpeditionThemes.current.id=="VICE_CITY") {
-            if(night && ExpeditionThemes.viceStyle!="Classic")VectorBasemapPalette.viceNight(ExpeditionThemes.viceStyle).building
-            else if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
-        } else {
-            if(night)0xff465b4d.toInt() else 0xffa2b49a.toInt()
-        }
+        val elevated=if(scene!=null)scene.atmosphere.mist or 0xff000000.toInt() else if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
         elevatedMistPaint.colorFilter=android.graphics.PorterDuffColorFilter(elevated,android.graphics.PorterDuff.Mode.SRC_IN)
     }
     private val bitmapRoutePaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply{

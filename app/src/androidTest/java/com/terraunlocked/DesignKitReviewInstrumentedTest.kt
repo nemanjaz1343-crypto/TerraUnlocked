@@ -46,7 +46,7 @@ class DesignKitReviewInstrumentedTest {
         app.getSharedPreferences("terra_map_orientation_v1",0).edit().putString("rotation_mode","FREE").commit()
         val settings=app.getSharedPreferences("terra_display_options_v1",0)
         val originalLight=settings.getString(MapEnvironmentChoice.PREFERENCE,null)
-        settings.edit().putString(MapEnvironmentChoice.PREFERENCE,"THEME_DAY").commit()
+        settings.edit().putString(MapEnvironmentChoice.PREFERENCE,"DAY").commit()
         val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val type=MainActivity::class.java
@@ -56,7 +56,6 @@ class DesignKitReviewInstrumentedTest {
         }
         val map=field("map").get(activity) as FreeRotationMapView
         val basemap=field("vectorBasemap").get(activity) as? VectorBasemap
-        val originalTheme=ExpeditionThemes.current.id
         val readiness=StringBuilder()
         var completeFrame=false
         val renderListener=MapView.OnDidFinishRenderingFrameListener {fully,_,_ -> completeFrame=fully}
@@ -64,19 +63,18 @@ class DesignKitReviewInstrumentedTest {
         try {
             val almas=ReconObjectives.all.single {it.id=="almas"}
             val park=ReconObjectives.all.single {it.id=="jltpark"}
-            for(theme in listOf("VICE_CITY","EXPEDITION"))for(night in listOf(false,true)) {
-                val center=if(theme=="VICE_CITY")GeoPoint(almas.latitude,almas.longitude) else GeoPoint(24.7808,56.1132)
-                val key=theme.lowercase()+"-"+(if(night)"night" else "day")
+            for(night in listOf(false,true)) {
+                val center=GeoPoint(almas.latitude,almas.longitude)
+                val key=if(night)"night" else "day"
                 inst.runOnMainSync {
                     completeFrame=false
-                    settings.edit().putString(MapEnvironmentChoice.PREFERENCE,if(night)"THEME_NIGHT" else "THEME_DAY").apply()
-                    map.controller.setZoom(if(theme=="VICE_CITY")17.8 else 15.9)
+                    settings.edit().putString(MapEnvironmentChoice.PREFERENCE,if(night)"VICE_CITY" else "DAY").apply()
+                    map.controller.setZoom(17.8)
                     map.controller.setCenter(center)
                     map.setMapOrientation(28f,false)
                     map.invalidate()
                     val before=map.mapCenter
                     val zoom=map.zoomLevelDouble
-                    invoke("applyKitTheme",theme)
                     type.getDeclaredMethod("applyAdaptiveMapStyle",Boolean::class.javaPrimitiveType)
                         .apply {isAccessible=true}.invoke(activity,true)
                     basemap?.setPitch(46.0)
@@ -92,18 +90,18 @@ class DesignKitReviewInstrumentedTest {
                         inst.runOnMainSync {ready=basemap?.isAvailable()==true && completeFrame}
                     }
                 }
-                if(theme=="VICE_CITY")inst.runOnMainSync {
+                inst.runOnMainSync {
                     invoke("showObjective",almas)
                     assertEquals(almas,field("hologramSelection").get(activity))
                     assertEquals(28f,map.mapOrientation,.01f)
                     assertTrue((field("hologramCard").get(activity) as View).layoutParams.width<=map.width*.76f+1)
                 }
-                SystemClock.sleep(if(theme=="EXPEDITION")4_000 else 900)
+                SystemClock.sleep(900)
                 capture(inst,activity,output,key)
                 var building=false
                 inst.runOnMainSync {building=basemap?.hologramFor(almas)?.building!=null}
                 readiness.appendLine("$key vector=$ready building=$building")
-                if(theme=="VICE_CITY" && night) {
+                if(night) {
                     inst.runOnMainSync {
                         map.controller.setCenter(GeoPoint(park.latitude,park.longitude))
                         invoke("showObjective",park)
@@ -131,7 +129,6 @@ class DesignKitReviewInstrumentedTest {
                 basemap?.view?.removeOnDidFinishRenderingFrameListener(renderListener)
                 if(originalLight==null)settings.edit().remove(MapEnvironmentChoice.PREFERENCE).apply()
                 else settings.edit().putString(MapEnvironmentChoice.PREFERENCE,originalLight).apply()
-                ExpeditionThemes.select(app,originalTheme)
                 activity.finish()
             }
         }
