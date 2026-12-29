@@ -71,6 +71,29 @@ class ExplorationInstrumentedTest {
             val card = { texts(field<View>("hologramCard")) }
             assertEquals(5, card().count { it.text.isNotBlank() })
             assertTrue(card().any { it.text == ObjectiveTeasers.forObjective(place) })
+            // The card shows a light in the fog; after the first visit the fog clears and the guardian appears.
+            val show = activity.javaClass.getDeclaredMethod("showPlaceCard", ReconObjective::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            val store = field<ObjectiveStore>("objectiveStore")
+            fun cards(v: View): List<PlaceCardView> = if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { cards(v.getChildAt(it)) } else listOfNotNull(v as? PlaceCardView)
+            fun large() = cards(field<android.app.Dialog>("placeCard").window!!.decorView).single()
+            assertNotNull(PlaceGuardian.of(place))
+            assertEquals(0f, cards(field<View>("hologramCard")).single().clear)
+            inst.runOnMainSync { show.invoke(activity, place, false) }
+            SystemClock.sleep(1_500); shot("card-fog"); assertEquals(0f, large().clear)
+            try {
+                inst.runOnMainSync { store.complete(place.id); show.invoke(activity, place, true) }
+                SystemClock.sleep(3_500); shot("card-tower"); assertEquals(1f, large().clear)
+                for ((name, category, brief) in listOf(Triple("beach", "NATURE", "OpenStreetMap • beach"), Triple("park", "NATURE", "OpenStreetMap • park"), Triple("food", "FOOD_CLASSIC", ""))) {
+                    val other = place.copy(name = if (name == "park") "Al Barsha Pond Park and Community Garden" else "Example " + name, category = category, brief = brief)
+                    inst.runOnMainSync { show.invoke(activity, other, false) }
+                    SystemClock.sleep(1_200); shot("card-$name")
+                }
+                inst.runOnMainSync { field<android.app.Dialog>("placeCard").dismiss() }
+                open("expandObjective"); SystemClock.sleep(2_500); shot("soul-visited")
+            } finally {
+                app.getSharedPreferences("terra_objectives_v1", 0).edit().remove("done_" + place.id).commit()
+            }
+            open("expandObjective"); SystemClock.sleep(1_500)
             inst.runOnMainSync { card().first { it.text == "More" }.performClick() }
             SystemClock.sleep(1_500); shot("soul-more")
             assertTrue(card().any { it.text == "Less" } && card().size > 7)
@@ -92,6 +115,39 @@ class ExplorationInstrumentedTest {
             inst.runOnMainSync { records.clear(); records.addAll(saved) }
         } finally {
             display.edit().remove(MapEnvironmentChoice.PREFERENCE).remove("fog_strength").commit()
+            inst.runOnMainSync { activity.finish() }
+        }
+    }
+    /** Looking far over the city, the fog ends in an even haze and is not drawn out into rays. */
+    @Test fun fogStaysEvenTowardsTheHorizon() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val app = inst.targetContext
+        val out = File(app.getExternalFilesDir(null), "living").apply { mkdirs() }
+        app.getSharedPreferences("terra_first_run_v1", 0).edit().putBoolean("seen", true).commit()
+        app.getSharedPreferences("terra_updates", 0).edit().putLong("last_check", System.currentTimeMillis()).commit()
+        val display = app.getSharedPreferences("terra_display_options_v1", 0)
+        display.edit().putBoolean("tilted_map", true).putFloat("last_pitch", 60f).putString(MapEnvironmentChoice.PREFERENCE, "VICE_CITY").commit()
+        val activity = inst.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try {
+            val map = activity.javaClass.getDeclaredField("map").apply { isAccessible = true }.get(activity) as FreeRotationMapView
+            var worst = 0
+            for ((name, zoom) in listOf("near" to 15.0, "far" to 13.2)) {
+                inst.runOnMainSync {
+                    activity.javaClass.getDeclaredField("followUser").apply { isAccessible = true }.set(activity, false)
+                    map.setMapOrientation(330f, false); map.controller.setZoom(zoom); map.controller.setCenter(GeoPoint(25.0745, 55.1450)); map.invalidate()
+                }
+                SystemClock.sleep(6_000)
+                val picture = inst.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+                File(out, "horizon-$name.jpg").outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                for (row in listOf(.20f, .22f, .24f)) {
+                    val tones = (picture.width / 8 until picture.width * 3 / 4 step 6).map { android.graphics.Color.green(picture.getPixel(it, (picture.height * row).toInt())) }
+                    worst = maxOf(worst, tones.max() - tones.min())
+                }
+            }
+            android.util.Log.i("TERRA_HORIZON", "tone range $worst")
+            assertTrue("tone range $worst", worst <= 14)
+        } finally {
+            display.edit().remove(MapEnvironmentChoice.PREFERENCE).remove("last_pitch").commit()
             inst.runOnMainSync { activity.finish() }
         }
     }

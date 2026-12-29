@@ -57,7 +57,8 @@ internal data class FogTones(val fog:Int,val mist:Int) {
         fun channel(shift:Int)=((fog shr shift and 255)*(1-f)+(mist shr shift and 255)*f).toInt()
         (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }}
-    val plain get()=scale[128] or 0xff000000.toInt()
+    val plain get()=scale[EVEN] or 0xff000000.toInt()
+    companion object {const val EVEN=128}
 }
 
 /** Long, soft banks of mist fixed to the ground. New detail fades in while zooming. */
@@ -244,7 +245,8 @@ internal object FogRasterizer {
                 val edge=minOf(x,y,mw-1-x,mh-1-y)
                 val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,edge,(108f/divisor).toInt())
                 val at=gy*gw+x/coarse;val tx=(x%coarse)/coarse.toFloat()
-                val cloud=(clouds[at]*(1-tx)+clouds[at+1]*tx)*(1-ty)+(clouds[at+gw]*(1-tx)+clouds[at+gw+1]*tx)*ty
+                // Everything beyond the raster repeats its border. Clouds dissolve before it, or they would be drawn out into rays.
+                val cloud=FogCachePolicy.edgeCloud((clouds[at]*(1-tx)+clouds[at+1]*tx)*(1-ty)+(clouds[at+gw]*(1-tx)+clouds[at+gw+1]*tx)*ty,edge,(300f/divisor).toInt())
                 pixels[offset+x]=(fogAlpha shl 24) or tones[cloud.toInt().coerceIn(0,255)]
                 if(leave>=0)sums[x]-=intermediate[leave*mw+x]
                 if(enter<mh)sums[x]+=intermediate[enter*mw+x]
@@ -257,6 +259,11 @@ internal object FogRasterizer {
 
 /** Pure geometry gates for deciding when a cached mask can be reused. */
 internal object FogCachePolicy {
+    /** Cloud tone 0..255 that settles into the even tone of the fog at the border of the raster. */
+    fun edgeCloud(cloud:Float,edgeDistance:Int,feather:Int):Float {
+        val t=(edgeDistance.toFloat()/feather.coerceAtLeast(1)).coerceIn(0f,1f)
+        return FogTones.EVEN+(cloud-FogTones.EVEN)*t*t*(3f-2f*t)
+    }
     fun edgeFogAlpha(alpha:Int,edgeDistance:Int,feather:Int=2):Int {
         val span=feather.coerceAtLeast(1)
         if(edgeDistance<=0)return 255

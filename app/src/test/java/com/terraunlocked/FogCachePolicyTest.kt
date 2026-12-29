@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FogCachePolicyTest {
+    @Test fun cloudsSettleBeforeTheBorderThatIsRepeatedToTheHorizon() {
+        for(cloud in listOf(0f,128f,255f)) {
+            assertEquals(128f,FogCachePolicy.edgeCloud(cloud,0,100),0f)
+            assertEquals(cloud,FogCachePolicy.edgeCloud(cloud,100,100),0f)
+        }
+        assertTrue(FogCachePolicy.edgeCloud(255f,30,100)<FogCachePolicy.edgeCloud(255f,70,100))
+    }
     @org.junit.Test fun maskEdgesDoNotExtrudeRevealedPixels() {
         org.junit.Assert.assertEquals(255,FogCachePolicy.edgeFogAlpha(0,0))
         org.junit.Assert.assertEquals(127,FogCachePolicy.edgeFogAlpha(0,1))

@@ -49,7 +49,7 @@ internal object ObjectiveTeasers {
             "park","camp"->"NATURE"
             "tower"->"TOWER"
             "viewpoint"->"VIEWPOINT"
-            else->o.category
+            else->if(LandmarkPolicy.tower(o))"TOWER" else o.category
         }
         val lines=invitations[kind] ?: invitations.getValue("PLACE")
         return lines[Math.floorMod(o.id.hashCode(),lines.size)]
@@ -65,7 +65,7 @@ internal object ObjectiveTeasers {
         "landmark"->"Landmark"
         "event"->"Event"
         "food"->"Food & drink"
-        else->when(o.category) {
+        else->if(LandmarkPolicy.tower(o))"Tower" else when(o.category) {
             "ART"->"Art"
             "SPORT"->"Sport"
             "NATURE"->"Nature"

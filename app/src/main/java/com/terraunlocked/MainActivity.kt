@@ -5173,11 +5173,22 @@ class MainActivity : Activity(), SensorEventListener {
         header.addView(placeIcon(R.drawable.tu_down,"Collapse location details"){showObjective(o)},
             LinearLayout.LayoutParams(dp(44),dp(44)))
         info.addView(header)
-        info.addView(label(o.name,22,palette.light).apply {
-            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            setPadding(0,0,0,dp(8))
-        })
-        info.addView(label(ObjectiveTeasers.forObjective(o),17,palette.light).apply {setPadding(0,0,0,dp(10))})
+        val opening=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
+        opening.addView(LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            addView(label(o.name,22,palette.light).apply {
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                setPadding(0,0,0,dp(8))
+            })
+            addView(label(ObjectiveTeasers.forObjective(o),17,palette.light).apply {                breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED;setPadding(0,0,0,dp(10))            })
+        },LinearLayout.LayoutParams(0,-2,1f))
+        PlaceGuardian.of(o)?.let {guardian->
+            opening.addView(PlaceCardView(this,guardian,o.name,"",small=true).apply {
+                clear=if(completed)1f else 0f
+                setOnClickListener {showPlaceCard(o)}
+            },LinearLayout.LayoutParams(dp(74),-2).apply {leftMargin=dp(12);topMargin=dp(4);bottomMargin=dp(8)})
+        }
+        info.addView(opening)
         // Everything that is only useful to some people waits behind MORE.
         val extra=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
@@ -5388,6 +5399,41 @@ class MainActivity : Activity(), SensorEventListener {
         }
         hostObjectiveCard(body)
     }
+    private var placeCard:android.app.Dialog?=null
+    /** The card fills the screen until it is touched. [reveal] clears the fog after the first visit. */
+    private fun showPlaceCard(o:ReconObjective,reveal:Boolean=false) {
+        val guardian=PlaceGuardian.of(o) ?: return
+        placeCard?.dismiss()
+        val visited=objectiveStore.completed(o.id)
+        val card=PlaceCardView(this,guardian,o.name,ObjectiveTeasers.forObjective(o))
+        val moving=reveal && visited && android.animation.ValueAnimator.areAnimatorsEnabled()
+        card.clear=if(visited && !moving)1f else 0f
+        val hint=label(if(reveal)"You cleared the fog" else if(visited)"" else "Visit and take a photo to clear the fog",15,Color.WHITE).apply {
+            gravity=Gravity.CENTER
+            setPadding(dp(8),dp(16),dp(8),0)
+        }
+        val dialog=android.app.Dialog(this,android.R.style.Theme_Translucent_NoTitleBar)
+        dialog.setContentView(LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            setBackgroundColor(Color.argb(224,5,9,17))
+            setPadding(dp(28),dp(28),dp(28),dp(28))
+            addView(card,LinearLayout.LayoutParams(minOf(dp(330),resources.displayMetrics.widthPixels-dp(56),
+                (resources.displayMetrics.heightPixels-dp(150))*304/560),-2).apply {gravity=Gravity.CENTER_HORIZONTAL})
+            addView(hint,LinearLayout.LayoutParams(-1,-2))
+            setOnClickListener {dialog.dismiss()}
+        })
+        dialog.setOnDismissListener {if(placeCard===dialog)placeCard=null}
+        placeCard=dialog
+        dialog.show()
+        if(moving)android.animation.ValueAnimator.ofFloat(0f,1f).apply {
+            startDelay=500L;duration=1400L
+            addUpdateListener {card.clear=it.animatedValue as Float}
+            dialog.setOnCancelListener {cancel()}
+            start()
+        }
+    }
+
     private fun showObjectiveActions(anchor:View,options:List<Pair<Int,String>>,select:(Int)->Unit) {
         objectiveActionsMenu?.dismiss()
         val theme=ExpeditionThemes.current
@@ -7588,7 +7634,10 @@ class MainActivity : Activity(), SensorEventListener {
                         } else status.text=terms.single+" COMPLETED / GPS + PHOTO VERIFIED"
                     }.onSuccess {
                         // UI failure must never delete a successfully stored image.
-                        runCatching {refresh();showObjectiveDetails(objective)}
+                        runCatching {
+                            refresh();showObjectiveDetails(objective)
+                            if(!wasCompleted)showPlaceCard(objective,reveal=true)
+                        }
                     }.onFailure {
                         file.delete()
                         notes.clear();notes.addAll(fieldNotes.load())
@@ -8393,6 +8442,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(receiverRegistered) {unregisterReceiver(trackingReceiver);receiverRegistered=false}
     }
     override fun onDestroy() {
+        placeCard?.dismiss()
         if(recoveryMode) {
             RestoreRecovery.detach(recoveryListener)
             recoveryDialog?.dismiss()

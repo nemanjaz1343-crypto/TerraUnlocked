@@ -2,6 +2,17 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.59 (versionCode 188) - 2026-12-29
+
+### Added
+- Towers, beaches, parks and places to eat have a card with a guardian. Before a visit it shows only a light in the fog; after the first visit with a photo the fog clears. Places you already visited show their guardian right away.
+
+### Changed
+- Tall buildings are called towers and invite you to look up.
+
+### Fixed
+- Fog is no longer drawn out into rays near the horizon when the map is tilted; it ends in an even haze.
+
 ## 0.5.58 (versionCode 187) - 2026-12-29
 
 ### Added
