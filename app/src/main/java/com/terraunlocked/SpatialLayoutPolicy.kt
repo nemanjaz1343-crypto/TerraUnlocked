@@ -7,7 +7,7 @@ internal object SpatialLayoutPolicy {
     const val FOOTER_RESERVE_DP=172
     val toolbarOrder=listOf(0,1,4,2,5,3,6)
     fun scrollWholeSheet(mapHeightDp:Float)=mapHeightDp<320
-    const val COMPACT_MAX_DP=218
+    const val COMPACT_MAX_DP=268
     fun compactWidthDp(mapWidthDp:Float) = minOf(COMPACT_MAX_DP,(mapWidthDp-16).toInt()).coerceAtLeast(1)
     // About 1 cm margins at standard Android dp density; reduce only on narrow displays.
     fun detailWidthDp(mapWidthDp:Float):Int {

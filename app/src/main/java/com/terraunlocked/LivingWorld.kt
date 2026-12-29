@@ -306,7 +306,8 @@ internal class LivingWorldLayers(private val style:Style) {
         val wanted=litWindows && night
         if(wanted && style.getLayer(WINDOWS)==null) {
             val walls=style.layers.lastOrNull {it is FillExtrusionLayer && it.sourceLayer=="building"}?.id ?: return
-            val tall=Expression.raw("""[">=",["number",["get","render_height"],0],35]""")
+            // Buildings made of parts also have an outline that is not drawn; without this its windows would float.
+            val tall=Expression.raw("""["all",["!",["has","hide_3d"]],[">=",["number",["get","render_height"],0],35]]""")
             for(i in 0 until FACADES)style.addImage("$WINDOWS-$i",windowPattern(i))
             put(FillExtrusionLayer(WINDOWS,SOURCE).withSourceLayer("building").withFilter(tall).withProperties(
                 fillExtrusionPattern(Expression.raw("""["match",["%",["floor",["/",["to-number",["id"],0],10]],$FACADES],${(0 until FACADES-1).joinToString(",") {"$it,\"$WINDOWS-$it\""}},"$WINDOWS-${FACADES-1}"]""")),

@@ -2,6 +2,23 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.58 (versionCode 187) - 2026-12-29
+
+### Added
+- Walk summary: when recording stops, the map shows your trail, the newly revealed area, the distance and the places you uncovered.
+
+### Changed
+- Unexplored ground lies under clouds, darker at night and lighter by day. Main roads and the coast show through faintly.
+- Places and events stay hidden until you clear the fog around them. Saved places, the active objective, journeys and visited places are always shown. Search still finds every place by name. With the fog switched off everything is shown.
+- Walking clears 60 m around you instead of 40 m, also along earlier walks.
+- The fog is denser by default. An earlier, thinner setting is raised once; fog that was set to zero stays off.
+- Places are quiet lights instead of diamond signs. A small symbol appears within 150 m or after a tap.
+- A place opens with its name, one inviting sentence, the distance and one main button, in larger type. Everything else is behind More.
+- Dotted footpaths are calmer.
+
+### Fixed
+- Lit windows and roofs no longer float where the map data hides a building.
+
 ## 0.5.57 (versionCode 186) - 2026-12-29
 
 ### Changed

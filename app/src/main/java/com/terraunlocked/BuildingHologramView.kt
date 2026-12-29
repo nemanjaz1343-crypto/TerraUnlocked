@@ -328,7 +328,7 @@ internal class BuildingHologramView(
             val selectedTip=projectedTip(camera,scene,roof,(roof.y-rise).coerceAtLeast(dp(12f)))
             if(interactive)selectedMarkerHit=selectedTip
             kitArt.draw(canvas,KitObjectiveCategory.of(o),selectedTip.x,selectedTip.y,
-                dp(42f)*(0.93f+.07f*phase.roof),markerAlpha(alpha),isVisited(o.id))
+                dp(46f)*(0.93f+.07f*phase.roof),markerAlpha(alpha),isVisited(o.id),near=true)
         }
         if(centeredCard)return
         val panel = if(interactive)card?.takeIf {it.width>0 && it.height>0} else null
@@ -403,7 +403,10 @@ internal class BuildingHologramView(
         for(hit in markerHits) {
             val marker=hit.marker
             val size=dp(if(marker.important)34f else 31f)*layoutScale/100f
-            kitArt.draw(canvas,KitObjectiveCategory.of(marker.objective),hit.point.x,hit.point.y,size,alpha,isVisited(marker.objective.id))
+            kitArt.draw(canvas,KitObjectiveCategory.of(marker.objective),hit.point.x,hit.point.y,size,alpha,isVisited(marker.objective.id),
+                near=userPosition?.let {
+                    GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,marker.objective.latitude,marker.objective.longitude)<=KitObjectiveArtwork.NEAR_METRES
+                }==true)
         }
     }
 

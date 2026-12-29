@@ -29,6 +29,8 @@ class LandmarkInstrumentedTest {
             SystemClock.sleep(1_000)
             inst.runOnMainSync {
                 call("releaseCamera"); field("followUser").setBoolean(activity, false)
+                // This test is about towers; the fog would hide them all.
+                (field("fogOverlay").get(activity) as DiscoveryFogOverlay).fogVisible = false
                 map.controller.setZoom(16.3); map.controller.setCenter(GeoPoint(25.0785, 55.1390)); map.invalidate()
                 call("refreshGlobalObjectiveRegion")
             }

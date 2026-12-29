@@ -21,7 +21,7 @@ class SpatialLayoutPolicyTest {
     @Test fun detailCardIsBoundedAndCompactCardIsSmall() {
         assertEquals(284,SpatialLayoutPolicy.detailWidthDp(360f))
         assertTrue(SpatialLayoutPolicy.detailHeightDp(700f)<=462)
-        assertEquals(218,SpatialLayoutPolicy.compactWidthDp(360f))
+        assertEquals(268,SpatialLayoutPolicy.compactWidthDp(360f))
         assertNull(SpatialLayoutPolicy.selectionId(null,null,"route","route"))
         assertEquals("selected",SpatialLayoutPolicy.selectionId("selected",null,"route","route"))
     }

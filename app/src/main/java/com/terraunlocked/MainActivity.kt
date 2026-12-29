@@ -700,6 +700,52 @@ class MainActivity : Activity(), SensorEventListener {
             .filter(PublicExplorationPolicy::allowed).distinctBy{it.id}
     }
 
+    private var ground=RevealedGround()
+    private var groundRadius=0.0
+    private var groundRecords=0
+    private var groundFirst:DiscoveryPoint?=null
+    private var groundLast:DiscoveryPoint?=null
+    private var groundSegments:Pair<Int,ManualSegment?> =0 to null
+    private val placesInFog=HashMap<String,Boolean>()
+
+    /** Brings the uncovered ground up to date. New fixes are added; anything else rebuilds it. */
+    private fun updateGround() {
+        val drawn=segments.size to segments.lastOrNull()
+        val same=records.size==groundRecords && records.lastOrNull()==groundLast && records.firstOrNull()==groundFirst
+        val sameRadius=groundRadius==fogOverlay.radiusMeters
+        if(same && sameRadius && drawn==groundSegments)return
+        val grew=sameRadius && drawn==groundSegments && groundRecords in 1..records.size &&
+            records[groundRecords-1]==groundLast && records[0]==groundFirst
+        if(!grew) {
+            ground=RevealedGround(fogOverlay.radiusMeters)
+            segments.forEach {ground.addLine(it.aLat,it.aLon,it.bLat,it.bLon)}
+        }
+        ground.addTrace(records,if(grew)groundRecords else 0)
+        groundRecords=records.size;groundFirst=records.firstOrNull();groundLast=records.lastOrNull()
+        groundSegments=drawn;groundRadius=fogOverlay.radiusMeters
+        placesInFog.clear()
+    }
+
+    /** Events follow the same rule on the map. The list of events still shows them all. */
+    private fun eventInSight(e:TerraEvent):Boolean {
+        if(!fogOverlay.fogVisible || fogOverlay.opacity==0 || selectedEventGroup?.second?.any {it.id==e.id}==true)return true
+        updateGround()
+        return placesInFog.getOrPut("event "+e.id) {!ground.near(e.lat,e.lon)}.not()
+    }
+
+    /** A place nobody chose stays unknown until the fog around it is gone. */
+    private fun hiddenByFog(o:ReconObjective):Boolean {
+        if(!fogOverlay.fogVisible || fogOverlay.opacity==0 || mode=="JOURNEY_PLAN")return false
+        if(o.category=="SAVED" || o.id==objectiveStore.active || o.id==pendingObjective?.id || o.id==hologramSelection?.id ||
+            o.id==movingObjectiveId || o.id in journeyStore.ids() || objectiveStore.completed(o.id))return false
+        fogOverlay.currentPosition?.let {
+            if(GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=
+                RevealedGround.RADIUS+RevealedGround.REACH)return false
+        }
+        updateGround()
+        return placesInFog.getOrPut(o.id) {!ground.near(o.latitude,o.longitude)}
+    }
+
     private fun visibleJournalNotes():List<FieldNote> {
         val source=(if(historyCutoff==null)notes else notes.filter{it.time<=historyCutoff!!})
             .filter{GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)}
@@ -1162,6 +1208,8 @@ class MainActivity : Activity(), SensorEventListener {
                 mode="VIEW"
                 fogEnabled=true
                 fogOverlay.fogVisible=true
+                getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE).edit().remove(WALK_START).apply()
+                closeWalkCard()
                 status.text="EXPLORATION RESET / FOG RESTORED"
                 refresh()
                 return
@@ -1171,7 +1219,10 @@ class MainActivity : Activity(), SensorEventListener {
                 tracking=active
                 expeditionBottom?.trackingActive=active
                 expeditionBottom?.gpsSearching=active && fogOverlay.currentPosition==null
-                if(!active)status.text="TRACK STOPPED / TAP TRACK TO RESTART"
+                if(!active) {
+                    status.text="TRACK STOPPED / TAP TRACK TO RESTART"
+                    if(intent.getStringExtra("reason")==null)finishWalk()
+                }
                 if(intent.getStringExtra("reason")=="RESET_NOT_SAVED")
                     status.text="RESET NOT SAVED / FREE STORAGE AND TRY AGAIN"
                 return
@@ -1437,7 +1488,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var lastSavedLocation:android.location.Location?=null
     private var simulating = false
     private var fogEnabled = true
-    private var radius = 40
+    private var radius = RevealedGround.RADIUS.toInt()
     private var last: DiscoveryPoint? = null
     private var lastPaintTime = 0L
     private val handler = Handler(Looper.getMainLooper())
@@ -1860,6 +1911,9 @@ class MainActivity : Activity(), SensorEventListener {
             .getBoolean("route_enabled",false)
         val mistPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         fogOverlay.atmosphericMist=mistPrefs.getBoolean("atmospheric_mist",false)
+        if(!mistPrefs.getBoolean("fog_hides_places",false))mistPrefs.edit().putBoolean("fog_hides_places",true).apply {
+            if(mistPrefs.contains("fog_strength"))putInt("fog_strength",MistPolicy.denser(mistPrefs.getInt("fog_strength",0)))
+        }.apply()
         fogOverlay.opacity=MistPolicy.restore(
             mistPrefs.getInt("fog_strength",-1).takeIf {it>=0},
             mistPrefs.getInt("mist_opacity",160))
@@ -1871,6 +1925,9 @@ class MainActivity : Activity(), SensorEventListener {
             }
         })
         map.overlays.add(fogOverlay)
+        map.overlays.add(object:Overlay() {
+            override fun draw(canvas:Canvas,mapView:MapView,shadow:Boolean) {if(!shadow)drawWalk(canvas,mapView)}
+        })
         val hasInitialPosition=restoreLastKnownFix()
         if(hasInitialPosition &&
             !getSharedPreferences("terra_map_view_v1",Context.MODE_PRIVATE)
@@ -2326,7 +2383,7 @@ class MainActivity : Activity(), SensorEventListener {
                         kotlin.math.abs(it.latitude-camera.latitude)<=latRange &&
                         kotlin.math.abs(((it.longitude-camera.longitude+540)%360)-180)
                             <=lonRange)
-                }.filter{objectiveVisible(it) && !unmarkedTower(it) && MapMarkerPolicy.objectiveVisible(mapView.zoomLevelDouble,it.id,
+                }.filter{objectiveVisible(it) && !hiddenByFog(it) && !unmarkedTower(it) && MapMarkerPolicy.objectiveVisible(mapView.zoomLevelDouble,it.id,
                     it.id==activeId || it.id==pendingId || it.id in journeyIds || it.id==hologramSelection?.id || it.id==movingObjectiveId)}
                 // Prefer active, planned, completed and original mission IDs
                 // when two catalogs describe the same real-world destination.
@@ -2454,7 +2511,8 @@ class MainActivity : Activity(), SensorEventListener {
                             canvas.rotate(-mapView.mapOrientation,x,y)
                             designKitArt.draw(canvas,KitObjectiveCategory.of(o),x,y-dp(11),
                                 dp(if(selected)42 else 34).toFloat()*MapMarkerPolicy.iconScale/100f,
-                                (255*MapMarkerPolicy.iconOpacity/100f*if(muted).88f else 1f).toInt(),objectiveStore.completed(o.id))
+                                (255*MapMarkerPolicy.iconOpacity/100f*if(muted).88f else 1f).toInt(),objectiveStore.completed(o.id),
+                                selected || nearPosition(o))
                             canvas.restore()
                             val center=map.toMapScreen(x,y)
                             center.offset(0f,-dp(11).toFloat())
@@ -2648,7 +2706,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(shadow)return
                 val upcoming=if(mapView.zoomLevelDouble<9.5)emptyList() else {
                     val now=System.currentTimeMillis()
-                    eventPlaces.filter {layerVisible(it.category) && EventPolicy.upcoming(it,now) &&
+                    eventPlaces.filter {eventInSight(it) && layerVisible(it.category) && EventPolicy.upcoming(it,now) &&
                         MapMarkerPolicy.eventVisible(mapView.zoomLevelDouble,EventPolicy.imminent(it,now))}
                 }
                 buildingHologram?.updateEvents(upcoming)
@@ -2747,6 +2805,8 @@ class MainActivity : Activity(), SensorEventListener {
             mapArea.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ ->
                 val desired=(mapArea.height*.44f).toInt().coerceAtLeast(1)
                 if(sky.layoutParams.height!=desired)sky.layoutParams=sky.layoutParams.apply {height=desired}
+                // The last row of the gradient is drawn in its first color.
+                sky.clipBounds=android.graphics.Rect(0,0,mapArea.width,desired-2)
             }
         }
         mapArea.addView(map,FrameLayout.LayoutParams(-1,-1))
@@ -4054,7 +4114,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val area=if(fitting!=null && overview!=null)maxOf(fitting,overview) else fitting ?: overview
         focusMapOn(point,if(area==null)marker else null,area)
-        status.text="FOUND / "+place.title.take(45)
+        val away=fogOverlay.currentPosition?.let {
+            " / "+searchDistance(GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,place.latitude,place.longitude))
+        }.orEmpty()
+        status.text="FOUND / "+place.title.take(32)+away
     }
 
     private fun openFoundPlace() {
@@ -4610,13 +4673,19 @@ class MainActivity : Activity(), SensorEventListener {
                     goal.id in journeyStore.ids() || goal.id==objectiveStore.active
             }
             val candidates=if(query.isNotBlank())knownObjectives() else nearby
-            val visible=candidates.filterNot {objectiveStore.isHidden(it.id)}
+            // The list does not give away what is still in the fog; a search by name finds everything.
+            val (unknown,known)=candidates.filterNot {objectiveStore.isHidden(it.id)}
+                .partition {query.isBlank() && hiddenByFog(it)}
+            val undiscovered=unknown.count {ExplorationFocus.suggest(it) && profileVisible(it)}
+            if(undiscovered>0)list.addView(label("$undiscovered more "+(if(undiscovered==1)"place is" else "places are")+
+                " hidden in the fog nearby",12,sage).apply {setPadding(dp(10),dp(8),dp(8),dp(10))})
+            val visible=known
                 .filter{it.id==objectiveStore.active || it.id in journeyStore.ids() || ExplorationFocus.suggest(it)}
                 .filter{query.isNotBlank() || profileVisible(it)}
                 .filter {it.name.contains(query,true)||it.category.contains(query,true)||
                     FoodPricePolicy.label(it.category).contains(query,true)||
                     ObjectiveTeasers.forObjective(it).contains(query,true)}
-            if(visible.isEmpty()) {
+            if(visible.isEmpty() && undiscovered==0) {
                 val detail=if(query.isNotBlank())
                     "NO MATCHING PLACES. TRY A DIFFERENT SEARCH."
                     else if(map.zoomLevelDouble<7.0)
@@ -4828,6 +4897,7 @@ class MainActivity : Activity(), SensorEventListener {
         flyCamera(point,target) {if(environmentChoice()==MapEnvironmentChoice.AUTO)applyAdaptiveMapStyle()}
     }
 
+    private var openDetailsFor:String?=null
     private fun expandObjective(o:ReconObjective) {
         if(!PublicExplorationPolicy.allowed(o)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         focusMapOn(GeoPoint(o.latitude,o.longitude),o)
@@ -4865,8 +4935,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showObjective(o:ReconObjective) {
         if(!PublicExplorationPolicy.allowed(o)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         globalObjectiveStore.remember(o)
-        val detail=if(objectiveStore.completed(o.id))"Complete" else if(objectiveStore.active==o.id)"Active"
-            else PlaceActivities.beachLabel(o) ?: FoodPricePolicy.label(o.category)
+        openDetailsFor=null
+        val detail=if(objectiveStore.completed(o.id))"Visited" else ObjectiveTeasers.kind(o)
         showCompactObjective(o,detail) {expandObjective(o)}
         focusMapOn(GeoPoint(o.latitude,o.longitude),o)
     }
@@ -4924,6 +4994,14 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    private fun nearPosition(o:ReconObjective)=fogOverlay.currentPosition?.let {
+        GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)<=KitObjectiveArtwork.NEAR_METRES
+    }==true
+    private fun distanceLabel(o:ReconObjective):String?=fogOverlay.currentPosition?.let {
+        val metres=GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)
+        if(metres<1000)"${metres.toInt()} m away" else "%.1f km away".format(java.util.Locale.US,metres/1000)
+    }
+
     private fun checkInDistance(o:ReconObjective):Float?=fogOverlay.currentPosition?.let {position->
         val result=FloatArray(1)
         android.location.Location.distanceBetween(position.latitude,position.longitude,o.latitude,o.longitude,result)
@@ -4932,17 +5010,23 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun checkInControl(o:ReconObjective,compact:Boolean=false):TextView {
         val palette=ExpeditionThemes.current
-        val button=label("",if(compact)12 else 15,palette.light).apply {
+        var previous:CheckInPolicy.State?=null
+        val button=label("",if(compact)12 else 17,palette.light).apply {
             gravity=Gravity.CENTER
             minimumHeight=dp(48)
             setPadding(dp(10),dp(6),dp(10),dp(6))
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             setOnClickListener {
                 if(compact){expandObjective(o);return@setOnClickListener}
-                requestObjectiveProofPhoto(o)
+                if(previous==CheckInPolicy.State.READY || previous==CheckInPolicy.State.VISITED)requestObjectiveProofPhoto(o)
+                else {
+                    val heading=objectiveStore.active==o.id
+                    objectiveStore.active=if(heading)null else o.id
+                    status.text=if(heading)"DESTINATION CLEARED" else "DESTINATION SET / "+o.name.take(30)
+                    showObjectiveDetails(o)
+                }
             }
         }
-        var previous:CheckInPolicy.State?=null
         var lastCaption=""
         var lastLocate=0L
         val ticker=object:Runnable {
@@ -4955,10 +5039,10 @@ class MainActivity : Activity(), SensorEventListener {
                     now-lastKnownFixTime,objectiveStore.completed(o.id))
                 val ready=state==CheckInPolicy.State.READY
                 val title=when(state) {
-                    CheckInPolicy.State.VISITED->if(compact)"Visited" else "Visited · update photo"
+                    CheckInPolicy.State.VISITED->if(compact)"Visited" else "Take another photo"
                     CheckInPolicy.State.READY->if(compact)"Check in" else "Take a photo"
-                    CheckInPolicy.State.OUT_OF_RANGE->if(compact)"Check in" else "Check in · ${distance?.toInt()} m away"
-                    else->if(compact)"Check in" else "Waiting for GPS · Retry"
+                    CheckInPolicy.State.OUT_OF_RANGE->if(compact)"Check in" else if(objectiveStore.active==o.id)"On your way" else "I want to go there"
+                    else->if(compact)"Check in" else if(objectiveStore.active==o.id)"On your way" else "I want to go there"
                 }
                 if(title!=lastCaption){button.text=title;lastCaption=title}
                 if(state!=previous) {
@@ -5002,7 +5086,7 @@ class MainActivity : Activity(), SensorEventListener {
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
-            setPadding(dp(9),dp(4),dp(3),dp(4))
+            setPadding(dp(14),dp(10),dp(6),dp(10))
             background=KitChrome.panel(theme,dp(16).toFloat(),interfaceTransparency)
             isClickable=true
             visibility=View.INVISIBLE
@@ -5014,16 +5098,16 @@ class MainActivity : Activity(), SensorEventListener {
             contentDescription="Details for "+o.name
             setOnClickListener {openDetails()}
         }
-        contents.addView(label(o.name,12,theme.light).apply {
+        contents.addView(label(o.name,16,theme.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
             maxLines=1
             ellipsize=android.text.TextUtils.TruncateAt.END
         })
-        val distance=fogOverlay.currentPosition?.let {
-            val metres=GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,o.latitude,o.longitude)
-            if(metres<1000)"${metres.toInt()} m" else "%.1f km".format(java.util.Locale.US,metres/1000)
-        }
-        contents.addView(label(listOfNotNull(detail,distance).joinToString("  ·  "),10,theme.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+        contents.addView(label(ObjectiveTeasers.forObjective(o),13,theme.light).apply {
+            maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END
+            setPadding(0,dp(3),0,dp(5))
+        })
+        contents.addView(label(listOfNotNull(detail,distanceLabel(o)).joinToString("  ·  "),12,theme.muted).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
         body.addView(contents,LinearLayout.LayoutParams(0,-2,1f))
         body.addView(placeIcon(R.drawable.tu_right,"Open place details",click=openDetails),
             LinearLayout.LayoutParams(dp(34),dp(38)).apply{leftMargin=dp(3)})
@@ -5044,7 +5128,7 @@ class MainActivity : Activity(), SensorEventListener {
         // row fully visible while longer information can scroll naturally.
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(10),dp(9),dp(10),dp(9))
+            setPadding(dp(18),dp(10),dp(18),dp(10))
             background=KitChrome.panel(palette,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
             foreground=null
             clipChildren=true
@@ -5079,60 +5163,52 @@ class MainActivity : Activity(), SensorEventListener {
         }
         body.addView(roll,LinearLayout.LayoutParams(-1,-2))
         val header=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        val statusLabel=label("",10,palette.accent).apply {setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
+        val statusLabel=label("",13,palette.muted)
         fun updateCardStatus() {
-            statusLabel.text=listOfNotNull(terms.single,
-                if(saved)"SAVED" else when(KitObjectiveCategory.of(o)) {
-                    "beach"->"BEACH";"park"->"PARK / GREEN AREA";else->FoodPricePolicy.label(o.category)
-                },
-                if(completed)"VISITED" else if(objectiveStore.active==o.id)"ACTIVE" else null,
-                if(stopIndex>=0)"STOP "+(stopIndex+1) else null).joinToString(" / ")
+            statusLabel.text=listOfNotNull(if(completed)"Visited" else null,
+                if(saved)"Saved place" else ObjectiveTeasers.kind(o),distanceLabel(o)).joinToString("  ·  ")
         }
         updateCardStatus()
         header.addView(statusLabel,LinearLayout.LayoutParams(0,-2,1f))
         header.addView(placeIcon(R.drawable.tu_down,"Collapse location details"){showObjective(o)},
             LinearLayout.LayoutParams(dp(44),dp(44)))
         info.addView(header)
-        info.addView(label(o.name,18,palette.light).apply {
+        info.addView(label(o.name,22,palette.light).apply {
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            setPadding(0,dp(2),0,dp(8))
+            setPadding(0,0,0,dp(8))
         })
+        info.addView(label(ObjectiveTeasers.forObjective(o),17,palette.light).apply {setPadding(0,0,0,dp(10))})
+        // Everything that is only useful to some people waits behind MORE.
+        val extra=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            visibility=if(openDetailsFor==o.id)View.VISIBLE else View.GONE
+        }
         val left=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val right=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
-        info.addView(left,LinearLayout.LayoutParams(-1,-2))
-        info.addView(right,LinearLayout.LayoutParams(-1,-2))
+        extra.addView(left,LinearLayout.LayoutParams(-1,-2))
+        extra.addView(right,LinearLayout.LayoutParams(-1,-2))
+        info.addView(extra,LinearLayout.LayoutParams(-1,-2))
         val district=when(o.id){
             "almas","jltpark"->"Jumeirah Lakes Towers"
             "marinamall","marinawalk","pier7","skydive"->"Dubai Marina"
             "jbrwalk","marinabeach"->"Jumeirah Beach Residence"
             else->null
         }
-        val districtLabel=label(district.orEmpty(),12,palette.secondary).apply {
+        val districtLabel=label(district.orEmpty(),13,palette.secondary).apply {
             visibility=if(district==null)View.GONE else View.VISIBLE
         }
-        val distance=fogOverlay.currentPosition?.let {position->
-            val result=FloatArray(1)
-            android.location.Location.distanceBetween(position.latitude,position.longitude,o.latitude,o.longitude,result)
-            if(result[0]<1000f)"${result[0].toInt()} m"
-            else "%.1f km".format(java.util.Locale.US,result[0]/1000f)
-        }
         left.addView(districtLabel)
-        distance?.let {left.addView(label("Last known distance · "+it,12,palette.muted))}
-        PlaceActivities.beachLabel(o)?.let {access->
-            left.addView(label(access,11,palette.accent).apply {
-                setTypeface(Typeface.DEFAULT,Typeface.BOLD);setPadding(0,dp(5),0,dp(3))
-            })
-        }
         val brief=(o.brief.takeIf{it.isNotBlank()} ?: ObjectiveTeasers.forObjective(o))
             .removePrefix("OpenStreetMap • ").replace(Regex("""(\d+)\.\d{3,} m""")){it.groupValues[1]+" m"}
-        left.addView(label(brief,13,palette.light).apply {
+        left.addView(label(brief,14,palette.light).apply {
             setPadding(0,dp(5),0,dp(5))
         })
         val expandedInfo=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
         }
+        if(stopIndex>=0)left.addView(label("Adventure stop "+(stopIndex+1),13,palette.muted))
         val coordinates=String.format(java.util.Locale.US,"%.5f, %.5f",o.latitude,o.longitude)
-        expandedInfo.addView(label(coordinates,11,palette.muted))
+        expandedInfo.addView(label(coordinates,12,palette.muted))
         left.addView(expandedInfo)
         // Shared activity section for every destination card. A mapped nearby
         // feature is explicitly distinguished from a verified on-site amenity.
@@ -5140,21 +5216,21 @@ class MainActivity : Activity(), SensorEventListener {
         right.addView(activityBlock)
         fun renderActivities(scan:PlaceActivities.Scan?,state:String) {
             activityBlock.removeAllViews()
-            activityBlock.addView(label("EXPERIENCES",10,palette.accent).apply {setPadding(0,dp(4),0,dp(4))})
+            activityBlock.addView(label("Around here",13,palette.accent).apply {setPadding(0,dp(4),0,dp(4))})
             fun addSection(title:String,ids:Set<String>) {
                 val experiences=ids.intersect(ExplorationFocus.activities)
                 if(experiences.isEmpty())return
-                activityBlock.addView(label(title,10,palette.muted).apply {setPadding(0,dp(5),0,dp(4))})
+                activityBlock.addView(label(title,12,palette.muted).apply {setPadding(0,dp(5),0,dp(4))})
                 for(item in PlaceActivities.items(experiences)) {
                     val line=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
                     line.addView(label(item.glyph,15,palette.accent).apply {gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(24),dp(26)))
-                    line.addView(label(item.title,11,palette.light),LinearLayout.LayoutParams(0,-2,1f))
+                    line.addView(label(item.title,14,palette.light),LinearLayout.LayoutParams(0,-2,1f))
                     line.contentDescription=item.title
                     activityBlock.addView(line)
                 }
             }
-            addSection("AT THIS PLACE / MAPPED",o.amenities)
-            addSection(if(scan?.inside==true)"WITHIN MAPPED AREA" else "NEARBY / WITHIN 150 M",scan?.items.orEmpty()-o.amenities)
+            addSection("At this place",o.amenities)
+            addSection(if(scan?.inside==true)"Inside the area" else "Within 150 m",scan?.items.orEmpty()-o.amenities)
             activityBlock.visibility=if(activityBlock.childCount>1)View.VISIBLE else View.GONE
         }
         val cachedActivity=activityCache[o.id]?.takeIf{System.currentTimeMillis()-it.first<3600000L}
@@ -5195,7 +5271,7 @@ class MainActivity : Activity(), SensorEventListener {
         namedAction(if(stopIndex>=0)"Remove stop" else "Adventure","Add or remove adventure stop",1.2f) {
             journeyStore.addOrRemove(o.id,validObjectiveIds());showObjectiveDetails(o)
         }
-        namedAction("More","More place actions",.8f) {
+        namedAction("Options","More place actions",.9f) {
             val options=mutableListOf<Pair<String,()->Unit>>()
             options.add("Attach a photo" to {chooseObjectiveMedia(o,"PHOTO")})
             options.add("Attach a video" to {chooseObjectiveMedia(o,"VIDEO")})
@@ -5217,16 +5293,28 @@ class MainActivity : Activity(), SensorEventListener {
                 options[index].second.invoke()
             }.setNegativeButton("Cancel",null).show()
         }
-        body.addView(label(if(completed)"Visited · photo verified" else "Check in · photo required · 200 m",11,
+        extra.addView(label(if(completed)"Visited, with a photo" else "Take a photo within 200 m to mark this place as visited",13,
             if(completed)KitChrome.READY_COLOR else palette.muted).apply {
-            setPadding(dp(3),dp(5),dp(3),dp(5))
+            setPadding(0,dp(8),0,dp(8))
         })
-        body.addView(checkInControl(o),LinearLayout.LayoutParams(-1,dp(52)))
-        body.addView(actions,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
+        extra.addView(actions,LinearLayout.LayoutParams(-1,dp(48)))
+        body.addView(checkInControl(o),LinearLayout.LayoutParams(-1,dp(52)).apply{topMargin=dp(6)})
+        body.addView(label("",14,palette.muted).apply {
+            gravity=Gravity.CENTER
+            isClickable=true
+            fun caption(){text=if(extra.visibility==View.VISIBLE)"Less" else "More"}
+            caption()
+            setOnClickListener {
+                val open=extra.visibility!=View.VISIBLE
+                extra.visibility=if(open)View.VISIBLE else View.GONE
+                openDetailsFor=if(open)o.id else null
+                caption()
+            }
+        },LinearLayout.LayoutParams(-1,dp(48)))
 
         if(!saved) {
-            fun detailLink(caption:String,click:()->Unit)=label(caption,11,palette.accent).apply {
-                minimumHeight=dp(32)
+            fun detailLink(caption:String,click:()->Unit)=label(caption,14,palette.accent).apply {
+                minimumHeight=dp(40)
                 setPadding(0,dp(3),dp(2),dp(3))
                 setOnClickListener {click()}
             }
@@ -6389,7 +6477,7 @@ class MainActivity : Activity(), SensorEventListener {
     /** Buildings answer to a tap even while they carry no marker. */
     private fun tappableObjectives():List<ReconObjective> {
         val towers=ordinaryTowers()
-        return (drawnObjectiveTargets+allObjectives().filter {it.id in towers && objectiveVisible(it)}).distinctBy {it.id}
+        return (drawnObjectiveTargets+allObjectives().filter {it.id in towers && objectiveVisible(it) && !hiddenByFog(it)}).distinctBy {it.id}
     }
 
     private fun horizonHaze():GradientDrawable {
@@ -7939,6 +8027,11 @@ class MainActivity : Activity(), SensorEventListener {
         lastVerifiedGpsElapsed=android.os.SystemClock.elapsedRealtime()
         expeditionBottom?.trackingActive=true
         expeditionBottom?.gpsSearching=true
+        val walk=getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE)
+        // Continuing after an interruption is still the same walk.
+        if(System.currentTimeMillis()-walk.getLong(WALK_START,0L)>12*60*60*1000L)
+            walk.edit().putLong(WALK_START,System.currentTimeMillis()).apply()
+        closeWalkCard()
         trackButton.text="STOP GPS"
         status.text="TRACKING ACTIVE / CONTINUOUS GPS"
         if(!backgroundGpsGranted() || !batteryExemptForTracking()) {
@@ -7956,6 +8049,138 @@ class MainActivity : Activity(), SensorEventListener {
         expeditionBottom?.gpsSearching=false
         trackButton.text="TRACK"
         status.text="TRACK STOPPED"
+        finishWalk()
+    }
+    private val WALK_START="walk_start"
+    private var walkCard:View?=null
+    private var walkTrail:List<List<GeoPoint>> =emptyList()
+
+    /** The end of a walk, also when it was stopped from the notification. */
+    private fun finishWalk() {
+        val prefs=getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE)
+        val since=prefs.getLong(WALK_START,0L)
+        if(since==0L)return
+        prefs.edit().remove(WALK_START).apply()
+        val fixes=records.toList();val drawn=segments.toList()
+        val places=allObjectives().filter {objectiveVisible(it) && it.category!="SAVED"}
+        Thread({
+            val summary=runCatching {
+                WalkSummary.of(fixes,drawn,since,places) {walk->
+                    ExplorationStats.eligibleSteps(walk).sumOf {(a,b)->
+                        GlobalObjectivePolicy.distanceMetres(a.latitude,a.longitude,b.latitude,b.longitude)
+                    }
+                }
+            }.getOrNull()
+            handler.post {
+                if(summary!=null && summary.worthShowing && mapResumed && !tracking && !isFinishing && !isDestroyed)showWalk(summary)
+            }
+        },"terra-walk-summary").start()
+    }
+
+    private fun showWalk(walk:WalkSummary) {
+        val points=walk.trail.flatten()
+        if(points.isEmpty() || map.width==0 || map.height==0)return
+        dismissMapSelection()
+        releaseCamera()
+        closeWalkCard()
+        followUser=false
+        if(::followButton.isInitialized)followButton.text="LOCATE ○"
+        walkTrail=walk.trail.map {part->
+            part.filterIndexed {i,_->i==part.lastIndex || i%(points.size/400+1)==0}.map {GeoPoint(it.latitude,it.longitude)}
+        }
+        val north=points.maxOf {it.latitude};val south=points.minOf {it.latitude}
+        val west=points.minOf {it.longitude};val east=points.maxOf {it.longitude}
+        val scale=tilesScale()
+        val zoom=(CameraJumpPolicy.zoomForBounds(west,north,east,south,(map.width/scale).toInt(),(map.height/scale).toInt())-.4)
+            .coerceIn(9.0,16.4)
+        // The card covers the lower part of the map: bring the walk into the part that stays free.
+        val latitude=(north+south)/2
+        val metres=map.height*.2*40075016.0*kotlin.math.cos(Math.toRadians(latitude))/(256*Math.pow(2.0,zoom)*scale)
+        val down=Math.toRadians(VectorCameraPolicy.bearing(map.mapOrientation)+180)
+        val centre=GeoPoint(latitude+metres*kotlin.math.cos(down)/111320,
+            (west+east)/2+metres*kotlin.math.sin(down)/(111320*kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(.01)))
+        val middle=points[points.size/2]
+        flyCamera(centre,zoom) {
+            handler.postDelayed({
+                if(!isFinishing && !isDestroyed && !tracking && walkTrail.isNotEmpty())
+                    showWalkCard(walk,vectorBasemap?.districtNear(middle.latitude,middle.longitude))
+            },500L)
+        }
+    }
+
+    private fun showWalkCard(walk:WalkSummary,district:String?) {
+        walkCard?.let {hologramHost.removeView(it)}
+        val theme=ExpeditionThemes.current
+        val warm=0xffffcf85.toInt()
+        val card=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(18),dp(16),dp(18),dp(16))
+            background=KitChrome.panel(theme,dp(20).toFloat())
+            isClickable=true
+        }
+        card.addView(label("WALK COMPLETE",12,theme.secondary).apply {letterSpacing=.12f;typeface=Typeface.DEFAULT_BOLD})
+        card.addView(label(walk.title(district),22,theme.light).apply {
+            typeface=Typeface.DEFAULT_BOLD;maxLines=2;setPadding(0,dp(4),0,dp(12))
+        })
+        val numbers=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
+        fun number(value:String,unit:String,caption:String) {
+            numbers.addView(LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL
+                contentDescription="$value $unit $caption"
+                addView(label(value,22,warm).apply {
+                    typeface=Typeface.DEFAULT_BOLD
+                    if(unit.isNotEmpty())text=android.text.SpannableString("$value $unit").apply {
+                        setSpan(android.text.style.RelativeSizeSpan(.6f),value.length,length,0)
+                    }
+                })
+                addView(label(caption,12,theme.muted))
+            },LinearLayout.LayoutParams(0,-2,1f))
+        }
+        number(walk.areaValue,walk.areaUnit,"newly revealed")
+        number(walk.distanceValue,walk.distanceUnit,"walked")
+        number(walk.places.size.toString(),"",if(walk.places.size==1)"place found" else "places found")
+        card.addView(numbers)
+        if(walk.places.isNotEmpty())card.addView(label(walk.places.take(3).joinToString("  ·  ") {it.name}+
+            (if(walk.places.size>3)"  ·  +${walk.places.size-3}" else ""),13,theme.light).apply {
+            maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(0,dp(12),0,0)
+        })
+        val buttons=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL;setPadding(0,dp(14),0,0)}
+        buttons.addView(action("ADD PHOTO").apply {textSize=14f;setOnClickListener {closeWalkCard();showSnapOptions()}},
+            LinearLayout.LayoutParams(0,dp(48),1f).apply {rightMargin=dp(10)})
+        buttons.addView(action("KEEP EXPLORING").apply {
+            textSize=14f;setTextColor(theme.dark);typeface=Typeface.DEFAULT_BOLD
+            background=GradientDrawable().apply {cornerRadius=dp(KitChrome.ACTION_RADIUS_DP).toFloat();setColor(0xff4deeff.toInt())}
+            setOnClickListener {closeWalkCard()}
+        },LinearLayout.LayoutParams(0,dp(48),1f))
+        card.addView(buttons)
+        walkCard=card
+        hologramHost.addView(card,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply {setMargins(dp(12),0,dp(12),dp(14))})
+        mapControlsToggle?.visibility=View.GONE
+        card.alpha=0f;card.translationY=dp(24).toFloat()
+        card.animate().alpha(1f).translationY(0f).setDuration(260L).start()
+        map.invalidate()
+    }
+
+    private fun closeWalkCard() {
+        walkCard?.let {hologramHost.removeView(it)}
+        walkCard=null
+        mapControlsToggle?.visibility=View.VISIBLE
+        if(walkTrail.isNotEmpty()) {walkTrail=emptyList();map.invalidate()}
+    }
+
+    private val walkInk=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+    }
+    private fun drawWalk(canvas:Canvas,mapView:MapView) {
+        if(walkTrail.isEmpty())return
+        val path=android.graphics.Path()
+        val at=Point()
+        walkTrail.forEach {part->part.forEachIndexed {i,p->
+            mapView.projection.toPixels(p,at)
+            if(i==0)path.moveTo(at.x.toFloat(),at.y.toFloat()) else path.lineTo(at.x.toFloat(),at.y.toFloat())
+        }}
+        walkInk.color=0x38ffb85e;walkInk.strokeWidth=dp(11).toFloat();canvas.drawPath(path,walkInk)
+        walkInk.color=0xffffd89a.toInt();walkInk.strokeWidth=dp(3).toFloat();canvas.drawPath(path,walkInk)
     }
     private fun stopSimulation() {
         simulating = false
@@ -8097,6 +8322,9 @@ class MainActivity : Activity(), SensorEventListener {
             segments.clear();segments.addAll(pathStore.load())
             notes.clear();notes.addAll(fieldNotes.load())
             refresh()
+            // Stopped from the notification while the map was closed. A walk that is only starting is left alone.
+            if(!tracking && !interrupted && System.currentTimeMillis()-getSharedPreferences("terra_tracking_state",
+                    Context.MODE_PRIVATE).getLong(WALK_START,Long.MAX_VALUE)>60_000L)finishWalk()
         }
         val filter=IntentFilter(TrackingService.ACTION_FIX).apply {
             addAction(TrackingService.ACTION_RESET_COMPLETE)
@@ -8122,6 +8350,7 @@ class MainActivity : Activity(), SensorEventListener {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if(recoveryMode) {super.onBackPressed();return}
+        if(walkCard!=null) {closeWalkCard();return}
         if(measure)toggleRuler(false)
         else if(hologramCard!=null)closeHologramCard(false)
         else if(mapControlsHidden) {

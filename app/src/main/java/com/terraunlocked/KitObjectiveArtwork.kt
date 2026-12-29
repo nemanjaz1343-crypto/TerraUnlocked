@@ -1,11 +1,10 @@
 package com.terraunlocked
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Color
 import android.graphics.Path
 
@@ -29,60 +28,92 @@ internal object KitObjectiveCategory {
     }
 }
 
-/** Uses the original transparent, reference-derived 78 px exports. */
-internal class KitObjectiveArtwork(context:Context) {
-    private val assets=context.assets
-    private val sprites=HashMap<String,Bitmap>()
-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val bounds=RectF()
+/**
+ * A place is a quiet light in the fog. Its small sign appears only once the place is close or selected,
+ * so the map reads as a city with lanterns and not as a board of icons. Nothing here is animated.
+ */
+internal class KitObjectiveArtwork(@Suppress("UNUSED_PARAMETER") context:Context) {
+    private val glow=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply {strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND}
+    private val shaders=HashMap<Int,RadialGradient>()
+    private val signs=HashMap<String,Path>()
 
-    private val diamond=Path().apply {
-        moveTo(0f,-1f);lineTo(1f,0f);lineTo(0f,1f);lineTo(-1f,0f);close()
+    private fun tint(category:String,visited:Boolean):Int=when {
+        visited->Color.rgb(143,226,190)
+        category=="beach" || category=="water"->Color.rgb(134,208,226)
+        category=="park" || category=="camp"->Color.rgb(176,216,150)
+        category=="food"->Color.rgb(255,176,120)
+        category=="event"->Color.rgb(232,156,222)
+        else->Color.rgb(255,205,128)
     }
-    private val check=Path().apply {
-        moveTo(-.48f,.02f);lineTo(-.12f,.38f);lineTo(.52f,-.38f)
+
+    private fun shader(tint:Int)=shaders.getOrPut(tint) {
+        RadialGradient(0f,0f,1f,intArrayOf(KitChrome.alpha(tint,235),KitChrome.alpha(tint,120),KitChrome.alpha(tint,38),KitChrome.alpha(tint,0)),
+            floatArrayOf(0f,.22f,.55f,1f),Shader.TileMode.CLAMP)
     }
-    private val objectiveKinds=setOf("landmark","tower","attraction")
-    private fun diamondMarker(canvas:Canvas,x:Float,y:Float,r:Float,alpha:Int,visited:Boolean) {
+
+    /** Thin line drawings within -1..1. */
+    private fun sign(category:String)=signs.getOrPut(category) {
+        Path().apply {
+            when(category) {
+                "beach","water"->for(y in floatArrayOf(-.35f,.25f)) {
+                    moveTo(-.8f,y);quadTo(-.4f,y-.45f,0f,y);quadTo(.4f,y+.45f,.8f,y)
+                }
+                "park"->{moveTo(0f,.85f);lineTo(0f,-.1f);moveTo(0f,.3f);quadTo(-.85f,.2f,-.55f,-.45f);quadTo(-.35f,-.95f,0f,-.85f)
+                    quadTo(.35f,-.95f,.55f,-.45f);quadTo(.85f,.2f,0f,.3f)}
+                "camp"->{moveTo(-.8f,.65f);lineTo(0f,-.7f);lineTo(.8f,.65f);close();moveTo(-.22f,.65f);lineTo(0f,.1f);lineTo(.22f,.65f)}
+                "food"->{moveTo(-.65f,-.35f);lineTo(.4f,-.35f);quadTo(.4f,.6f,-.12f,.6f);quadTo(-.65f,.6f,-.65f,-.35f)
+                    moveTo(.4f,-.2f);quadTo(.9f,-.15f,.3f,.3f);moveTo(-.3f,-.6f);lineTo(-.3f,-.85f);moveTo(.05f,-.6f);lineTo(.05f,-.85f)}
+                "tower"->{moveTo(-.4f,.8f);lineTo(-.25f,-.35f);lineTo(0f,-.9f);lineTo(.25f,-.35f);lineTo(.4f,.8f);close()
+                    moveTo(-.25f,-.35f);lineTo(.25f,-.35f)}
+                "viewpoint"->{moveTo(-.85f,0f);quadTo(0f,-.85f,.85f,0f);quadTo(0f,.85f,-.85f,0f);addCircle(0f,0f,.2f,Path.Direction.CW)}
+                "landmark"->{moveTo(-.6f,.8f);lineTo(-.6f,-.1f);quadTo(-.6f,-.8f,0f,-.8f);quadTo(.6f,-.8f,.6f,-.1f);lineTo(.6f,.8f)
+                    moveTo(-.25f,.8f);lineTo(-.25f,.05f);quadTo(0f,-.35f,.25f,.05f);lineTo(.25f,.8f)}
+                else->{moveTo(0f,-.85f);quadTo(.08f,-.08f,.85f,0f);quadTo(.08f,.08f,0f,.85f);quadTo(-.08f,.08f,-.85f,0f);quadTo(-.08f,-.08f,0f,-.85f)}
+            }
+        }
+    }
+
+    /** [near] adds the sign of the place; a found place keeps a calm ring around its light. */
+    fun draw(canvas:Canvas,category:String,x:Float,y:Float,size:Float,alpha:Int=255,visited:Boolean=false,near:Boolean=false) {
+        val key=category.takeIf {it in KitObjectiveCategory.names} ?: "attraction"
+        val opacity=alpha.coerceIn(0,255)
+        val night=MapMarkerPolicy.night
+        val bright=tint(key,visited)
+        // On a sunlit map a pale light disappears, so the glow is deeper there.
+        val light=if(night)bright else KitChrome.mix(bright,Color.rgb(150,74,14),.42f)
         canvas.save()
         canvas.translate(x,y)
-        canvas.scale(r,r)
-        paint.style=Paint.Style.FILL
-        paint.color=if(visited)Color.rgb(13,55,43) else Color.rgb(22,32,43)
-        paint.alpha=alpha
-        canvas.drawPath(diamond,paint)
-        paint.color=if(visited)Color.rgb(80,237,157) else ExpeditionThemes.current.gold
-        paint.alpha=alpha
-        paint.style=Paint.Style.STROKE
-        paint.strokeWidth=.15f
-        paint.strokeJoin=Paint.Join.ROUND
-        paint.strokeCap=Paint.Cap.ROUND
-        canvas.drawPath(diamond,paint)
-        if(visited) {
-            paint.strokeWidth=.19f
-            canvas.drawPath(check,paint)
+        canvas.scale(size,size)
+        glow.shader=shader(light)
+        glow.alpha=opacity
+        canvas.scale(.62f,.62f)
+        canvas.drawCircle(0f,0f,1f,glow)
+        canvas.scale(1f/.62f,1f/.62f)
+        if(near) {
+            ink.style=Paint.Style.FILL
+            ink.color=Color.rgb(15,24,38);ink.alpha=opacity*205/255
+            canvas.drawCircle(0f,0f,.34f,ink)
+            canvas.scale(.2f,.2f)
+            ink.style=Paint.Style.STROKE;ink.strokeWidth=.19f
+            ink.color=KitChrome.mix(bright,Color.WHITE,.35f);ink.alpha=opacity
+            canvas.drawPath(sign(key),ink)
+            canvas.scale(5f,5f)
+        } else {
+            ink.style=Paint.Style.FILL
+            ink.color=KitChrome.mix(bright,Color.WHITE,.72f);ink.alpha=opacity
+            canvas.drawCircle(0f,0f,.075f,ink)
         }
-        paint.style=Paint.Style.FILL
+        if(visited) {
+            ink.style=Paint.Style.STROKE;ink.strokeWidth=.03f
+            ink.color=light;ink.alpha=opacity*200/255
+            canvas.drawCircle(0f,0f,if(near).39f else .2f,ink)
+        }
         canvas.restore()
     }
 
-    fun draw(canvas:Canvas,category:String,x:Float,y:Float,size:Float,alpha:Int=255,visited:Boolean=false) {
-        val key=category.takeIf {it in KitObjectiveCategory.names} ?: "attraction"
-        val opacity=alpha.coerceIn(0,255)
-        if(key in objectiveKinds) {
-            diamondMarker(canvas,x,y,size*.31f,opacity,visited)
-            return
-        }
-        val bitmap=sprites.getOrPut(key) {
-            assets.open("design-kit/$key-native.png").use {
-                checkNotNull(BitmapFactory.decodeStream(it)) {"Invalid Design Kit sprite: $key"}
-            }
-        }
-        val half=size*.5f
-        bounds.set(x-half,y-half,x+half,y+half)
-        paint.alpha=opacity
-        canvas.drawBitmap(bitmap,null,bounds,paint)
-        // Preserve category-specific beach/park/activity artwork and add a small completion mark.
-        if(visited)diamondMarker(canvas,x+size*.24f,y+size*.24f,size*.19f,opacity,true)
+    companion object {
+        /** From this distance the sign of a place can be read. */
+        const val NEAR_METRES=150.0
     }
 }

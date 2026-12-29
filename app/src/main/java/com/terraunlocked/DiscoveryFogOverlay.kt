@@ -20,7 +20,7 @@ class DiscoveryFogOverlay(
     private val demo: () -> List<DiscoveryPoint>,
     private val segments: () -> List<ManualSegment>,
     private val notes: () -> List<FieldNote>,
-    var radiusMeters: Double = 40.0
+    var radiusMeters: Double = RevealedGround.RADIUS
 ) : Overlay() {
     private data class RevealPulse(val lat:Double,val lon:Double,val start:Long)
     private val pulses=ArrayDeque<RevealPulse>()
@@ -66,19 +66,6 @@ class DiscoveryFogOverlay(
         val east = toPoint(map, lat, lon + radiusMeters / (111320.0 * cos(Math.toRadians(lat)).coerceAtLeast(.01)))
         return kotlin.math.abs(east.x - p.x).toFloat().coerceAtLeast(1f)
     }
-    private fun canJoin(points:List<DiscoveryPoint>, index:Int):Boolean {
-        val a=points[index-1]
-        val b=points[index]
-        if(a.manual || b.manual)return false
-        fun converted(p:DiscoveryPoint)=TraceReconstruction.Fix(
-            p.latitude,p.longitude,p.timestamp,p.accuracy,p.speed
-        )
-        val before=if(index>=2 && !points[index-2].manual)converted(points[index-2]) else null
-        val after=if(index+1<points.size && !points[index+1].manual)
-            converted(points[index+1]) else null
-        return TraceReconstruction.shouldJoin(
-            converted(a),converted(b),before,after)
-    }
     private fun segmentPath(a: Point, b: Point): Path =
         Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(b.x.toFloat(), b.y.toFloat()) }
     private fun buffered(path: Path, radius: Float): Path {
@@ -119,7 +106,7 @@ class DiscoveryFogOverlay(
     private var lastBuildStarted=0L
     private var generation=0
     private data class RasterSignature(val width:Int,val height:Int,val count:Int,
-        val last:DiscoveryPoint?,val segments:Int,val end:ManualSegment?,val radius:Double)
+        val last:DiscoveryPoint?,val segments:Int,val end:ManualSegment?,val radius:Double,val here:Pair<Int,Int>?)
     private var lastSignature:RasterSignature?=null
     private val fogBounds=android.graphics.RectF()
     private val boundProjection=Point()
@@ -183,10 +170,9 @@ class DiscoveryFogOverlay(
         map.postInvalidateOnAnimation()
     }
 
-    private val maskPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply{
-        colorFilter=android.graphics.PorterDuffColorFilter(
-            ExpeditionThemes.current.dark,android.graphics.PorterDuff.Mode.SRC_IN)
-    }
+    // The mask bitmap already carries the colors of the fog and its clouds.
+    private val maskPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var tones=FogTones(ExpeditionThemes.current.dark,ExpeditionThemes.current.dark)
     private var nightMist=false
     private var environment:MapEnvironment?=null
     private fun fogAlpha()=if(environment==null)MistPolicy.alpha(opacity) else environmentFog(opacity)
@@ -196,9 +182,13 @@ class DiscoveryFogOverlay(
         val color=if(scene!=null)scene.atmosphere.fog or 0xff000000.toInt() else if(night)0xff081827.toInt() else 0xff263e4c.toInt()
         bitmapRoutePaint.colorFilter=android.graphics.PorterDuffColorFilter(
             ExpeditionThemes.current.gold,android.graphics.PorterDuff.Mode.SRC_IN)
-        fogPaint.color=color
-        maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
         val elevated=if(scene!=null)scene.atmosphere.mist or 0xff000000.toInt() else if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
+        val chosen=FogTones(color,elevated)
+        if(chosen!=tones) {
+            tones=chosen
+            fogPaint.color=chosen.plain
+            invalidateData()
+        }
         elevatedMistPaint.colorFilter=android.graphics.PorterDuffColorFilter(elevated,android.graphics.PorterDuff.Mode.SRC_IN)
     }
     private val bitmapRoutePaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply{
@@ -303,7 +293,10 @@ class DiscoveryFogOverlay(
         // map projection is an affine Web Mercator pixel grid in ground space.
         // Do not traverse or project months of history on the UI thread.
         val world=map.projection.worldMapSize
-        val fixes=points.toList()
+        // The place where the user stands is open while they are there. It is not recorded.
+        val here=currentPosition?.let {DiscoveryPoint(it.latitude,it.longitude,true,0L)}
+        val fixes=points+listOfNotNull(here)
+        val fogTones=tones
         val manualSnapshot=manual.toList()
         val originX=projectedOrigin.x.toFloat()
         val originY=projectedOrigin.y.toFloat()
@@ -329,7 +322,7 @@ class DiscoveryFogOverlay(
                         maxOf(old.x,xy.x)>=-margin && minOf(old.x,xy.x)<=w+margin &&
                         maxOf(old.y,xy.y)>=-margin && minOf(old.y,xy.y)<=h+margin &&
                         kotlin.math.abs(old.x-xy.x)<world*.5
-                    val join=i>0 && (inside || potentiallyCrosses) && canJoin(fixes,i)
+                    val join=i>0 && (inside || potentiallyCrosses) && joinsTrace(fixes,i)
                     val crosses=join && potentiallyCrosses
                     if(inside || crosses) {
                         if(crosses && lastIndex!=i-1 && old!=null)projected.add(old.copy(joinPrevious=false))
@@ -346,7 +339,8 @@ class DiscoveryFogOverlay(
                         kotlin.math.abs(p.x-q.x)>=world*.5)null
                     else FogProjectedLine(p.x,p.y,q.x,q.y)
                 }
-                FogRasterizer.render(FogRasterInput(w,h,pad,radius,projected,lines,mist))
+                FogRasterizer.render(FogRasterInput(w,h,pad,radius,projected,lines,mist,
+                    fogTones,grid.worldX(-pad.toDouble()),grid.worldY(-pad.toDouble()),world))
             }.getOrNull()
             mainThread.post {
                 inFlightBuilds=(inFlightBuilds-1).coerceAtLeast(0)
@@ -477,7 +471,8 @@ class DiscoveryFogOverlay(
         val simulated=demo()
         val existingSegments=segments()
         val signature=RasterSignature(mapView.width,mapView.height,live.size+simulated.size,
-            simulated.lastOrNull() ?: live.lastOrNull(),existingSegments.size,existingSegments.lastOrNull(),radiusMeters)
+            simulated.lastOrNull() ?: live.lastOrNull(),existingSegments.size,existingSegments.lastOrNull(),radiusMeters,
+            currentPosition?.let {(it.latitude*5000).toInt() to (it.longitude*5000).toInt()})
         // Screen-space brush is only valid for the camera that created it.
         if(brushCamera!=null && brushCamera!=brushCamera(mapView)) {
             fluidBrush.cancel()
@@ -564,7 +559,7 @@ class DiscoveryFogOverlay(
                 color=Color.rgb(120,210,246);strokeWidth=5f;style=Paint.Style.STROKE
             }
             val trail=records().filter { !it.manual }.takeLast(600)
-            for(i in 1 until trail.size) if(canJoin(trail,i)) {
+            for(i in 1 until trail.size) if(joinsTrace(trail,i)) {
                 val a=toPoint(mapView,trail[i-1].latitude,trail[i-1].longitude)
                 val b=toPoint(mapView,trail[i].latitude,trail[i].longitude)
                 canvas.drawLine(a.x.toFloat(),a.y.toFloat(),b.x.toFloat(),b.y.toFloat(),paint)

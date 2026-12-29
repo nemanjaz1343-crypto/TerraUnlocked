@@ -29,6 +29,9 @@ internal class FogGroundProjection(private val lat:Double,private val lon:Double
         return -kotlin.math.ln((1.0+sine)/(1.0-sine))/(4.0*Math.PI)
     }
     private val centerY=mercator(lat)
+    /** Where a pixel of this grid lies in the whole world, in pixels. */
+    fun worldX(x:Double)=(lon+180.0)/360.0*world+x-originX
+    fun worldY(y:Double)=(centerY+.5)*world+y-originY
     fun project(latitude:Double,longitude:Double):FogProjectedPoint {
         val wrapped=((longitude-lon+540.0)%360.0)-180.0
         return FogProjectedPoint((originX+wrapped*world/360.0).toFloat(),
@@ -41,8 +44,58 @@ internal data class FogRasterInput(
     val radiusPx:Float,
     val points:List<FogProjectedPoint>,
     val manualLines:List<FogProjectedLine>,
-    val atmospheric:Boolean=false
+    val atmospheric:Boolean=false,
+    val tones:FogTones=FogTones(0,0),
+    /** Raster origin and map size in pixels of the whole world, so that the clouds stay in place on the ground. */
+    val worldX:Double=0.0,val worldY:Double=0.0,val world:Double=1.0
 )
+internal data class FogTones(val fog:Int,val mist:Int) {
+    /** Darkest to brightest cloud. */
+    val scale by lazy {IntArray(256) {i->
+        val t=(i-76).coerceIn(0,120)/120f
+        val f=t*t*(3-2*t)*.62f
+        fun channel(shift:Int)=((fog shr shift and 255)*(1-f)+(mist shr shift and 255)*f).toInt()
+        (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }}
+    val plain get()=scale[128] or 0xff000000.toInt()
+}
+
+/** Long, soft banks of mist fixed to the ground. New detail fades in while zooming. */
+internal object FogClouds {
+    private const val WIDTH=460.0
+    private const val HEIGHT=170.0
+
+    private fun lattice(x:Int,y:Int,octave:Int):Float {
+        var h=x*374761393+y*668265263+octave*1274126177
+        h=(h xor (h ushr 13))*1274126177
+        return ((h xor (h ushr 16)) and 0xffff)/65535f
+    }
+    private fun noise(x:Double,y:Double,octave:Int):Float {
+        val ix=floor(x).toInt();val iy=floor(y).toInt()
+        val fx=(x-ix).toFloat();val fy=(y-iy).toFloat()
+        val sx=fx*fx*(3-2*fx);val sy=fy*fy*(3-2*fy)
+        val top=lattice(ix,iy,octave)*(1-sx)+lattice(ix+1,iy,octave)*sx
+        val low=lattice(ix,iy+1,octave)*(1-sx)+lattice(ix+1,iy+1,octave)*sx
+        return top*(1-sy)+low*sy
+    }
+
+    /** 0..1 at a point given in world pixels. */
+    fun at(x:Double,y:Double,world:Double):Float {
+        val level=kotlin.math.ln(world.coerceAtLeast(1.0))/kotlin.math.ln(2.0)
+        val whole=floor(level).toInt()
+        val part=(level-whole).toFloat()
+        var sum=0f;var weights=0f
+        for(j in 0..4) {
+            val step=j-part
+            val weight=when {step<0->1+step;step<=2->1/(1+step);else->(4-step).coerceIn(0f,1f)/3}
+            if(weight<=0f)continue
+            val scale=Math.pow(2.0,(whole+j).toDouble())/world
+            sum+=weight*noise(x*scale/WIDTH,y*scale/HEIGHT,whole+j)
+            weights+=weight
+        }
+        return sum/weights
+    }
+}
 internal data class FogRasterOutput(val mask:Bitmap,val route:Bitmap)
 
 /** No Android UI thread operations are allowed inside render(). */
@@ -171,7 +224,15 @@ internal object FogRasterizer {
         // no strided cache misses for every pixel.
         val sums=IntArray(mw)
         for(y in 0..min(blur,mh-1))for(x in 0 until mw)sums[x]+=intermediate[y*mw+x]
+        // Clouds are soft: a coarse grid, interpolated, costs next to nothing.
+        val coarse=8
+        val gw=mw/coarse+2;val gh=mh/coarse+2
+        val clouds=FloatArray(gw*gh) {i->
+            FogClouds.at(data.worldX+(i%gw)*coarse*divisor,data.worldY+(i/gw)*coarse*divisor,data.world)*255
+        }
+        val tones=data.tones.scale
         for(y in 0 until mh) {
+            val gy=y/coarse;val ty=(y%coarse)/coarse.toFloat()
             val count=min(mh-1,y+blur)-(y-blur).coerceAtLeast(0)+1
             val leave=y-blur
             val enter=y+blur+1
@@ -182,7 +243,9 @@ internal object FogRasterizer {
                 // footprint during large zoom changes and rotated views.
                 val edge=minOf(x,y,mw-1-x,mh-1-y)
                 val fogAlpha=FogCachePolicy.edgeFogAlpha(255-alpha,edge,(108f/divisor).toInt())
-                pixels[offset+x]=(fogAlpha shl 24) or 0x00FFFFFF
+                val at=gy*gw+x/coarse;val tx=(x%coarse)/coarse.toFloat()
+                val cloud=(clouds[at]*(1-tx)+clouds[at+1]*tx)*(1-ty)+(clouds[at+gw]*(1-tx)+clouds[at+gw+1]*tx)*ty
+                pixels[offset+x]=(fogAlpha shl 24) or tones[cloud.toInt().coerceIn(0,255)]
                 if(leave>=0)sums[x]-=intermediate[leave*mw+x]
                 if(enter<mh)sums[x]+=intermediate[enter*mw+x]
             }

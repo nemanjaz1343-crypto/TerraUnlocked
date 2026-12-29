@@ -24,6 +24,8 @@ class MistPolicyTest {
     }
     @Test fun migratesLegacyFogAndRespectsTheFullNewRange() {
         assertEquals(MistPolicy.DEFAULT, MistPolicy.restore(null, 160))
+        // Thin fog of earlier versions becomes denser; no fog and dense fog stay as chosen.
+        assertEquals(listOf(0, MistPolicy.DEFAULT, MistPolicy.DEFAULT, 90), listOf(0, 1, 35, 90).map(MistPolicy::denser))
         assertTrue(MistPolicy.alpha(MistPolicy.DEFAULT) >= 160 * .36 * 1.5)
         assertEquals(0, MistPolicy.alpha(MistPolicy.restore(0, 230)))
         assertEquals(255, MistPolicy.alpha(MistPolicy.restore(100, 90)))

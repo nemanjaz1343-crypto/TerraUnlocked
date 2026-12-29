@@ -4,10 +4,14 @@ import kotlin.math.roundToInt
 
 internal object MistPolicy {
     const val MAX = 100
-    const val DEFAULT = 35
+    const val DEFAULT = 80
+    private const val LEGACY_DEFAULT = 160.0
 
     fun restore(saved: Int?, legacy: Int): Int =
-        saved?.coerceIn(0, MAX) ?: (legacy.coerceIn(0, 255) * .55 * MAX / 255).roundToInt()
+        saved?.coerceIn(0, MAX) ?: (legacy.coerceIn(0, 255) / LEGACY_DEFAULT * DEFAULT).roundToInt().coerceAtMost(MAX)
+
+    /** Earlier versions drew thin fog by default. Raised once; switched off stays off. */
+    fun denser(saved: Int): Int = if (saved in 1 until DEFAULT) DEFAULT else saved
 
     fun alpha(strength: Int): Int = (strength.coerceIn(0, MAX) * 255.0 / MAX).roundToInt()
 

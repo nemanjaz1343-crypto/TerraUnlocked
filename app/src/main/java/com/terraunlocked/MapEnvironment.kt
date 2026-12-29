@@ -62,7 +62,7 @@ internal enum class MapEnvironment(
             glow=.13f, coast=.66f, waves=.22f),
         SceneLight(0xFFF6E6,.48f,225f,40f,contact=.24f,cast=.18f,castLength=7f),
         ColorGrade(saturation=1.04f),
-        Atmosphere(0x8AB3C7,0xADC1C7,.34f,fog=0x2B4454,mist=0x93AEBA)),
+        Atmosphere(0x8AB3C7,0xADC1C7,.34f,fog=0x3A5666,mist=0xA9C0CA)),
     // Colors follow a photo of Dubai at dusk: deep blue ground, amber roads, dark towers, a peach horizon.
     VICE_CITY("VICE CITY",true,
         LivingWorldStyle(
@@ -75,7 +75,7 @@ internal enum class MapEnvironment(
             glow=.24f, coast=.62f, waves=.16f, mainRoads=.92f, streetLight=.24f),
         SceneLight(0xFFE2CC,.60f,250f,62f,contact=.20f,cast=.20f,castLength=13f),
         ColorGrade(),
-        Atmosphere(0xEEB685,0x33486E,.62f,fog=0x0A101C,mist=0x46546E,sky=0x3F66A7));
+        Atmosphere(0xEEB685,0x33486E,.62f,fog=0x101826,mist=0x6A80A6,sky=0x3F66A7));
 
     fun color(raw:Int):Int=grade.apply(raw) or 0xff000000.toInt()
 

@@ -253,7 +253,7 @@ internal class VectorBasemap(
     private fun addDottedPaths(style:Style) {
         val dotted=LineLayer("terra-dotted-paths","openmaptiles")
             .withSourceLayer("transportation").withFilter(pathFilter)
-            .withProperties(lineWidth(1.8f),lineDasharray(arrayOf(.20f,2.8f)),lineCap(Property.LINE_CAP_ROUND))
+            .withProperties(lineWidth(1.5f),lineDasharray(arrayOf(.20f,3.2f)),lineCap(Property.LINE_CAP_ROUND))
             .apply {minZoom=14f}
         val upperLayer=style.layers.firstOrNull {it is FillExtrusionLayer || it is SymbolLayer}
         if(upperLayer!=null) {
@@ -456,7 +456,7 @@ internal class VectorBasemap(
                 }
                 is LineLayer -> when {
                     layer.id=="terra-dotted-paths" ->
-                        layer.setProperties(lineColor(palette.dottedPath),lineOpacity(if(night).83f else .92f))
+                        layer.setProperties(lineColor(palette.dottedPath),lineOpacity(if(night).55f else .65f))
                     layer.id=="terra-water-edge" -> layer.setProperties(
                         lineColor(palette.waterEdge),
                         lineOpacity(if(night).24f else .38f))
@@ -642,6 +642,22 @@ internal class VectorBasemap(
         }
         if(changed)overlayMap.invalidate()
         if(candidates.size==40)scheduleFloatingRoofs()
+    }
+
+    /** Name of the neighbourhood around a point, from the tiles on screen. */
+    fun districtNear(latitude:Double,longitude:Double):String? {
+        val source=style?.getSourceAs<VectorSource>("openmaptiles") ?: return null
+        return source.querySourceFeatures(arrayOf("place"),null).mapNotNull {feature->
+            val reach=when(runCatching {feature.getStringProperty("class")}.getOrNull()) {
+                "neighbourhood","quarter"->1200.0;"suburb"->2500.0;"village"->2000.0;"town"->4000.0;else->return@mapNotNull null
+            }
+            val at=feature.geometry() as? org.maplibre.geojson.Point ?: return@mapNotNull null
+            val name=listOf("name:en","name:latin","name").firstNotNullOfOrNull {key->
+                if(feature.hasProperty(key))feature.getStringProperty(key)?.takeIf(String::isNotBlank) else null
+            } ?: return@mapNotNull null
+            val away=GlobalObjectivePolicy.distanceMetres(latitude,longitude,at.latitude(),at.longitude())
+            if(away>reach)null else name to away/reach
+        }.minByOrNull {it.second}?.first
     }
 
     fun groundAt(screen:PointF):org.osmdroid.util.GeoPoint? {

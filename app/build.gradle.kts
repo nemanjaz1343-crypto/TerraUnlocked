@@ -65,8 +65,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PRIVATE_TEST", isPrivateTest.toString())
         buildConfigField("boolean", "LOCAL_TEST", isLocalTest.toString())
-        versionCode = 186
-        versionName = "0.5.57"
+        versionCode = 187
+        versionName = "0.5.58"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

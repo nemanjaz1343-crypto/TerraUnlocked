@@ -33,7 +33,7 @@ internal class VectorBasemapPalette(
     val inlandWater=mix(this.water,opaque(0x348D72),.29f)
     val waterEdge=mix(this.water,opaque(0x79D9B6),.58f)
     val sandEdge=mix(this.sand,opaque(0xFFE8BA),.63f)
-    val dottedPath=mix(this.path,this.label,.50f)
+    val dottedPath=mix(this.path,this.label,.14f)
 
     companion object {
         private fun opaque(rgb:Int)=rgb or 0xff000000.toInt()
