@@ -18,7 +18,7 @@ import java.io.File
 import java.util.Collections
 
 /**
- * Side by side review of the Living World looks: same place, same camera. Needs a network connection.
+ * Side by side review of the map environments: same place, same camera. Needs a network connection.
  * Run with -e terraLivingWorld shots or -e terraLivingWorld bench. Screenshots go to files/living.
  */
 @RunWith(AndroidJUnit4::class)
@@ -34,7 +34,7 @@ class LivingWorldInstrumentedTest {
         app.getSharedPreferences("terra_updates", 0).edit().putLong("last_check", System.currentTimeMillis()).commit()
         app.getSharedPreferences("terra_map_orientation_v1", 0).edit().putString("rotation_mode", "FREE").commit()
         app.getSharedPreferences("terra_display_options_v1", 0).edit()
-            .putBoolean("tilted_map", true).putFloat("last_pitch", 50f).putInt("fog_strength", 0).putString("map_light", "NIGHT").commit()
+            .putBoolean("tilted_map", true).putFloat("last_pitch", 50f).putInt("fog_strength", 0).putString(RenderDetail.PREFERENCE, "FULL").commit()
         ExpeditionThemes.select(app, "VICE_CITY")
         val activity = inst.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         fun field(owner: Any, name: String) = owner.javaClass.getDeclaredField(name).apply { isAccessible = true }
@@ -57,41 +57,53 @@ class LivingWorldInstrumentedTest {
             map.controller.setZoom(zoom); map.controller.setCenter(GeoPoint(lat, lon))
             map.setMapOrientation(-bearing, false); basemap.setPitch(pitch); map.invalidate()
         }
-        fun look(variant: LivingWorldVariant?, night: Boolean) = inst.runOnMainSync {
-            basemap.previewHour = if (night) 22 else 12
-            app.getSharedPreferences("terra_display_options_v1", 0).edit().putString("map_light", if (night) "NIGHT" else "DAY")
-                .putString(LivingWorldVariant.PREFERENCE, variant?.name.orEmpty()).commit()
+        fun choose(choice: String, detail: RenderDetail = RenderDetail.FULL) = inst.runOnMainSync {
+            basemap.previewHour = if (choice == "MIDNIGHT" || choice == "THEME_NIGHT") 22 else if (choice == "VICE_CITY_DUSK") 18 else 12
+            app.getSharedPreferences("terra_display_options_v1", 0).edit().putString(MapEnvironmentChoice.PREFERENCE, choice)
+                .putString(RenderDetail.PREFERENCE, detail.name).commit()
             activity.javaClass.getDeclaredMethod("applyAdaptiveMapStyle", Boolean::class.javaPrimitiveType)
                 .apply { isAccessible = true }.invoke(activity, true)
         }
-        val looks = listOf(null) + LivingWorldVariant.entries
-        fun label(v: LivingWorldVariant?) = v?.name?.lowercase() ?: "current"
+        val choices = MapEnvironment.entries.map { it.name } + "THEME_NIGHT"
         try {
-            // What a fresh install shows: the new look in Vice City, the own look in Expedition.
-            fun shown() = (field(basemap, "living").get(basemap) as LivingWorldVariant?)
+            // An environment stays the same in both interface themes; the theme colors stay available.
+            fun shown() = field(basemap, "environment").get(basemap) as MapEnvironment?
+            fun layer(id: String) = (field(basemap, "style").get(basemap) as org.maplibre.android.maps.Style).getLayer(id)
             fun theme(id: String) = inst.runOnMainSync {
                 activity.javaClass.getDeclaredMethod("applyKitTheme", String::class.java, Boolean::class.javaPrimitiveType)
                     .apply { isAccessible = true }.invoke(activity, id, false)
             }
-            app.getSharedPreferences("terra_display_options_v1", 0).edit().remove(LivingWorldVariant.PREFERENCE).commit()
-            theme("EXPEDITION"); camera(25.0775, 55.1350, 17.2, 130f, 48.0); settle()
-            assertNull(shown())
-            inst.runOnMainSync { assertNull((field(basemap, "style").get(basemap) as org.maplibre.android.maps.Style).getLayer("terra-zones")) }
-            theme("VICE_CITY"); settle()
-            assertEquals(LivingWorldVariant.TROPICAL, shown())
-            inst.runOnMainSync { assertNotNull((field(basemap, "style").get(basemap) as org.maplibre.android.maps.Style).getLayer("terra-zones")) }
+            camera(25.0775, 55.1350, 17.2, 130f, 48.0); choose("GOLDEN_HOUR"); settle()
+            for (id in listOf("EXPEDITION", "VICE_CITY")) {
+                theme(id); assertEquals(MapEnvironment.GOLDEN_HOUR, shown())
+                inst.runOnMainSync { assertNotNull(layer("terra-cast-shadow")); assertNotNull(layer("terra-shelf")) }
+            }
+            choose("THEME_DAY"); settle(); assertNull(shown())
+            inst.runOnMainSync { assertNull(layer("terra-zones")) }
+            choose("DAYLIGHT", RenderDetail.LIGHT); settle()
+            inst.runOnMainSync { assertEquals("none", layer("terra-cast-shadow")!!.visibility.value) }
             if (job == "shots") {
                 val views = listOf(
                     "coast" to { camera(25.0775, 55.1350, 17.2, 130f, 48.0) },
                     "wide" to { camera(25.0790, 55.1420, 16.0, 150f, 45.0) },
-                    "close" to { camera(25.0772, 55.1345, 18.6, 40f, 55.0) })
+                    "close" to { camera(25.0772, 55.1345, 18.6, 40f, 55.0) },
+                    // Explored ground along a walk, with the usual fog around it. Kept in memory only.
+                    "fog" to {
+                        camera(25.0790, 55.1375, 16.2, 130f, 45.0)
+                        inst.runOnMainSync {
+                            @Suppress("UNCHECKED_CAST") val walk = field(activity, "demo").get(activity) as MutableList<DiscoveryPoint>
+                            for (i in 0..60) walk += DiscoveryPoint(25.0745 + i * .00013, 55.1325 + i * .00011, true, i * 1000L)
+                            val fog = field(activity, "fogOverlay").get(activity) as DiscoveryFogOverlay
+                            fog.opacity = MistPolicy.DEFAULT; fog.radiusMeters = 110.0; fog.fogVisible = true; map.invalidate()
+                        }
+                        SystemClock.sleep(900)
+                    })
                 for ((name, place) in views) {
-                    place(); settle()
-                    for (night in listOf(true, false)) for (v in looks) {
-                        look(v, night); settle()
+                    place()
+                    for (choice in choices) {
+                        choose(choice); settle()
                         val image = inst.uiAutomation.takeScreenshot()
-                        File(out, "$name-${if (night) "night" else "day"}-${label(v)}.jpg").outputStream()
-                            .use { image.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                        File(out, "$name-${choice.lowercase()}.jpg").outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                     }
                 }
             } else {
@@ -104,8 +116,8 @@ class LivingWorldInstrumentedTest {
                     SystemClock.sleep(14)
                 }
                 camera(25.0800, 55.1370, 17.6, 0f, 50.0); settle(); pan(180)
-                for (round in 1..2) for (v in if (round == 1) looks else looks.reversed()) {
-                    look(v, true); settle(); pan(20)
+                for (round in 1..2) for (v in (listOf("THEME_NIGHT" to RenderDetail.FULL) + RenderDetail.entries.map { "MIDNIGHT" to it }).let { if (round == 1) it else it.reversed() }) {
+                    choose(v.first, v.second); settle(); pan(20)
                     frames.clear()
                     val cpu = Process.getElapsedCpuTime(); val wall = SystemClock.elapsedRealtime()
                     pan(180)
@@ -117,13 +129,13 @@ class LivingWorldInstrumentedTest {
                     val memory = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
                     inst.sendStatus(2, Bundle().apply {
                         putString("living", "%s round=%d frames=%d fps=%.0f p50=%.2f p95=%.2f p99=%.2f cpu_ms_per_s=%.0f idle_frames=%d pss_mb=%d graphics_mb=%s".format(java.util.Locale.US,
-                            label(v), round, sorted.size, sorted.size / seconds, sorted[sorted.size / 2], sorted[sorted.size * 95 / 100],
+                            "${v.first} ${v.second}", round, sorted.size, sorted.size / seconds, sorted[sorted.size / 2], sorted[sorted.size * 95 / 100],
                             sorted[sorted.size * 99 / 100], used / seconds, idle, memory.totalPss / 1024, (memory.getMemoryStat("summary.graphics")?.toIntOrNull() ?: 0) / 1024))
                     })
                 }
             }
         } finally {
-            app.getSharedPreferences("terra_display_options_v1", 0).edit().remove(LivingWorldVariant.PREFERENCE).commit()
+            app.getSharedPreferences("terra_display_options_v1", 0).edit().remove(MapEnvironmentChoice.PREFERENCE).remove(RenderDetail.PREFERENCE).commit()
             inst.runOnMainSync { activity.finish() }
         }
     }

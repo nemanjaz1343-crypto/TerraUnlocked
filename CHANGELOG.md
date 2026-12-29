@@ -2,6 +2,18 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.55 (versionCode 184) - 2026-12-29
+
+### Added
+- Map lighting: Golden Hour, Daylight, Vice City Dusk and Midnight, or AUTO by the local time of the viewed place. Works with every interface theme.
+- Map detail setting: AUTO, LIGHT, BALANCED or FULL.
+- Search for businesses, addresses, buildings, streets, regions, coordinates and categories, including "coffee near Burj Khalifa", spelling mistakes and names in other scripts.
+- A place found by search opens on its own card. Closing it returns the camera to where you were. It is not added to your exploration unless you choose so.
+
+### Changed
+- Buildings have clearer sides and soft ground shadows, water is lighter along the coast, main roads are quieter and unexplored areas stand apart more clearly.
+- Long camera flights rise above the map on the way.
+
 ## 0.5.54 (versionCode 183) - 2026-12-25
 
 ### Added

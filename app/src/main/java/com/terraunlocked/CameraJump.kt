@@ -49,6 +49,38 @@ internal object CameraJumpPolicy {
         else -> progress * 2.0.pow(zoomChange * (1 - progress))
     }
 
+    /**
+     * How far a long flight zooms out on its way, so distant places are passed at a calm speed
+     * instead of racing over the map. Zero while both ends are close to each other on screen.
+     */
+    fun dip(distanceMetres: Double, latitude: Double, from: Double, to: Double, viewport: Int): Double {
+        val lower = minOf(from, to)
+        val screens = distanceMetres / (40_075_016.7 * kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(.05)) *
+            256 * 2.0.pow(lower) / viewport.coerceAtLeast(1)
+        return if (screens <= 2.5) 0.0 else (ln(screens / 1.5) / ln(2.0)).coerceAtMost((lower - 2.0).coerceAtLeast(0.0))
+    }
+
+    fun zoom(progress: Double, from: Double, to: Double, dip: Double): Double =
+        from + (to - from) * progress - dip * 4 * progress * (1 - progress)
+
+    /** Ground covered while the camera is zoomed out counts more: the shares of a flight with a [dip]. */
+    fun hop(from: Double, to: Double, dip: Double, steps: Int = 64): DoubleArray {
+        val shares = DoubleArray(steps + 1)
+        for (i in 1..steps) shares[i] = shares[i - 1] + 2.0.pow(-zoom((i - .5) / steps, from, to, dip))
+        val whole = shares[steps]
+        for (i in 0..steps) shares[i] /= whole
+        return shares
+    }
+
+    fun hopDuration(dip: Double): Long = (900 + 110 * dip).toLong().coerceAtMost(2200)
+
+    /** Zoom at which a street, district, city or country fits the readable part of the screen. */
+    fun zoomForBounds(west: Double, north: Double, east: Double, south: Double, width: Int, height: Int): Double {
+        val across = (((east - west) % 360 + 360) % 360).coerceAtLeast(1e-6) / 360
+        val down = (abs(mercator(north) - mercator(south)) / (2 * PI)).coerceAtLeast(1e-9)
+        return ln(minOf(width * .8 / across, height * .5 / down) / 256) / ln(2.0)
+    }
+
     fun mercator(latitude: Double): Double =
         ln(tan(PI / 4 + Math.toRadians(latitude.coerceIn(-85.05, 85.05)) / 2))
 

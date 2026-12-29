@@ -55,4 +55,25 @@ class CameraJumpPolicyTest {
         assertEquals(55.5, CameraJumpPolicy.longitude(55.0, 56.0, .5), 1e-9)
         assertTrue(CameraJumpPolicy.duration(15.0) <= 900)
     }
+
+    @Test fun longFlightsRiseAndShortOnesDoNot() {
+        assertEquals(0.0, CameraJumpPolicy.dip(300.0, 25.0, 17.0, 18.0, 400), 0.0)
+        val dip = CameraJumpPolicy.dip(5_500_000.0, 48.0, 16.0, 17.0, 400)
+        assertTrue("$dip", dip in 8.0..14.0)
+        val shares = CameraJumpPolicy.hop(16.0, 17.0, dip)
+        assertEquals(0.0, shares.first(), 0.0); assertEquals(1.0, shares.last(), 1e-9)
+        assertTrue(shares.toList().zipWithNext().all { (a, b) -> b >= a })
+        // Almost all of the distance is covered while the camera is high.
+        assertTrue(shares[16] < .05 && shares[48] > .95)
+        assertEquals(16.0, CameraJumpPolicy.zoom(0.0, 16.0, 17.0, dip), 0.0)
+        assertEquals(17.0, CameraJumpPolicy.zoom(1.0, 16.0, 17.0, dip), 0.0)
+        assertTrue(CameraJumpPolicy.hopDuration(14.0) <= 2200)
+    }
+
+    @Test fun areasFitTheScreen() {
+        val city = CameraJumpPolicy.zoomForBounds(20.2, 45.0, 20.6, 44.6, 400, 800)
+        val country = CameraJumpPolicy.zoomForBounds(18.8, 46.2, 23.0, 42.2, 400, 800)
+        assertTrue("$city", city in 9.0..12.0); assertTrue("$country", country in 5.0..8.0)
+        assertTrue(CameraJumpPolicy.zoomForBounds(179.0, 1.0, -179.0, -1.0, 400, 800) > 6)
+    }
 }

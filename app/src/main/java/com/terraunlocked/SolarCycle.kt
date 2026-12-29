@@ -71,6 +71,22 @@ internal object SolarCycle {
         eveningBlueEnd=event(date,lat,lon,-6.0,false)
     )
 
+    /** Height of the sun above the horizon in degrees, without refraction. */
+    fun altitude(latitude:Double,longitude:Double,now:Instant):Double {
+        val utc=now.atZone(ZoneOffset.UTC)
+        val hours=utc.toLocalTime().toSecondOfDay()/3600.0
+        val gamma=2.0*PI/365.0*(utc.dayOfYear-1+(hours-12)/24.0)
+        val equationOfTime=229.18*(0.000075+0.001868*cos(gamma)
+            -0.032077*sin(gamma)-0.014615*cos(2.0*gamma)-0.040849*sin(2.0*gamma))
+        val declination=0.006918-0.399912*cos(gamma)+0.070257*sin(gamma)
+            -0.006758*cos(2.0*gamma)+0.000907*sin(2.0*gamma)
+            -0.002697*cos(3.0*gamma)+0.00148*sin(3.0*gamma)
+        val hourAngle=Math.toRadians((hours*60+equationOfTime+4.0*longitude)/4.0-180.0)
+        val phi=Math.toRadians(latitude)
+        return Math.toDegrees(kotlin.math.asin((sin(phi)*sin(declination)+
+            cos(phi)*cos(declination)*cos(hourAngle)).coerceIn(-1.0,1.0)))
+    }
+
     fun snapshot(
         latitude:Double, longitude:Double,
         now:Instant=Instant.now(), zone:ZoneId=ZoneId.systemDefault()

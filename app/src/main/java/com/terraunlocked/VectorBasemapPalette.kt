@@ -71,6 +71,11 @@ internal class VectorBasemapPalette(
             0x26352F, 0x294C50, 0x3D5944, 0x51594F, 0x777E69, 0x273630, 0x95815B,
             0x626958, 0xB39966, 0x6B735E, 0xDFE5CF, 0xF4C66D, 0xA5D86C)
 
+        fun forEnvironment(scene:MapEnvironment)=with(scene.palette) {
+            VectorBasemapPalette(scene.color(land),scene.color(sea),scene.color(park),scene.color(buildings[0]),scene.color(tall),
+                scene.color(casing),scene.color(beach),scene.color(minor),scene.color(primary),scene.color(path),label,warm,nightlife)
+        }
+
         fun forTheme(theme:String,night:Boolean):VectorBasemapPalette =
             if(ExpeditionThemes.canonicalId(theme)=="VICE_CITY") {
                 if(night)viceNight(ExpeditionThemes.viceStyle) else VICE_CITY_DAY

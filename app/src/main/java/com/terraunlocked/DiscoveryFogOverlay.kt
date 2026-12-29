@@ -188,9 +188,12 @@ class DiscoveryFogOverlay(
             ExpeditionThemes.current.dark,android.graphics.PorterDuff.Mode.SRC_IN)
     }
     private var nightMist=false
-    fun setAtmosphere(night:Boolean) {
+    private var environment:MapEnvironment?=null
+    private fun fogAlpha()=if(environment==null)MistPolicy.alpha(opacity) else environmentFog(opacity)
+    internal fun setAtmosphere(night:Boolean,scene:MapEnvironment?=null) {
         nightMist=night
-        val color=if(ExpeditionThemes.current.id=="VICE_CITY") {
+        environment=scene
+        val color=if(scene!=null)scene.atmosphere.fog or 0xff000000.toInt() else if(ExpeditionThemes.current.id=="VICE_CITY") {
             if(night && ExpeditionThemes.viceStyle!="Classic")ExpeditionThemes.current.dark
             else if(night)0xff081827.toInt() else 0xff263e4c.toInt()
         } else {
@@ -200,7 +203,7 @@ class DiscoveryFogOverlay(
             ExpeditionThemes.current.gold,android.graphics.PorterDuff.Mode.SRC_IN)
         fogPaint.color=color
         maskPaint.colorFilter=android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN)
-        val elevated=if(ExpeditionThemes.current.id=="VICE_CITY") {
+        val elevated=if(scene!=null)scene.atmosphere.mist or 0xff000000.toInt() else if(ExpeditionThemes.current.id=="VICE_CITY") {
             if(night && ExpeditionThemes.viceStyle!="Classic")VectorBasemapPalette.viceNight(ExpeditionThemes.viceStyle).building
             else if(night)0xff36576d.toInt() else 0xff93aeba.toInt()
         } else {
@@ -418,7 +421,7 @@ class DiscoveryFogOverlay(
 
     private fun drawCachedFog(canvas:Canvas,mapView:MapView,inViewport:Boolean=true) {
         val viewport=if(inViewport)mapView as? FreeRotationMapView else null
-        fogPaint.alpha=MistPolicy.alpha(opacity)
+        fogPaint.alpha=fogAlpha()
         maskPaint.alpha=fogPaint.alpha
         val fog=organicMask
         val shader=fogShader

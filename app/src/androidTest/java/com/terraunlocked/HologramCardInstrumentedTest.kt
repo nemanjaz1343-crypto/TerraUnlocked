@@ -72,17 +72,21 @@ class HologramCardInstrumentedTest {
         val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try {
-            inst.runOnMainSync {
-                val type=MainActivity::class.java
-                fun field(name:String)=type.getDeclaredField(name).apply {isAccessible=true}
-                val resolve=type.getDeclaredMethod("resolveAddress",String::class.java).apply {isAccessible=true}
-                val dismiss=type.getDeclaredMethod("dismissMapSelection").apply {isAccessible=true}
-                val map=field("map").get(activity) as FreeRotationMapView
-                map.setMapOrientation(31f,false)
-                for((query,id) in listOf("Almas Tower" to "almas","JLT Park" to "jltpark")) {
+            val type=MainActivity::class.java
+            fun field(name:String)=type.getDeclaredField(name).apply {isAccessible=true}
+            val resolve=type.getDeclaredMethod("resolveAddress",String::class.java).apply {isAccessible=true}
+            val dismiss=type.getDeclaredMethod("dismissMapSelection").apply {isAccessible=true}
+            val map=field("map").get(activity) as FreeRotationMapView
+            inst.runOnMainSync {map.setMapOrientation(31f,false)}
+            for((query,id) in listOf("Almas Tower" to "almas","JLT Park" to "jltpark")) {
+                // A known place is selected at once; the camera then flies there.
+                inst.runOnMainSync {
                     resolve.invoke(activity,query)
+                    assertEquals(id,(field("hologramSelection").get(activity) as ReconObjective).id)
+                }
+                android.os.SystemClock.sleep(2_600)
+                inst.runOnMainSync {
                     val selected=field("hologramSelection").get(activity) as ReconObjective
-                    assertEquals(id,selected.id)
                     assertEquals(selected.latitude,map.mapCenter.latitude,.0001)
                     assertEquals(selected.longitude,map.mapCenter.longitude,.0001)
                     assertEquals(31f,map.mapOrientation,.01f)
@@ -91,6 +95,7 @@ class HologramCardInstrumentedTest {
                     assertNull(field("hologramSelection").get(activity))
                     assertNull(field("hologramCard").get(activity))
                 }
+                android.os.SystemClock.sleep(2_600)
             }
         } finally {
             inst.runOnMainSync {activity.finish()}

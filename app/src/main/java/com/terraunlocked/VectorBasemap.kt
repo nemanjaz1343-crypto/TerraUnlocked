@@ -66,7 +66,11 @@ internal class VectorBasemap(
         ["!=",["get","brunnel"],"tunnel"],
         ["!",["in",["get","subclass"],["literal",["steps","track"]]]]]""")
 
-    private var living:LivingWorldVariant? = null
+    private var environment:MapEnvironment? = null
+    private var detail=RenderDetail.BALANCED
+    private var adaptive=true
+    /** Set once per session when frames stay slow; the level chosen by the device never goes back up. */
+    private var detailCeiling=RenderDetail.FULL
     private var livingLayers:LivingWorldLayers? = null
     private var livingHour=-1
     private var livingEvents:List<TerraEvent> = emptyList()
@@ -115,7 +119,7 @@ internal class VectorBasemap(
             importantForAccessibility = MapView.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             onCreate(null)
             addOnDidFinishRenderingFrameListener { fully, encoding, rendering ->
-                if (BuildConfig.LOCAL_TEST || BuildConfig.DEBUG) frameMillis[frameCount++ % frameMillis.size] = ((encoding + rendering) * 1000).toFloat()
+                recordFrame(((encoding + rendering) * 1000).toFloat())
                 if (fully && enabled && style != null) {
                     renderedStyle = true
                     updateVisibility(true)
@@ -166,7 +170,7 @@ internal class VectorBasemap(
         view.visibility = View.VISIBLE
         if (!wasEnabled) syncCamera()
         if (!styleRequested) loadStyle()
-        if (!wasEnabled || themeChanged || lightChanged || living!=null && livingHour!=currentHour()) style?.let(::applyPalette)
+        if (!wasEnabled || themeChanged || lightChanged || environment!=null && livingHour!=currentHour()) style?.let(::applyPalette)
         if (!wasEnabled || labelsChanged || lightChanged) style?.let(::applyLabels)
         if (!wasEnabled && renderedStyle) updateVisibility(true)
     }
@@ -307,20 +311,37 @@ internal class VectorBasemap(
         style.addLayerAbove(beach,sand.id)
     }
 
-    /** Null keeps the current look. The Living World look is chosen by the owner before it becomes a default. */
-    fun setLivingWorld(variant:LivingWorldVariant?) {
-        if(living==variant)return
-        living=variant
-        // Back to the current look: start from the original style instead of undoing every property.
-        if(variant==null && livingLayers!=null){livingLayers=null;styleRequested=false;loadStyle()}
+    /** Null keeps the map colors of the interface theme. */
+    fun setEnvironment(next:MapEnvironment?) {
+        if(environment==next)return
+        environment=next
+        // Back to the theme colors: start from the original style instead of undoing every property.
+        if(next==null && livingLayers!=null){livingLayers=null;styleRequested=false;loadStyle()}
         else style?.let {applyPalette(it);applyLabels(it)}
         overlayMap.invalidate()
+    }
+
+    /** [automatic] lets the level step down when this device cannot keep frames short. */
+    fun setDetail(next:RenderDetail,automatic:Boolean) {
+        adaptive=automatic
+        val level=if(automatic && next>detailCeiling)detailCeiling else next
+        if(detail==level)return
+        detail=level
+        if(environment!=null)style?.let(::applyLivingWorld)
+    }
+
+    private fun recordFrame(millis:Float) {
+        frameMillis[frameCount++ % frameMillis.size]=millis
+        if(!adaptive || environment==null || detail==RenderDetail.LIGHT || frameCount % frameMillis.size!=0)return
+        if(frameMillis.sortedArray()[frameMillis.size/2]<=RenderDetail.SLOW_FRAME)return
+        detailCeiling=detail.lower()
+        view.post {setDetail(detailCeiling,true)}
     }
 
     fun setLivingEvents(events:List<TerraEvent>) {
         if(livingEvents==events)return
         livingEvents=events
-        if(living!=null)livingLayers?.events(events,System.currentTimeMillis())
+        if(environment!=null)livingLayers?.events(events,System.currentTimeMillis())
     }
 
     /** Fixed hour for comparable screenshots; null follows the clock. */
@@ -329,16 +350,15 @@ internal class VectorBasemap(
     private fun currentHour()=previewHour ?: CityRhythm.localHour(System.currentTimeMillis(),overlayMap.mapCenter.longitude)
 
     private fun applyLivingWorld(style:Style) {
-        val variant=living
-        if(variant==null)return
+        val scene=environment ?: return
         val layers=livingLayers ?: LivingWorldLayers(style).also {it.install();livingLayers=it}
         livingHour=currentHour()
-        layers.apply(variant.style(night),night,livingHour)
+        layers.apply(scene,detail,livingHour)
         layers.events(livingEvents,System.currentTimeMillis())
     }
 
     private fun applyPalette(style: Style) {
-        val palette = living?.style(night)?.base ?: VectorBasemapPalette.forTheme(theme, night)
+        val palette = environment?.let(VectorBasemapPalette::forEnvironment) ?: VectorBasemapPalette.forTheme(theme, night)
         style.light?.apply {
             setAnchor("map")
             setPosition(Position.fromPosition(1.35f,305f,if(night)45f else 52f))

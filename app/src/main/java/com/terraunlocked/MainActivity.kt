@@ -85,7 +85,6 @@ class MainActivity : Activity(), SensorEventListener {
     private var weatherLastFetch=0L
     private val weatherPrefs by lazy {getSharedPreferences("terra_weather_v1",Context.MODE_PRIVATE)}
     private var mapSearchGeneration=0
-    private var mapSearchLastRequest=0L
     private var expeditionHeader:ExpeditionHeaderView?=null
     private var solarPopup:PopupWindow?=null
     private val solarTick=object:Runnable {
@@ -170,14 +169,21 @@ class MainActivity : Activity(), SensorEventListener {
         val fromAngle=map.mapOrientation
         val turn=angle?.let {MapHeadingPolicy.shortestTurn(fromAngle,it)} ?: 0f
         val fromPitch=if(tiltedMap)freePitch else 0.0
+        val dip=CameraJumpPolicy.dip(GlobalObjectivePolicy.distanceMetres(fromLat,fromLon,center.latitude,center.longitude),
+            center.latitude,fromZoom,zoom,(map.width/tilesScale()).toInt())
+        val hop=if(dip>0)CameraJumpPolicy.hop(fromZoom,zoom,dip) else null
         var cancelled=false
         cameraFlight=android.animation.ValueAnimator.ofFloat(0f,1f).apply {
-            duration=CameraJumpPolicy.duration(change)
+            duration=if(hop!=null)CameraJumpPolicy.hopDuration(dip) else CameraJumpPolicy.duration(change)
             interpolator=android.view.animation.PathInterpolator(.35f,0f,.2f,1f)
             addUpdateListener {
                 val t=(it.animatedValue as Float).toDouble()
-                val share=CameraJumpPolicy.travel(t,change)
-                if(change!=0.0)map.controller.setZoom(fromZoom+change*t)
+                val share=if(hop==null)CameraJumpPolicy.travel(t,change) else {
+                    val at=(t*(hop.size-1)).coerceIn(0.0,hop.size-1.0)
+                    val i=at.toInt().coerceAtMost(hop.size-2)
+                    hop[i]+(hop[i+1]-hop[i])*(at-i)
+                }
+                if(change!=0.0 || hop!=null)map.controller.setZoom(CameraJumpPolicy.zoom(t,fromZoom,zoom,dip))
                 if(turn!=0f)applyMapAngle(fromAngle+turn*t.toFloat())
                 if(pitch!=null && pitch!=fromPitch) {
                     val tilt=fromPitch+(pitch-fromPitch)*t
@@ -201,6 +207,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+    /** Screen pixels of one 256-unit map tile at zoom 0, relative to 256. */
+    private fun tilesScale()=map.projection.worldMapSize/(256.0*Math.pow(2.0,map.zoomLevelDouble))
+
     /** The user or another command took over the camera: do not pull it back later. */
     private fun releaseCamera() {
         cameraFlight?.cancel()
@@ -218,6 +227,7 @@ class MainActivity : Activity(), SensorEventListener {
             previous.angle.takeUnless {mapRotationMode==MapRotationMode.COMPASS},
             if(previous.tilted)previous.pitch else 0.0) {
             cameraReturn=null
+            if(environmentChoice()==MapEnvironmentChoice.AUTO)applyAdaptiveMapStyle()
             tiltedMap=previous.tilted
             freePitch=previous.pitch
             applyPitch(if(tiltedMap)freePitch else 0.0)
@@ -317,7 +327,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun mapAtmosphereAlpha(pitch:Double):Float =
-        (pitch/FreeCameraGesture.MAX_PITCH).toFloat()*(if(MapMarkerPolicy.night)1f else .36f)
+        (pitch/FreeCameraGesture.MAX_PITCH).toFloat()*(environment?.atmosphere?.strength ?: if(MapMarkerPolicy.night)1f else .36f)
 
     private fun toggleMapPitch() {
         if(vectorBasemap?.isAvailable()!=true)return
@@ -389,6 +399,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(!PublicExplorationPolicy.allowed(hit))return false
         if(!objectiveVisible(hit) && hologramSelection?.id!=hit.id)return false
         if(measure)recordRulerPoint(GeoPoint(hit.latitude,hit.longitude))
+        else if(foundPlace!=null && hologramSelection?.id==FOUND_PLACE_ID && hit.id==FOUND_PLACE_ID)openFoundPlace()
         else if(hologramSelection?.id==hit.id && hologramCard!=null) {
             if(compactHologram)expandObjective(hit) else closeHologramCard(false)
         } else showObjective(hit)
@@ -2730,8 +2741,7 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         atmosphereView=View(this).apply {
-            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xDC0B203C.toInt(),0x681B4161,0x001B4161))
+            background=horizonHaze()
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }.also { sky ->
             mapArea.addView(sky,FrameLayout.LayoutParams(-1,1))
@@ -2744,7 +2754,7 @@ class MainActivity : Activity(), SensorEventListener {
         val displayPrefs=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
         interfaceTransparency=displayPrefs.getInt("interface_transparency",0).coerceIn(0,75)
         buildingTransparency=displayPrefs.getInt("building_transparency",0).coerceIn(0,100)
-        displayPrefs.edit().remove("building_height_step").remove("detailed_towers").apply()
+        displayPrefs.edit().remove("building_height_step").remove("detailed_towers").remove("living_world").apply()
         tiltedMap=displayPrefs.getBoolean("tilted_map",true)
         freePitch=displayPrefs.getFloat("last_pitch",48f).toDouble()
             .coerceIn(1.0,FreeCameraGesture.MAX_PITCH)
@@ -3051,16 +3061,6 @@ class MainActivity : Activity(), SensorEventListener {
                 textSize=10f
                 contentDescription="Toggle overhead and tilted map"
                 setOnClickListener {toggleMapPitch()}
-                // Only in the local comparison build, never in a public one.
-                if(BuildConfig.LOCAL_TEST)setOnLongClickListener {
-                    val order=listOf(null)+LivingWorldVariant.entries
-                    val next=order[(order.indexOf(livingWorld())+1)%order.size]
-                    getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
-                        .edit().putString(LivingWorldVariant.PREFERENCE,next?.name.orEmpty()).apply()
-                    updateVectorBasemap()
-                    status.text="LIVING WORLD / "+(next?.title ?: "CURRENT LOOK")
-                    true
-                }
             }.also {addView(it,LinearLayout.LayoutParams(dp(32),dp(31)).apply {leftMargin=dp(5)})}
         }
         styleCameraButtons()
@@ -3978,100 +3978,112 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun tacticalPanel():GradientDrawable =
         KitChrome.panel(ExpeditionThemes.current,dp(KitChrome.PANEL_RADIUS_DP).toFloat(),interfaceTransparency)
-    private data class MapPlaceSuggestion(
-        val title:String,val subtitle:String,val lat:Double,val lon:Double,
-        val objective:ReconObjective?=null
-    )
+    private val photonSearch by lazy {PhotonSearchProvider(java.util.Locale.getDefault().language)}
+    private val searchWorker=java.util.concurrent.Executors.newSingleThreadExecutor {job->
+        Thread(job,"terra-search").apply {isDaemon=true}
+    }
+    private val FOUND_PLACE_ID="found_place"
+    /** A search result outside exploration: shown on its own card, never stored or marked as visited. */
+    private var foundPlace:SearchResult?=null
 
-    private fun localMapSuggestions(query:String):List<MapPlaceSuggestion> {
-        val name=when(query.trim().lowercase(java.util.Locale.ROOT)) {
-            "jlt park","jlt" -> "Jumeirah Lakes Towers Park"
-            else -> query.trim()
+    /** Everything searchable that is already on the phone. Read on the UI thread, used by the worker. */
+    private fun localSearchPlaces():List<SearchResult> {
+        val anchors=getSharedPreferences("terra_anchors_v1",Context.MODE_PRIVATE)
+        val own=listOf("HOME","OFFICE").mapNotNull {name->
+            val lat=anchors.getString(name+"_lat",null)?.toDoubleOrNull() ?: return@mapNotNull null
+            val lon=anchors.getString(name+"_lon",null)?.toDoubleOrNull() ?: return@mapNotNull null
+            SearchResult(name.lowercase().replaceFirstChar(Char::uppercase),"Saved place","",lat,lon,local=true)
         }
-        if(name.isBlank())return emptyList()
-        return knownObjectives().asSequence().filter { !objectiveStore.isHidden(it.id) && it.name.contains(name,true) && ExplorationFocus.suggest(it) }
-            .sortedWith(compareByDescending<ReconObjective> {it.name.equals(name,true)}
-                .thenBy {it.name.length})
-            .take(5).map {MapPlaceSuggestion(it.name,FoodPricePolicy.label(it.category),
-                it.latitude,it.longitude,it)}.toList()
+        val catalogue=knownObjectives().filter {!objectiveStore.isHidden(it.id)}.map {o->
+            SearchResult(o.name,when {
+                FoodPricePolicy.isFood(o.category)->SearchCategory.RESTAURANT.label
+                o.category=="ARCH"->"Architecture"
+                o.category=="SAVED"->"Saved place"
+                o.category=="POI"->"Place"
+                else->o.category.lowercase().replace('_',' ').replaceFirstChar(Char::uppercase)
+            },"",o.latitude,o.longitude,objective=o.takeIf(ExplorationFocus::suggest),sourceId=o.id,local=true)
+        }
+        val pins=notes.filter {it.title.isNotBlank()}.map {
+            SearchResult(it.title,terms.journal.lowercase().replaceFirstChar(Char::uppercase)+" pin","",it.latitude,it.longitude,local=true)
+        }
+        val stations=metroStations.map {
+            SearchResult(it.name,SearchCategory.METRO.label,"Dubai Metro",it.lat,it.lon,local=true)
+        }
+        val events=eventPlaces.map {SearchResult(it.title,"Event",it.venue,it.lat,it.lon,local=true)}
+        return (own+catalogue+pins+stations+events).filter {GpsDisplayPolicy.validCoordinate(it.latitude,it.longitude)}
     }
 
-    private fun selectMapResult(place:MapPlaceSuggestion) {
-        val point=GeoPoint(place.lat,place.lon)
-        if(place.objective!=null && !PublicExplorationPolicy.allowed(place.objective)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
-        val objective=place.objective ?: return showFoundLocation(place.title,place.lat,place.lon)
+    /** The user's position, unless the map shows another region and the user did not ask for "near me". */
+    private fun searchOrigin(query:String):Pair<SearchPoint,Boolean> {
+        val center=SearchPoint(map.mapCenter.latitude,map.mapCenter.longitude)
+        val user=(fogOverlay.currentPosition ?: fogOverlay.livePreview())?.let {SearchPoint(it.latitude,it.longitude)}
+            ?: return center to false
+        val apart=GlobalObjectivePolicy.distanceMetres(user.latitude,user.longitude,center.latitude,center.longitude)
+        return if(apart<30_000 || SearchIntent.parse(query).atUser)user to true else center to false
+    }
+
+    private fun searchDistance(metres:Double)=when {
+        metres<1000->"${metres.toInt()} m"
+        metres<100_000->"%.1f km".format(java.util.Locale.US,metres/1000)
+        else->"%,d km".format(java.util.Locale.US,(metres/1000).toInt())
+    }
+
+    private fun selectMapResult(place:SearchResult) {
+        if(!GpsDisplayPolicy.validCoordinate(place.latitude,place.longitude)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         clearMapPreview()
-        releaseCamera()
-        followUser=false
-        followButton.text="LOCATE ○"
-        if(map.zoomLevelDouble<17.9)map.controller.setZoom(17.9)
-        map.controller.setCenter(point)
-        globalObjectiveStore.remember(objective)
-        showObjective(objective)
-        status.text=terms.single+" / "+objective.name.take(45)
+        val objective=place.objective
+        if(objective!=null) {
+            foundPlace=null
+            showObjective(objective)
+            status.text=terms.single+" / "+objective.name.take(45)
+            return
+        }
+        showFoundPlace(place)
     }
 
-    private fun fetchMapSuggestions(query:String):List<MapPlaceSuggestion> {
-        val center=map.mapCenter
-        val lat=TerraNetwork.approximateCoordinate(center.latitude)
-        val lon=TerraNetwork.approximateCoordinate(center.longitude)
-        val url="https://photon.komoot.io/api/?q="+
-            java.net.URLEncoder.encode(query,"UTF-8")+
-            "&limit=12&lang=en&lat="+lat+"&lon="+lon
-        val conn=TerraNetwork.open(java.net.URL(url)).apply {
-            connectTimeout=8000
-            readTimeout=8000
-            setRequestProperty("User-Agent","TerraUnlocked/0.4 (Android; OSM Photon search)")
+    private fun showFoundPlace(place:SearchResult) {
+        val point=GeoPoint(place.latitude,place.longitude)
+        val marker=ReconObjective(FOUND_PLACE_ID,place.title,"POI",place.latitude,place.longitude,place.kind,"")
+        showCompactObjective(marker,listOf(place.kind,place.address).filter(String::isNotBlank).joinToString("  ·  ")) {openFoundPlace()}
+        foundPlace=place
+        // Borders can include far islands, so each kind of area also has a closest useful view.
+        val overview=when(place.kind) {"Country"->4.0;"State"->8.0;"City"->11.0;"Town","District"->13.5;else->null}
+        val fitting=place.bounds?.let {(west,north,east,south)->
+            val scale=tilesScale()
+            CameraJumpPolicy.zoomForBounds(west,north,east,south,(map.width/scale).toInt(),(map.height/scale).toInt())
+                .coerceIn(3.0,CameraJumpPolicy.CLOSE_ZOOM)
         }
-        try {
-            require(conn.responseCode==200){"Search unavailable"}
-            val featureList=org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-                .optJSONArray("features") ?: return emptyList()
-            return (0 until featureList.length()).mapNotNull {i->
-                val entry=featureList.optJSONObject(i) ?: return@mapNotNull null
-                val coords=entry.optJSONObject("geometry")?.optJSONArray("coordinates")
-                    ?: return@mapNotNull null
-                if(coords.length()<2)return@mapNotNull null
-                val x=coords.optDouble(0,Double.NaN)
-                val y=coords.optDouble(1,Double.NaN)
-                if(!x.isFinite() || !y.isFinite() || x !in -180.0..180.0 ||
-                    y !in -90.0..90.0)return@mapNotNull null
-                val p=entry.optJSONObject("properties") ?: return@mapNotNull null
-                val name=p.optString("name").ifBlank {p.optString("street")}
-                    .ifBlank {p.optString("city")}.ifBlank{"Unnamed location"}
-                val address=listOf(p.optString("housenumber"),p.optString("street"),
-                    p.optString("district"),p.optString("city"),p.optString("country"))
-                    .filter{it.isNotBlank()}.distinct().joinToString(", ")
-                val tag=p.optString("osm_value")
-                val key=p.optString("osm_key")
-                if(!ExplorationFocus.searchable(key,tag,name))return@mapNotNull null
-                val type=when(p.optString("osm_type")) {
-                    "N" -> "node"
-                    "W" -> "way"
-                    "R" -> "relation"
-                    else -> null
-                }
-                val osmId=p.optLong("osm_id")
-                val category=when {
-                    tag in setOf("museum","gallery","theatre","arts_centre","artwork","cinema")->"ART"
-                    tag in setOf("aquarium","zoo","viewpoint","park","garden","nature_reserve","beach","peak","waterfall","water","reservoir","camp_site")->"NATURE"
-                    key=="historic"->"HERITAGE"
-                    key=="building" || tag=="tower" -> "ARCH"
-                    else -> "POI"
-                }
-                val objective=if(type!=null && osmId>0 && p.optString("name").isNotBlank())
-                    ReconObjective(GlobalObjectivePolicy.stableId(type,osmId),name,category,y,x,
-                        if(tag.isBlank())address else "OpenStreetMap • "+tag,
-                        "https://www.openstreetmap.org/"+type+"/"+osmId)
-                else null
-                MapPlaceSuggestion(name,address,y,x,objective)
-            }.distinctBy{Triple(it.title,it.lat,it.lon)}.take(5)
-        } finally {conn.disconnect()}
+        val area=if(fitting!=null && overview!=null)maxOf(fitting,overview) else fitting ?: overview
+        focusMapOn(point,if(area==null)marker else null,area)
+        status.text="FOUND / "+place.title.take(45)
+    }
+
+    private fun openFoundPlace() {
+        val place=foundPlace ?: return
+        val point=GeoPoint(place.latitude,place.longitude)
+        val distance=fogOverlay.currentPosition?.let {
+            searchDistance(GlobalObjectivePolicy.distanceMetres(it.latitude,it.longitude,place.latitude,place.longitude))+" from you"
+        }
+        terraDialog().setTitle(place.title)
+            .setMessage(listOfNotNull(place.kind,place.address.ifBlank {null},distance,
+                "%.5f, %.5f".format(java.util.Locale.US,place.latitude,place.longitude),
+                if(place.local)null else "© OpenStreetMap contributors").joinToString("\n"))
+            .setPositiveButton("ADD OBJECTIVE"){_,_->showCreateMapObjective(point,null,place.title)}
+            .setNeutralButton("SAVE PIN"){_,_->
+                notes.add(FieldNote(point.latitude,point.longitude,place.title,"POI","Saved from map search",System.currentTimeMillis(),"◆"))
+                fieldNotes.save(notes)
+                status.text="PIN SAVED / "+terms.journal
+                refresh()
+            }
+            .setNegativeButton("CLOSE",null).show()
     }
 
     private fun showMapLookup() {
         clearMapPreview()
         mapSearchGeneration++
+        val engine=localSearchPlaces().let {places->
+            PlaceSearchEngine(LocalSearchProvider {places},listOf(photonSearch))
+        }
         val box=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(12),dp(12),dp(12),dp(12))
@@ -4079,21 +4091,22 @@ class MainActivity : Activity(), SensorEventListener {
         }
         box.addView(label("⌕ MAP / LOCATION SEARCH",13,sand))
         val query=EditText(this).apply {
-            hint="Search places, coordinates or Maps link..."
+            hint="Place, address, category or coordinates"
             setSingleLine(true)
+            imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setTextColor(sand)
             setHintTextColor(sage)
             textSize=14f
         }
         box.addView(query,LinearLayout.LayoutParams(-1,dp(49)))
-        val feedback=label("Type 3+ letters for location suggestions",11,sage)
+        val feedback=label("",11,sage)
         box.addView(feedback)
         val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         box.addView(android.widget.ScrollView(this).apply {
             isFillViewport=false
             addView(results)
         },LinearLayout.LayoutParams(-1,0,1f))
-        box.addView(label("Map data © OpenStreetMap contributors · Check local access",9,sage))
+        box.addView(label(engine.attribution,9,sage))
         val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         box.addView(actions)
         val popup=PopupWindow(box,minOf(dp(350),map.width-dp(16)).coerceAtLeast(1),
@@ -4105,16 +4118,94 @@ class MainActivity : Activity(), SensorEventListener {
             elevation=dp(7).toFloat()
         }
         var pending:Runnable?=null
-        fun locate() {
-            val value=query.text.toString().trim()
-            if(value.isNotEmpty()) {
-                pending?.let{handler.removeCallbacks(it)}
-                mapSearchGeneration++
-                popup.dismiss()
-                resolveMapLocation(value)
+        fun isLink(text:String)=Regex("https?://",RegexOption.IGNORE_CASE).containsMatchIn(text)
+        fun show(answer:SearchAnswer,fromUser:Boolean) {
+            results.removeAllViews()
+            for(place in answer.results) {
+                val row=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL
+                    minimumHeight=dp(52)
+                    setPadding(dp(10),dp(7),dp(10),dp(7))
+                    background=KitChrome.capsule(ExpeditionThemes.current,false,dp(8).toFloat())
+                    setOnClickListener {
+                        mapSearchGeneration++
+                        popup.dismiss()
+                        selectMapResult(place)
+                    }
+                }
+                row.addView(label(place.title,13,sand).apply {maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END})
+                row.addView(label(listOfNotNull(place.kind,place.distance?.let(::searchDistance)).joinToString("  ·  "),11,ExpeditionThemes.current.accent))
+                if(place.address.isNotBlank())row.addView(label(place.address,11,sage).apply {
+                    maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END})
+                results.addView(row,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(4)})
+            }
+            if(answer.results.isNotEmpty())feedback.text=(answer.note ?: "RESULTS")+" / "+answer.results.size+
+                (if(answer.results.any {it.distance!=null})if(fromUser)" · DISTANCE FROM YOU" else " · DISTANCE FROM MAP CENTER" else "")
+        }
+        fun showKinds() {
+            results.removeAllViews()
+            feedback.text="NEARBY / OR TYPE A NAME"
+            listOf(SearchCategory.RESTAURANT,SearchCategory.CAFE,SearchCategory.SUPERMARKET,SearchCategory.PHARMACY,
+                SearchCategory.ATM,SearchCategory.FUEL,SearchCategory.METRO,SearchCategory.PARKING,
+                SearchCategory.LANDMARK,SearchCategory.PARK).chunked(2).forEach {pair->
+                val row=LinearLayout(this).apply {orientation=LinearLayout.HORIZONTAL}
+                for(kind in pair)row.addView(action(kind.label).apply {
+                    applyExpeditionStyle(this);textSize=11f
+                    setOnClickListener {query.setText(kind.label);query.setSelection(query.length())}
+                },LinearLayout.LayoutParams(0,dp(42),1f).apply {setMargins(dp(2),dp(2),dp(2),dp(2))})
+                results.addView(row)
             }
         }
-        actions.addView(action("⌕ SEARCH").apply{setOnClickListener{locate()}},
+        fun search(delay:Long) {
+            pending?.let{handler.removeCallbacks(it)}
+            val generation=++mapSearchGeneration
+            val text=query.text.toString().trim()
+            if(text.isEmpty()){showKinds();return}
+            if(isLink(text)){results.removeAllViews();feedback.text="PRESS SEARCH TO OPEN THE LINK";return}
+            val (origin,fromUser)=searchOrigin(text)
+            val known=engine.offline(text,origin)
+            show(known,fromUser)
+            val coordinates=SearchIntent.parse(text).coordinates!=null
+            if(coordinates || text.length<3) {
+                if(known.results.isEmpty())feedback.text="TYPE 3+ LETTERS"
+                return
+            }
+            if(offline) {
+                if(known.results.isEmpty())feedback.text="OFFLINE / PLACES ON THIS PHONE OR COORDINATES ONLY"
+                return
+            }
+            if(known.results.isEmpty())feedback.text="SEARCHING…"
+            val work=Runnable {
+                searchWorker.execute {
+                    fun stale()=generation!=mapSearchGeneration
+                    if(stale())return@execute
+                    val answer=runCatching {engine.search(text,origin,cancelled=::stale)}.getOrElse {SearchAnswer(emptyList(),failed=true)}
+                    runOnUiThread {
+                        if(stale() || !popup.isShowing)return@runOnUiThread
+                        when {
+                            answer.results.isNotEmpty()->show(answer,fromUser)
+                            known.results.isNotEmpty()->Unit
+                            answer.failed->feedback.text="ONLINE SEARCH UNAVAILABLE / TRY AGAIN"
+                            else->feedback.text="NOTHING FOUND / TRY ANOTHER SPELLING OR ADD A CITY"
+                        }
+                    }
+                }
+            }
+            pending=work
+            handler.postDelayed(work,delay)
+        }
+        fun submit() {
+            val value=query.text.toString().trim()
+            if(value.isEmpty())return
+            if(isLink(value)){popup.dismiss();resolveMapLocation(value);return}
+            SearchIntent.parse(value).coordinates?.let {(lat,lon)->
+                popup.dismiss();showFoundLocation(value.take(60),lat,lon);return
+            }
+            search(0L)
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .hideSoftInputFromWindow(query.windowToken,0)
+        }
+        actions.addView(action("⌕ SEARCH").apply{setOnClickListener{submit()}},
             LinearLayout.LayoutParams(0,dp(45),1f))
         actions.addView(action("▣ PASTE").apply{setOnClickListener{
             val clipboard=getSystemService(Context.CLIPBOARD_SERVICE)
@@ -4126,75 +4217,22 @@ class MainActivity : Activity(), SensorEventListener {
                 query.setText(content)
                 query.setSelection(query.length())
                 // Preserve the existing coordinate / Google Maps URL handling.
-                locate()
+                submit()
             }
         }},LinearLayout.LayoutParams(0,dp(45),1f))
         actions.addView(action("× CANCEL").apply{setOnClickListener{popup.dismiss()}},
             LinearLayout.LayoutParams(0,dp(45),1f))
+        query.setOnEditorActionListener {_,_,_->submit();true}
         query.addTextChangedListener(object:android.text.TextWatcher {
             override fun beforeTextChanged(t:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(t:CharSequence?,start:Int,before:Int,count:Int){
-                pending?.let{handler.removeCallbacks(it)}
-                val text=t?.toString()?.trim().orEmpty()
-                val generation=++mapSearchGeneration
-                results.removeAllViews()
-                if(text.length<3 || text.startsWith("http",true) ||
-                   text.matches(Regex("""^-?\d+(\.\d+)?\s*[, ]\s*-?\d+(\.\d+)?$"""))) {
-                    feedback.text="Type 3+ letters for suggestions, or press SEARCH"
-                    return
-                }
-                val local=localMapSuggestions(text)
-                fun display(remote:List<MapPlaceSuggestion>) {
-                    val places=(local+remote).distinctBy {Triple(it.title.lowercase(),it.lat,it.lon)}.take(7)
-                    results.removeAllViews()
-                    feedback.text=if(places.isEmpty())"No suggestions — try SEARCH"
-                        else "SUGGESTIONS / "+places.size
-                    for(place in places) {
-                        val row=LinearLayout(this@MainActivity).apply {
-                            orientation=LinearLayout.VERTICAL
-                            minimumHeight=dp(52)
-                            setPadding(dp(10),dp(7),dp(10),dp(7))
-                            background=KitChrome.capsule(ExpeditionThemes.current,false,dp(8).toFloat())
-                            setOnClickListener {
-                                mapSearchGeneration++
-                                popup.dismiss()
-                                selectMapResult(place)
-                            }
-                        }
-                        row.addView(label(place.title,13,sand))
-                        if(place.subtitle.isNotBlank())row.addView(label(place.subtitle,11,sage))
-                        results.addView(row,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(4)})
-                    }
-                }
-                display(emptyList())
-                if(offline) {
-                    if(local.isEmpty())feedback.text="Offline — cached places or coordinates only"
-                    return
-                }
-                if(local.isEmpty())feedback.text="Searching places..."
-                // Debounce requests to the public Photon demo.
-                val delay=maxOf(800L,1000L-(System.currentTimeMillis()-mapSearchLastRequest))
-                val work=Runnable {
-                    if(generation!=mapSearchGeneration || !popup.isShowing)return@Runnable
-                    mapSearchLastRequest=System.currentTimeMillis()
-                    Thread {
-                        val response=runCatching{fetchMapSuggestions(text)}
-                        runOnUiThread {
-                            if(generation!=mapSearchGeneration || !popup.isShowing)return@runOnUiThread
-                            display(response.getOrDefault(emptyList()))
-                            if(response.isFailure && local.isEmpty())feedback.text="Suggestions unavailable — try SEARCH"
-                        }
-                    }.start()
-                }
-                pending=work
-                handler.postDelayed(work,delay)
-            }
+            override fun onTextChanged(t:CharSequence?,start:Int,before:Int,count:Int){search(550L)}
             override fun afterTextChanged(t:android.text.Editable?){}
         })
         popup.setOnDismissListener{
             pending?.let{handler.removeCallbacks(it)}
             mapSearchGeneration++
         }
+        showKinds()
         popup.showAtLocation(map,Gravity.TOP or Gravity.CENTER_HORIZONTAL,0,dp(112))
         box.alpha=0f
         box.animate().alpha(1f).setDuration(170L).start()
@@ -4220,13 +4258,12 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val url=Regex("""https?://[^\s]+""").find(raw)?.value
         val decoded=runCatching {java.net.URLDecoder.decode(raw,"UTF-8")}.getOrDefault(raw)
-        val direct=Regex("""^(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$""").matchEntire(decoded.trim())
-        val coords=direct ?: listOf(
+        val coords=listOf(
             Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)"""),
             Regex("""[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)""")
         ).firstNotNullOfOrNull {it.find(decoded)}
         if(coords!=null) {
-            showFoundLocation(if(direct!=null)raw.take(60) else "Google Maps destination",
+            showFoundLocation("Google Maps destination",
                 coords.groupValues[1].toDouble(),coords.groupValues[2].toDouble())
             return
         }
@@ -4240,40 +4277,33 @@ class MainActivity : Activity(), SensorEventListener {
         val query=raw.substringAfter("query=",raw).substringBefore("&").replace("+"," ")
         resolveAddress(query)
     }
+    /** Opens the best match of a name that came with a link. */
     private fun resolveAddress(query:String) {
-        val local=localMapSuggestions(query)
-        local.firstOrNull {
-            it.title.equals(query.trim(),true) || it.objective?.id=="jltpark" &&
-                query.trim().lowercase(java.util.Locale.ROOT) in setOf("jlt park","jlt")
-        }?.let {
-            selectMapResult(it)
-            return
-        }
         status.text="MAP / LOCATING..."
         val generation=++mapSearchGeneration
-        Thread {
-            try {
-                val match=runCatching {fetchMapSuggestions(query).firstOrNull()}.getOrNull()
-                    ?: local.singleOrNull()
-                if(match!=null) {
-                    runOnUiThread {if(generation==mapSearchGeneration && !isDestroyed)selectMapResult(match)}
-                    return@Thread
-                }
-                runOnUiThread {if(generation==mapSearchGeneration && !isDestroyed)status.text=PublicExplorationPolicy.UNAVAILABLE}
-            }catch(e:Exception){runOnUiThread {
-                if(generation==mapSearchGeneration && !isDestroyed)
-                    status.text="MAP SEARCH UNAVAILABLE / TRY COORDINATES"
-            }}
-        }.start()
+        val places=localSearchPlaces()
+        val origin=searchOrigin(query).first
+        // A place already on the phone opens at once, also without a connection.
+        val known=PlaceSearchEngine(LocalSearchProvider {places},emptyList()).offline(query,origin).results
+            .firstOrNull {SearchText.normalize(query) in setOf(SearchText.normalize(it.title),SearchText.normalize(it.alias))}
+        if(known!=null){selectMapResult(known);return}
+        searchWorker.execute {
+            val answer=runCatching {
+                PlaceSearchEngine(LocalSearchProvider {places},if(offline)emptyList() else listOf(photonSearch))
+                    .search(query,origin) {generation!=mapSearchGeneration}
+            }.getOrElse {SearchAnswer(emptyList(),failed=true)}
+            runOnUiThread {
+                if(generation!=mapSearchGeneration || isDestroyed)return@runOnUiThread
+                val match=answer.results.firstOrNull()
+                if(match!=null)selectMapResult(match)
+                else status.text=if(answer.failed)"MAP SEARCH UNAVAILABLE / TRY COORDINATES" else PublicExplorationPolicy.UNAVAILABLE
+            }
+        }
     }
     private fun showFoundLocation(name:String,lat:Double,lon:Double) {
         if(!GpsDisplayPolicy.validCoordinate(lat,lon)){status.text=PublicExplorationPolicy.UNAVAILABLE;return}
         clearMapPreview()
-        followUser=false;followButton.text="LOCATE ○"
-        map.controller.setZoom(18.0)
-        val point=GeoPoint(lat,lon)
-        map.controller.setCenter(point)
-        showCreateMapObjective(point,null,name)
+        showFoundPlace(SearchResult(name,"Coordinates","",lat,lon,local=true))
     }
     private fun validObjectiveIds():Set<String> = knownObjectives().map{it.id}.toSet()
 
@@ -4789,6 +4819,7 @@ class MainActivity : Activity(), SensorEventListener {
         if(hologramCard!=null)hologramSelection?.let {
             val eventGroup=selectedEventGroup
             when {
+                it.id==FOUND_PLACE_ID -> closeHologramCard(false)
                 eventGroup!=null -> {
                     closeHologramCard(false)
                     showEventSelection(eventGroup.first,eventGroup.second)
@@ -4825,7 +4856,9 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 setOnClickListener {
                     ExpeditionThemes.chooseVice(this@MainActivity,style)
-                    getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit().putString("map_light","NIGHT").apply()
+                    // These palettes are night colors of the interface theme, so the map follows the theme.
+                    getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
+                        .putString(MapEnvironmentChoice.PREFERENCE,MapEnvironmentChoice.THEME_NIGHT).apply()
                     applyKitTheme("VICE_CITY",true)
                     dialog.dismiss()
                 }
@@ -4844,7 +4877,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun hologramCardWidth():Int = minOf(dp(280),(map.width*.84f).toInt(),map.width-dp(16))
         .coerceAtLeast(1)
 
-    private fun focusMapOn(point:GeoPoint,building:ReconObjective?=null) {
+    /** [exact] is used for areas, which should fit the screen instead of being entered. */
+    private fun focusMapOn(point:GeoPoint,building:ReconObjective?=null,exact:Double?=null) {
         if(map.width==0 || map.height==0)return
         cameraFlight?.cancel()
         cameraFlight=null
@@ -4852,7 +4886,7 @@ class MainActivity : Activity(), SensorEventListener {
         val limit=if(building==null)CameraJumpPolicy.CLOSE_ZOOM else vectorBasemap?.hologramCamera()?.let {
             CameraJumpPolicy.zoomForHeight(zoom,it.altitude,vectorBasemap?.buildingHeight(building))
         } ?: CameraJumpPolicy.CLOSE_ZOOM
-        val target=CameraJumpPolicy.targetZoom(zoom,map.maxZoomLevel,limit)
+        val target=exact?.coerceIn(map.minZoomLevel,map.maxZoomLevel) ?: CameraJumpPolicy.targetZoom(zoom,map.maxZoomLevel,limit)
         val screen=map.toMapScreen(map.projection.toPixels(point,Point()))
         val earlier=cameraBeforeCard ?: cameraReturn
         cameraReturn=null
@@ -4865,7 +4899,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         followUser=false
         if(::followButton.isInitialized)followButton.text="LOCATE ○"
-        flyCamera(point,target)
+        flyCamera(point,target) {if(environmentChoice()==MapEnvironmentChoice.AUTO)applyAdaptiveMapStyle()}
     }
 
     private fun expandObjective(o:ReconObjective) {
@@ -6407,24 +6441,59 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private var atmosphereWeather=0
     private var appliedMapLight=""
-    private fun mapLightMode()=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).getString("map_light","NIGHT")?:"NIGHT"
-    private fun chooseMapLightMode(){
-        val modes=arrayOf("AUTO","DAY","NIGHT")
-        terraDialog().setTitle("MAP LIGHT")
-            .setSingleChoiceItems(modes,modes.indexOf(mapLightMode()).coerceAtLeast(0)){dialog,i->
-                getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit().putString("map_light",modes[i]).apply()
-                applyAdaptiveMapStyle(true);dialog.dismiss()
+    private var environment:MapEnvironment?=null
+    private fun environmentChoice():String=getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).let {
+        MapEnvironmentChoice.restore(it.getString(MapEnvironmentChoice.PREFERENCE,null),
+            it.getString("map_light",null),ExpeditionThemes.viceStyle)
+    }
+    private fun horizonHaze():GradientDrawable {
+        val sky=environment?.atmosphere
+        fun tone(color:Int,alpha:Int)=color and 0xffffff or (alpha shl 24)
+        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(tone(sky?.horizon ?: 0x0B203C,0xDC),tone(sky?.haze ?: 0x1B4161,0x68),tone(sky?.haze ?: 0x1B4161,0)))
+    }
+    private fun chooseEnvironment(done:()->Unit){
+        val choices=MapEnvironmentChoice.order
+        terraDialog().setTitle("LIGHTING")
+            .setSingleChoiceItems(choices.map(MapEnvironmentChoice::title).toTypedArray(),
+                choices.indexOf(environmentChoice())){dialog,i->
+                getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
+                    .putString(MapEnvironmentChoice.PREFERENCE,choices[i]).apply()
+                applyAdaptiveMapStyle(true);done();dialog.dismiss()
+            }.setNegativeButton("CANCEL",null).show()
+    }
+    private fun renderDetailChoice()=RenderDetail.restore(getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
+        .getString(RenderDetail.PREFERENCE,null))
+    private val deviceMemory by lazy {
+        val manager=getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info=android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        manager.isLowRamDevice to info.totalMem/1e9
+    }
+    private fun applyRenderDetail() {
+        val chosen=renderDetailChoice()
+        val saving=(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
+        vectorBasemap?.setDetail(chosen ?: RenderDetail.automatic(deviceMemory.first,deviceMemory.second,
+            Runtime.getRuntime().availableProcessors(),saving),chosen==null)
+    }
+    private fun chooseRenderDetail(done:()->Unit){
+        val choices=listOf<RenderDetail?>(null)+RenderDetail.entries
+        terraDialog().setTitle("MAP DETAIL")
+            .setSingleChoiceItems(choices.map {it?.title ?: "AUTO"}.toTypedArray(),choices.indexOf(renderDetailChoice())){dialog,i->
+                getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE).edit()
+                    .putString(RenderDetail.PREFERENCE,choices[i]?.name).apply()
+                applyRenderDetail();done();dialog.dismiss()
             }.setNegativeButton("CANCEL",null).show()
     }
     private fun applyAdaptiveMapStyle(force:Boolean=false){
         if(!::map.isInitialized)return
-        val pos=if(::fogOverlay.isInitialized)fogOverlay.currentPosition else null
-        val night=when(mapLightMode()){
-            "DAY"->false
-            "NIGHT"->true
-            else->if(pos!=null)!SolarCycle.snapshot(pos.latitude,pos.longitude).isDay
-                else (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
+        // The sun of the viewed place, so a distant city keeps its own local time.
+        val choice=environmentChoice()
+        val scene=MapEnvironmentChoice.resolve(choice,map.mapCenter.latitude,map.mapCenter.longitude,java.time.Instant.now())
+        if(environment!=scene) {
+            environment=scene
+            atmosphereView?.background=horizonHaze()
         }
+        val night=scene?.dark ?: (choice==MapEnvironmentChoice.THEME_NIGHT)
         MapMarkerPolicy.night=night
         atmosphereView?.alpha=if(tiltedMap && vectorBasemap?.isAvailable()==true)mapAtmosphereAlpha(freePitch) else 0f
         updateVectorBasemap()
@@ -6433,10 +6502,10 @@ class MainActivity : Activity(), SensorEventListener {
         MapMarkerPolicy.pulseEnabled=false
         val theme=ExpeditionThemes.current.id
         val weather=0
-        val key=theme+night+weather
+        val key=theme+night+weather+scene
         if(!force && appliedMapLight==key)return
         appliedMapLight=key
-        if(::fogOverlay.isInitialized)fogOverlay.setAtmosphere(night)
+        if(::fogOverlay.isInitialized)fogOverlay.setAtmosphere(night,scene)
         val filter=if(!night && weather==0)null else if(!night)android.graphics.ColorMatrixColorFilter(floatArrayOf(.94f,0f,0f,0f,0f,0f,.96f,0f,0f,0f,0f,0f,1f,0f,3f,0f,0f,0f,1f,0f)) else if(theme=="VICE_CITY")viceCityMapFilter() else {
             // Invert luminance while retaining source chroma: blue water, green parks,
             // warm roads and neutral labels instead of a monochrome tint.
@@ -6467,17 +6536,10 @@ class MainActivity : Activity(), SensorEventListener {
         -.32f,-.35f,.28f,0f,120f,
         -.15f,-.22f,-.05f,0f,170f,
         0f,0f,0f,1f,0f))
-    private fun livingWorld():LivingWorldVariant? {
-        // Local comparison builds may override the look; an empty value means the earlier one.
-        val saved=if(BuildConfig.LOCAL_TEST || BuildConfig.DEBUG)getSharedPreferences("terra_display_options_v1",Context.MODE_PRIVATE)
-            .getString(LivingWorldVariant.PREFERENCE,null) else null
-        return if(saved!=null)LivingWorldVariant.restore(saved) else
-            LivingWorldVariant.default(ExpeditionThemes.current.id,ExpeditionThemes.viceStyle,MapMarkerPolicy.night)
-    }
-
     private fun updateVectorBasemap() {
         vectorBasemap?.setBuildingTransparency(buildingTransparency)
-        vectorBasemap?.setLivingWorld(livingWorld())
+        applyRenderDetail()
+        vectorBasemap?.setEnvironment(environment)
         vectorBasemap?.setLivingEvents(eventPlaces)
         vectorBasemap?.setFootpathsVisible(layerVisible("FOOTPATHS"))
         vectorBasemap?.configure(mapSourceIndex==0,offline,MapMarkerPolicy.night,basemapLabels)
@@ -7158,7 +7220,8 @@ class MainActivity : Activity(), SensorEventListener {
                     "◷  TIME MACHINE" to {showTimeMachine()}
                 )
                 "DISPLAY"->listOf(
-                    "DAY / NIGHT  "+mapLightMode() to {chooseMapLightMode()},
+                    "LIGHTING  "+MapEnvironmentChoice.title(environmentChoice()).substringBefore(" /") to {chooseEnvironment {render(tab)}},
+                    "MAP DETAIL  ${renderDetailChoice()?.title ?: "AUTO"}" to {chooseRenderDetail {render(tab)}},
                     "MAP LABELS  ${basemapLabels.title}" to {chooseBasemapLabels {render(tab)}},
                     "MAP ANGLE  ${if(tiltedMap)"3D" else "2D"}" to {toggleMapPitch()},
                     "FOCUS MODE" to {toggleAtmosphereOption("focus_mode")},
@@ -8202,6 +8265,7 @@ class MainActivity : Activity(), SensorEventListener {
         runCatching{recorder?.release()}
         recorder=null
         buildingLookup.shutdownNow()
+        searchWorker.shutdownNow()
         audioFile?.delete()
         audioFile=null
         audioPlayback?.let{runCatching{it.stop()};it.release()}

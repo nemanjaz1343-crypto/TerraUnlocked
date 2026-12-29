@@ -45,8 +45,8 @@ class DesignKitReviewInstrumentedTest {
         app.getSharedPreferences("terra_updates",0).edit().putLong("last_check",System.currentTimeMillis()).commit()
         app.getSharedPreferences("terra_map_orientation_v1",0).edit().putString("rotation_mode","FREE").commit()
         val settings=app.getSharedPreferences("terra_display_options_v1",0)
-        val originalLight=settings.getString("map_light",null)
-        settings.edit().putString("map_light","DAY").commit()
+        val originalLight=settings.getString(MapEnvironmentChoice.PREFERENCE,null)
+        settings.edit().putString(MapEnvironmentChoice.PREFERENCE,"THEME_DAY").commit()
         val activity=inst.startActivitySync(Intent(app,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val type=MainActivity::class.java
@@ -69,7 +69,7 @@ class DesignKitReviewInstrumentedTest {
                 val key=theme.lowercase()+"-"+(if(night)"night" else "day")
                 inst.runOnMainSync {
                     completeFrame=false
-                    settings.edit().putString("map_light",if(night)"NIGHT" else "DAY").apply()
+                    settings.edit().putString(MapEnvironmentChoice.PREFERENCE,if(night)"THEME_NIGHT" else "THEME_DAY").apply()
                     map.controller.setZoom(if(theme=="VICE_CITY")17.8 else 15.9)
                     map.controller.setCenter(center)
                     map.setMapOrientation(28f,false)
@@ -129,8 +129,8 @@ class DesignKitReviewInstrumentedTest {
         } finally {
             inst.runOnMainSync {
                 basemap?.view?.removeOnDidFinishRenderingFrameListener(renderListener)
-                if(originalLight==null)settings.edit().remove("map_light").apply()
-                else settings.edit().putString("map_light",originalLight).apply()
+                if(originalLight==null)settings.edit().remove(MapEnvironmentChoice.PREFERENCE).apply()
+                else settings.edit().putString(MapEnvironmentChoice.PREFERENCE,originalLight).apply()
                 ExpeditionThemes.select(app,originalTheme)
                 activity.finish()
             }
