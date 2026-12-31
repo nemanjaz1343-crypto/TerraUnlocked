@@ -99,6 +99,19 @@ class DiscoveryFogOverlay(
     private var cachedWidth=0
     private var cachedHeight=0
     private var activeMap:MapView?=null
+    /** The same ground seen from much further out. It is ready before the map is zoomed out, so walked ground never disappears. */
+    private class WideMask(val mask:android.graphics.Bitmap,val origin:GeoPoint,val originPixel:Point,val zoom:Double,
+        val width:Int,val height:Int,val pad:Int,val generation:Int,val builtAt:Long) {
+        val shader=BitmapShader(mask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
+    }
+    private var wide:WideMask?=null
+    /** The mask on the screen was drawn coarsely during a gesture and waits for its final version. */
+    private var cachedCoarse=false
+    private val widePoint=Point()
+    private val wideMatrix=Matrix()
+    private val wideBounds=android.graphics.RectF()
+    private val widePaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val buildWide=Runnable {activeMap?.let(::prepareWide)}
     private var pendingBuild=false
     private var nextBuildAt=0L
     private var inFlightBuilds=0
@@ -107,6 +120,11 @@ class DiscoveryFogOverlay(
     private data class RasterSignature(val width:Int,val height:Int,val count:Int,
         val last:DiscoveryPoint?,val segments:Int,val end:ManualSegment?,val radius:Double,val here:Pair<Int,Int>?)
     private var lastSignature:RasterSignature?=null
+    private companion object {
+        /** Levels between the map and its wide mask. Further out than [WIDE_FROM] there is nothing left to prepare. */
+        const val WIDE_STEP=4.0
+        const val WIDE_FROM=9.0
+    }
     private val fogBounds=android.graphics.RectF()
     private val boundProjection=Point()
     internal var benchmarkLegacyFogClip=false
@@ -130,11 +148,13 @@ class DiscoveryFogOverlay(
         released=true
         generation++
         mainThread.removeCallbacks(rebuild)
+        mainThread.removeCallbacks(buildWide)
         rasterWorker.shutdownNow()
         organicMask?.recycle()
         routeRaster?.recycle()
         organicMask=null
         routeRaster=null
+        wide=null
         fogShader=null
         elevatedShader=null
         activeMap=null
@@ -227,6 +247,7 @@ class DiscoveryFogOverlay(
     fun invalidateData() {
         generation++
         lastSignature=null
+        wide=null
         scheduleRaster(110L)
     }
 
@@ -240,9 +261,10 @@ class DiscoveryFogOverlay(
         mainThread.postDelayed(rebuild,delayMs)
     }
 
+    private fun moving()=android.os.SystemClock.uptimeMillis()-lastPanElapsed<140L
     private fun needsSnapshot(map:MapView):Boolean {
         if(organicMask==null || cachedGeneration!=generation ||
-            cachedWidth!=map.width || cachedHeight!=map.height)return true
+            cachedWidth!=map.width || cachedHeight!=map.height || cachedCoarse && !moving())return true
         cachedBounds(map)
         // Reproject a valid overscanned mask during small camera movements.
         // A subpixel center correction is not a reason to rasterize again.
@@ -264,16 +286,21 @@ class DiscoveryFogOverlay(
         // another pass after completion; never queue a backlog of stale bitmaps.
         if(inFlightBuilds>0)return
         if(fluidBrush.isActive)return
-        if(!fluidBrush.awaitingRaster && !needsSnapshot(map))return
+        if(!fluidBrush.awaitingRaster && !needsSnapshot(map)) {
+            if(cachedCoarse)scheduleRaster(150L)
+            return
+        }
         val now=android.os.SystemClock.uptimeMillis()
         // The worker can build a useful replacement even during motion.
         // Rate-limit camera-only rebuilds; never wait indefinitely for idle.
         if(organicMask!=null && cachedGeneration==generation && !fluidBrush.awaitingRaster &&
-            now-lastBuildStarted<180L) {
-            scheduleRaster(180L-(now-lastBuildStarted))
+            now-lastBuildStarted<120L) {
+            scheduleRaster(120L-(now-lastBuildStarted))
             return
         }
         lastBuildStarted=now
+        // In the middle of a zoom a coarse mask now is better than a fine one too late.
+        val coarse=moving() && organicMask!=null && !fluidBrush.awaitingRaster && kotlin.math.abs(map.zoomLevelDouble-cachedZoom)>.2
         // Capture only projection metadata and immutable list references here.
         // Geographic projection, rasterization and blur stay on the worker.
         val visible=records()
@@ -306,46 +333,14 @@ class DiscoveryFogOverlay(
         inFlightBuilds++
         rasterWorker.execute {
             val raster=runCatching{
-                val grid=FogGroundProjection(originLat,originLon,originX,originY,world)
-                val projected=ArrayList<FogProjectedPoint>(minOf(fixes.size,2048))
-                val margin=pad+radius*3f+24f
-                var lastIndex=-2
-                var prior:FogProjectedPoint?=null
-                for(i in fixes.indices) {
-                    if(Thread.currentThread().isInterrupted)throw InterruptedException()
-                    val p=fixes[i]
-                    val xy=grid.project(p.latitude,p.longitude)
-                    val inside=xy.x>=-margin && xy.x<=w+margin && xy.y>=-margin && xy.y<=h+margin
-                    val old=prior
-                    val potentiallyCrosses=old!=null &&
-                        maxOf(old.x,xy.x)>=-margin && minOf(old.x,xy.x)<=w+margin &&
-                        maxOf(old.y,xy.y)>=-margin && minOf(old.y,xy.y)<=h+margin &&
-                        kotlin.math.abs(old.x-xy.x)<world*.5
-                    val join=i>0 && (inside || potentiallyCrosses) && joinsTrace(fixes,i)
-                    val crosses=join && potentiallyCrosses
-                    if(inside || crosses) {
-                        if(crosses && lastIndex!=i-1 && old!=null)projected.add(old.copy(joinPrevious=false))
-                        projected.add(xy.copy(joinPrevious=crosses || (join && lastIndex==i-1 && old!=null && kotlin.math.abs(old.x-xy.x)<world*.5)))
-                        lastIndex=i
-                    }
-                    prior=xy
-                }
-                val lines=manualSnapshot.mapNotNull {seg->
-                    val p=grid.project(seg.aLat,seg.aLon)
-                    val q=grid.project(seg.bLat,seg.bLon)
-                    if(maxOf(p.x,q.x)<-margin || minOf(p.x,q.x)>w+margin ||
-                        maxOf(p.y,q.y)<-margin || minOf(p.y,q.y)>h+margin ||
-                        kotlin.math.abs(p.x-q.x)>=world*.5)null
-                    else FogProjectedLine(p.x,p.y,q.x,q.y)
-                }
-                FogRasterizer.render(FogRasterInput(w,h,pad,radius,projected,lines,mist,
-                    fogTones,grid.worldX(-pad.toDouble()),grid.worldY(-pad.toDouble()),world))
+                rasterize(fixes,manualSnapshot,originLat,originLon,originX,originY,world,w,h,pad,radius,mist,fogTones,true,coarse)
             }.getOrNull()
             mainThread.post {
                 inFlightBuilds=(inFlightBuilds-1).coerceAtLeast(0)
                 val current=activeMap
-                val outdatedZoom=current!=null && organicMask!=null &&
-                    current.zoomLevelDouble<zoom-.25 && !fluidBrush.awaitingRaster
+                // A finished mask is worth showing as soon as it is closer to the map than the one on the screen.
+                val outdatedZoom=current!=null && organicMask!=null && !fluidBrush.awaitingRaster &&
+                    kotlin.math.abs(current.zoomLevelDouble-zoom)>kotlin.math.abs(current.zoomLevelDouble-cachedZoom)+.05
                 if(released || request!=generation || outdatedZoom) {
                     raster?.mask?.recycle()
                     raster?.route?.recycle()
@@ -365,6 +360,7 @@ class DiscoveryFogOverlay(
                     Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
                 cachedGeneration=request
                 routeRaster=raster.route
+                cachedCoarse=coarse
                 // The hardware render thread may still hold the previous shader.
                 // Let Android reclaim those bitmaps after their display lists retire.
                 fluidBrush.rasterUpdated()
@@ -377,10 +373,140 @@ class DiscoveryFogOverlay(
                     current.postInvalidateOnAnimation()
                     // A pan or zoom that occurred during this worker pass
                     // may need a replacement even when history is unchanged.
-                    if(needsSnapshot(current))scheduleRaster(75L)
+                    if(needsSnapshot(current))scheduleRaster(if(coarse)0L else 75L)
+                    else if(coarse)scheduleRaster(150L)
+                    else scheduleWide(450L)
                 }
             }
         }
+    }
+
+    /** Runs on the worker: projection, drawing and smoothing of one mask. */
+    private fun rasterize(fixes:List<DiscoveryPoint>,manualSnapshot:List<ManualSegment>,originLat:Double,originLon:Double,
+        originX:Float,originY:Float,world:Double,w:Int,h:Int,pad:Int,radius:Float,mist:Boolean,fogTones:FogTones,
+        withRoute:Boolean,coarse:Boolean=false):FogRasterOutput {
+        val grid=FogGroundProjection(originLat,originLon,originX,originY,world)
+        val projected=ArrayList<FogProjectedPoint>(minOf(fixes.size,2048))
+        val margin=pad+radius*3f+24f
+        var lastIndex=-2
+        var prior:FogProjectedPoint?=null
+        for(i in fixes.indices) {
+            if(Thread.currentThread().isInterrupted)throw InterruptedException()
+            val p=fixes[i]
+            val xy=grid.project(p.latitude,p.longitude)
+            val inside=xy.x>=-margin && xy.x<=w+margin && xy.y>=-margin && xy.y<=h+margin
+            val old=prior
+            val potentiallyCrosses=old!=null &&
+                maxOf(old.x,xy.x)>=-margin && minOf(old.x,xy.x)<=w+margin &&
+                maxOf(old.y,xy.y)>=-margin && minOf(old.y,xy.y)<=h+margin &&
+                kotlin.math.abs(old.x-xy.x)<world*.5
+            val join=i>0 && (inside || potentiallyCrosses) && joinsTrace(fixes,i)
+            val crosses=join && potentiallyCrosses
+            if(inside || crosses) {
+                if(crosses && lastIndex!=i-1 && old!=null)projected.add(old.copy(joinPrevious=false))
+                projected.add(xy.copy(joinPrevious=crosses || (join && lastIndex==i-1 && old!=null && kotlin.math.abs(old.x-xy.x)<world*.5)))
+                lastIndex=i
+            }
+            prior=xy
+        }
+        val lines=manualSnapshot.mapNotNull {seg->
+            val p=grid.project(seg.aLat,seg.aLon)
+            val q=grid.project(seg.bLat,seg.bLon)
+            if(maxOf(p.x,q.x)<-margin || minOf(p.x,q.x)>w+margin ||
+                maxOf(p.y,q.y)<-margin || minOf(p.y,q.y)>h+margin ||
+                kotlin.math.abs(p.x-q.x)>=world*.5)null
+            else FogProjectedLine(p.x,p.y,q.x,q.y)
+        }
+        return FogRasterizer.render(FogRasterInput(w,h,pad,radius,projected,lines,mist,
+            fogTones,grid.worldX(-pad.toDouble()),grid.worldY(-pad.toDouble()),world,if(coarse)2f else 1f),withRoute)
+    }
+
+    /** Built only while the map rests. New steps may wait a minute, they are always in the close mask. */
+    private fun scheduleWide(delay:Long) {
+        mainThread.removeCallbacks(buildWide)
+        mainThread.postDelayed(buildWide,delay)
+    }
+    private fun prepareWide(map:MapView) {
+        val now=android.os.SystemClock.uptimeMillis()
+        if(released || !fogVisible || opacity<=0 || map.width==0 || map.zoomLevelDouble<WIDE_FROM)return
+        if(inFlightBuilds>0 || pendingBuild || fluidBrush.isActive || now-lastPanElapsed<350L) {
+            scheduleWide(400L)
+            return
+        }
+        wide?.let {
+            wideConfidence(map,it)
+            val spare=minOf(wideBounds.width(),wideBounds.height())*.12f
+            val near=map.zoomLevelDouble-it.zoom in 2.5..WIDE_STEP+1.0 && it.width==map.width && it.height==map.height &&
+                kotlin.math.abs(wideBounds.centerX()-map.width*.5f)<spare && kotlin.math.abs(wideBounds.centerY()-map.height*.5f)<spare
+            if(near && (it.generation==generation || now-it.builtAt<60_000L))return
+        }
+        val simulation=demo()
+        val here=currentPosition?.let {DiscoveryPoint(it.latitude,it.longitude,true,0L)}
+        val fixes=records()+simulation+listOfNotNull(here)
+        val manual=segments().toList()
+        val center=map.mapCenter
+        val origin=GeoPoint(center.latitude,center.longitude)
+        val pixel=map.projection.toPixels(origin,Point())
+        val w=map.width;val h=map.height
+        val pad=(maxOf(w,h)/2).coerceAtLeast(320)
+        val shrink=Math.pow(2.0,-WIDE_STEP)
+        val world=map.projection.worldMapSize*shrink
+        val radius=(world*radiusMeters/(40075016.68557849*cos(Math.toRadians(origin.latitude)).coerceAtLeast(.01))).toFloat().coerceAtLeast(1f)
+        val zoom=map.zoomLevelDouble-WIDE_STEP
+        val request=generation
+        val mist=atmosphericMist
+        val fogTones=tones
+        inFlightBuilds++
+        rasterWorker.execute {
+            val raster=runCatching {
+                rasterize(fixes,manual,origin.latitude,origin.longitude,pixel.x.toFloat(),pixel.y.toFloat(),
+                    world,w,h,pad,radius,mist,fogTones,false)
+            }.getOrNull()
+            mainThread.post {
+                inFlightBuilds=(inFlightBuilds-1).coerceAtLeast(0)
+                if(released || request!=generation || raster==null)raster?.mask?.recycle()
+                else wide=WideMask(raster.mask,origin,pixel,zoom,w,h,pad,request,android.os.SystemClock.uptimeMillis())
+                if(!released)activeMap?.let {if(needsSnapshot(it))scheduleRaster(0L)}
+            }
+        }
+    }
+    /** How much of the screen this mask covers; places it on the ground. */
+    private fun wideConfidence(map:MapView,from:WideMask):Float {
+        val now=map.projection.toPixels(from.origin,widePoint)
+        val scale=Math.pow(2.0,map.zoomLevelDouble-from.zoom).toFloat()
+        val left=now.x-(from.originPixel.x+from.pad)*scale
+        val top=now.y-(from.originPixel.y+from.pad)*scale
+        wideBounds.set(left,top,left+(from.width+2*from.pad)*scale,top+(from.height+2*from.pad)*scale)
+        return FogCachePolicy.footprintConfidence(map.zoomLevelDouble-from.zoom,wideBounds.width(),wideBounds.height(),map.width,map.height)
+    }
+    private fun closeConfidence(map:MapView):Float {
+        val bounds=cachedBounds(map)
+        return FogCachePolicy.footprintConfidence(map.zoomLevelDouble-cachedZoom,bounds.width(),bounds.height(),map.width,map.height)
+    }
+    /** Share of the walked ground that is visible right now, 0..1. */
+    internal fun groundCoverage(map:MapView):Float {
+        val close=if(organicMask==null)0f else closeConfidence(map)
+        return close+(1f-close)*(wide?.let {wideConfidence(map,it)} ?: 0f)
+    }
+    /** The even fog behind a shrinking mask, opened where the wide mask knows walked ground. */
+    private fun drawFarFog(canvas:Canvas,map:MapView,alpha:Int) {
+        val far=wide
+        val sure=if(far==null)0f else wideConfidence(map,far)
+        val full=fogPaint.alpha
+        val even=MistPolicy.uniformAlpha(alpha,sure)
+        if(even>0) {
+            fogPaint.alpha=even
+            canvas.drawPaint(fogPaint)
+            fogPaint.alpha=full
+        }
+        if(far==null || sure<=0f)return
+        wideMatrix.setScale(wideBounds.width()/far.mask.width,wideBounds.height()/far.mask.height)
+        wideMatrix.postTranslate(wideBounds.left,wideBounds.top)
+        far.shader.setLocalMatrix(wideMatrix)
+        widePaint.shader=far.shader
+        widePaint.alpha=MistPolicy.remainingAlpha(alpha,even)
+        canvas.drawPaint(widePaint)
+        widePaint.shader=null
     }
 
     private fun cachedBounds(map:MapView):android.graphics.RectF {
@@ -422,9 +548,7 @@ class DiscoveryFogOverlay(
             bounds.width(),bounds.height(),mapView.width,mapView.height)
         if(confidence<1f) {
             val uniform=MistPolicy.uniformAlpha(fullAlpha,confidence)
-            fogPaint.alpha=uniform
-            canvas.drawPaint(fogPaint)
-            fogPaint.alpha=fullAlpha
+            drawFarFog(canvas,mapView,uniform)
             maskPaint.alpha=MistPolicy.remainingAlpha(fullAlpha,uniform)
             if(!pendingBuild && inFlightBuilds==0)scheduleRaster(45L)
             if(confidence<=0f)return
@@ -478,6 +602,8 @@ class DiscoveryFogOverlay(
             brushCamera=null
         }
         if(signature!=lastSignature) {
+            // Less ground than before, or another radius: the wide mask must not show what is gone.
+            lastSignature?.let {if(signature.count<it.count || signature.segments<it.segments || signature.radius!=it.radius)wide=null}
             lastSignature=signature
             generation++
             scheduleRaster(if(organicMask==null)0L else 40L)

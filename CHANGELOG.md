@@ -2,6 +2,18 @@
 
 Starts with 0.5.52. For earlier versions see the GitHub Releases page.
 
+## 0.5.62 (versionCode 191) - 2026-12-31
+
+### Added
+- The first walk: a new explorer is led from the first start to the first uncovered ground, with the distance and direction of the nearest hidden place. It can be closed at any time and steps aside for everything else.
+
+### Changed
+- Zooming out: walked ground stays visible the whole way instead of disappearing under the fog for a moment. Land and water of the wider map load earlier.
+- The explanation of background GPS settings no longer interrupts the first walk. It comes with the next one.
+
+### Fixed
+- The first LOCATE after granting the location permission left the map on the whole world. It now flies down to you.
+
 ## 0.5.61 (versionCode 190) - 2026-12-29
 
 ### Added

@@ -3101,8 +3101,13 @@ class MainActivity : Activity(), SensorEventListener {
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {bottomMargin=dp(8)})
             // The bars and sheets at the bottom edge need this spot for their own text.
             mapArea.viewTreeObserver.addOnGlobalLayoutListener {
-                val covered=expeditionCard!=null || walkCard!=null || previewBar?.visibility==View.VISIBLE || snapPickBar?.visibility==View.VISIBLE
-                val wanted=if(covered)View.GONE else View.VISIBLE
+                val busy=expeditionCard!=null || walkCard!=null || previewBar?.visibility==View.VISIBLE || snapPickBar?.visibility==View.VISIBLE
+                // The guide steps aside for everything the user opens.
+                guideCard?.let {
+                    val shown=if(busy || hologramCard!=null || mode!="VIEW" || expeditionPalette?.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+                    if(it.visibility!=shown)it.visibility=shown
+                }
+                val wanted=if(busy || guideCard?.visibility==View.VISIBLE)View.GONE else View.VISIBLE
                 if(toggle.visibility!=wanted)toggle.visibility=wanted
                 placeJournalTab()
             }
@@ -6467,6 +6472,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var locateBalancedToken:com.google.android.gms.tasks.CancellationTokenSource?=null
     private var locateSources:PlatformLocationSources?=null
     private var locateTimeout:Runnable?=null
+    private var locateRecenters=false
 
     private fun cancelLocate() {
         locateGeneration++
@@ -6483,6 +6489,12 @@ class MainActivity : Activity(), SensorEventListener {
         releaseCamera()
         val target=LocateZoomPolicy.next(map.zoomLevelDouble,map.maxZoomLevel,previewAccuracy)
         map.controller.stopAnimation(false)
+        if(map.zoomLevelDouble<9.0) {
+            // From the whole world down to the street in one flight. The view shows a few blocks around the user.
+            locateCameraUntil=android.os.SystemClock.elapsedRealtime()+3000L
+            flyCamera(point,minOf(target,16.4))
+            return
+        }
         locateCameraUntil=android.os.SystemClock.elapsedRealtime()+650L
         map.controller.animateTo(point,target,520L)
     }
@@ -6506,7 +6518,10 @@ class MainActivity : Activity(), SensorEventListener {
             }
             return
         }
+        // Returning from the permission question must not replace the search that was just asked for.
+        if(!recenter && locateRecenters && locateTimeout!=null)return
         cancelLocate()
+        locateRecenters=recenter
         val generation=locateGeneration
         if(recenter && fogOverlay.livePreview()==null)status.text="LOCATE / SEARCHING FOR POSITION"
         var previewZoomed=recenter && fogOverlay.livePreview()!=null
@@ -6572,6 +6587,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if(recenter)status.text=if(fogOverlay.livePreview()!=null)
                     "APPROXIMATE / ±${fogOverlay.previewAccuracy.toInt()}m / NO REVEAL"
                     else "LOCATE / NO PRECISE FIX / CHECK OPEN SKY"
+                updateGuide()
             }
         }.also {handler.postDelayed(it,25000L)}
     }
@@ -6630,9 +6646,18 @@ class MainActivity : Activity(), SensorEventListener {
         dialog.show()
     }
 
+    private val guidePrefs by lazy {getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)}
+    private var guideCard:LinearLayout?=null
+    private var guideShown:Pair<FirstWalk.Step,String>?=null
+    private val guideActive get()=guidePrefs.getBoolean("guide",false)
+
     private fun showFirstRunGuide() {
-        val prefs=getSharedPreferences("terra_first_run_v1",Context.MODE_PRIVATE)
-        if(prefs.getBoolean("seen",false))return
+        if(guidePrefs.getBoolean("seen",false)) {
+            // The first walk may be spread over several starts.
+            if(guideActive && locationGranted() && !tracking && fogOverlay.currentPosition==null)locateOnce()
+            updateGuide()
+            return
+        }
         val theme=ExpeditionThemes.current
         val welcome=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
@@ -6643,34 +6668,114 @@ class MainActivity : Activity(), SensorEventListener {
             typeface=Typeface.DEFAULT_BOLD
             letterSpacing=.14f
         })
-        welcome.addView(label("The world is still unexplored.",15,theme.light).apply {
+        welcome.addView(label("The world is still unexplored.",16,theme.light).apply {
             setPadding(0,dp(4),0,dp(12))
         })
-        welcome.addView(label("Track a walk to reveal the map. Tap a place to see what you can explore there.",14,theme.light))
-        welcome.addView(label("Location is optional. Tracking starts only when you tap Track.",12,theme.muted).apply {
-            setPadding(0,dp(8),0,dp(13))
+        welcome.addView(label("A fog lies over the city. It lifts only where you walk, and what it hides you find yourself.",15,theme.light))
+        welcome.addView(label("Your walks stay on this phone. Nothing is recorded until you start.",13,theme.muted).apply {
+            setPadding(0,dp(10),0,dp(14))
         })
         val scroll=ScrollView(this).apply {addView(welcome)}
         val dialog=terraDialog().setView(scroll).create()
-        fun start(customize:Boolean) {
-            prefs.edit().putBoolean("seen",true).apply()
+        fun start(locate:Boolean) {
+            guidePrefs.edit().putBoolean("seen",true).putBoolean("guide",true).apply()
             dialog.dismiss()
-            if(customize)showDiscoveryProfile()
+            if(locate)findMe() else lookAround()
         }
-        welcome.addView(action("EXPLORE MAP").apply {
+        welcome.addView(action("FIND ME").apply {
             background=KitChrome.capsule(theme,true,dp(9).toFloat())
             minimumHeight=dp(52)
-            textSize=14f
-            setOnClickListener {start(false)}
-        },LinearLayout.LayoutParams(-1,-2))
-        welcome.addView(action("Personalize TERRA").apply {
-            textSize=13f
-            minimumHeight=dp(48)
-            background=null
+            textSize=15f
             setOnClickListener {start(true)}
         },LinearLayout.LayoutParams(-1,-2))
-        dialog.setOnCancelListener {prefs.edit().putBoolean("seen",true).apply()}
+        welcome.addView(action("Look around first").apply {
+            textSize=14f
+            minimumHeight=dp(48)
+            background=null
+            setOnClickListener {start(false)}
+        },LinearLayout.LayoutParams(-1,-2))
+        dialog.setOnCancelListener {start(false)}
         dialog.show()
+    }
+
+    private fun locationGranted()=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+
+    private fun findMe() {
+        followUser=true
+        followButton.text="LOCATE ●"
+        locateOnce()
+        updateGuide()
+    }
+
+    /** Without a position the first view is the city the app knows best, not the whole globe. */
+    private fun lookAround() {
+        if(map.zoomLevelDouble<8.0) {
+            followUser=false
+            followButton.text="LOCATE ○"
+            map.controller.setZoom(12.4)
+            map.controller.setCenter(GeoPoint(25.0790,55.1360))
+            flyCamera(GeoPoint(25.0790,55.1360),15.2)
+        }
+        updateGuide()
+    }
+
+    private fun endGuide() {
+        guidePrefs.edit().remove("guide").apply()
+        guideCard?.let {hologramHost.removeView(it)}
+        guideCard=null
+        guideShown=null
+    }
+
+    /** Ground walked since TRACK was tapped. Only asked during the first walk, when the list is short. */
+    private fun walkedMetres():Double {
+        val since=getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE).getLong(WALK_START,Long.MAX_VALUE)
+        val walk=records.filter {!it.manual && it.timestamp>=since}
+        return (1 until walk.size).filter {joinsTrace(walk,it)}.sumOf {metres(walk[it-1],walk[it]).toDouble()}
+    }
+
+    private fun updateGuide() {
+        if(!guideActive || recoveryMode || !::hologramHost.isInitialized)return
+        val here=fogOverlay.currentPosition
+        val step=FirstWalk.step(tracking,if(tracking)walkedMetres() else 0.0,here!=null,locateTimeout!=null)
+        val nearest=here?.takeIf {step==FirstWalk.Step.FOUND || step==FirstWalk.Step.WALK}?.let {
+            FirstWalk.nearest(it.latitude,it.longitude,allObjectives().filter {o->objectiveVisible(o) && hiddenByFog(o)})
+        }
+        val text=FirstWalk.text(step,nearest)
+        if(guideCard!=null && guideShown==step to text)return
+        guideShown=step to text
+        val theme=ExpeditionThemes.current
+        val card=guideCard ?: LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(18),dp(12),dp(8),dp(16))
+            background=KitChrome.panel(theme,dp(20).toFloat())
+            isClickable=true
+            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            hologramHost.addView(this,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply {setMargins(dp(12),0,dp(12),dp(14))})
+            guideCard=this
+        }
+        card.removeAllViews()
+        card.addView(LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            addView(label(FirstWalk.title(step),20,theme.light).apply {typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,-2,1f))
+            addView(action("×").apply {
+                textSize=22f;background=null;contentDescription="Close the guide"
+                setOnClickListener {endGuide()}
+            },LinearLayout.LayoutParams(dp(48),dp(48)))
+        })
+        card.addView(label(text,15,theme.light).apply {setPadding(0,0,dp(10),0)})
+        FirstWalk.button(step)?.let {caption->
+            card.addView(action(caption).apply {
+                textSize=15f;setTextColor(theme.dark);typeface=Typeface.DEFAULT_BOLD
+                background=GradientDrawable().apply {cornerRadius=dp(KitChrome.ACTION_RADIUS_DP).toFloat();setColor(0xff4deeff.toInt())}
+                setOnClickListener {
+                    when(step) {
+                        FirstWalk.Step.LOOK -> findMe()
+                        FirstWalk.Step.FOUND -> trackButton.performClick()
+                        else -> endGuide()
+                    }
+                }
+            },LinearLayout.LayoutParams(-1,dp(50)).apply {topMargin=dp(12);rightMargin=dp(10)})
+        }
     }
 
     private fun showLocationPermissionHelp() {
@@ -8578,9 +8683,11 @@ class MainActivity : Activity(), SensorEventListener {
         closeWalkCard()
         trackButton.text="STOP GPS"
         status.text="TRACKING ACTIVE / CONTINUOUS GPS"
+        updateGuide()
         if(!backgroundGpsGranted() || !batteryExemptForTracking()) {
             val prefs=getSharedPreferences("terra_tracking_state",Context.MODE_PRIVATE)
-            if(!prefs.getBoolean("continuous_tracking_explained",false)) {
+            // The first walk starts without a wall of settings; the explanation comes with the next one.
+            if(!guideActive && !prefs.getBoolean("continuous_tracking_explained",false)) {
                 prefs.edit().putBoolean("continuous_tracking_explained",true).apply()
                 handler.postDelayed({if(!isFinishing && !isDestroyed && mapResumed && tracking)explainBackgroundGps()},650L)
             }
@@ -8594,6 +8701,7 @@ class MainActivity : Activity(), SensorEventListener {
         trackButton.text="TRACK"
         status.text="TRACK STOPPED"
         finishWalk()
+        updateGuide()
     }
     private val WALK_START="walk_start"
     private var walkCard:View?=null
@@ -8624,6 +8732,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showWalk(walk:WalkSummary) {
         val points=walk.trail.flatten()
         if(points.isEmpty() || map.width==0 || map.height==0)return
+        endGuide()
         dismissMapSelection()
         closeExpeditionCard()
         releaseCamera()
@@ -8737,6 +8846,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
     private fun refresh() {
         placeJournalTab()
+        updateGuide()
         map.invalidate()
     }
     private fun metres(a: DiscoveryPoint, b: DiscoveryPoint): Float {
@@ -8780,7 +8890,9 @@ class MainActivity : Activity(), SensorEventListener {
         if (code==14) {
             if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)
                 locateOnce()
+            else if(guideActive)lookAround()
             else showLocationPermissionHelp()
+            updateGuide()
         }
         if (code == 13)status.text=if(backgroundGpsGranted())
             "BACKGROUND GPS / PERMISSION GRANTED" else "BACKGROUND GPS / PERMISSION LIMITED"

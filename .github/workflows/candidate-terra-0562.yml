@@ -1,22 +1,22 @@
-name: TERRA 0.5.61 signed candidate (encrypted, never published)
+name: TERRA 0.5.62 signed candidate (encrypted, never published)
 on:
   push:
-    branches: [terra-candidate-0561]
+    branches: [terra-candidate-0562]
 concurrency:
-  group: terra-candidate-0561
+  group: terra-candidate-0562
   cancel-in-progress: false
 # Read only: this workflow cannot create a release, tag or commit.
 permissions:
   contents: read
 env:
-  PREVIOUS_TAG: v0.5.60
-  PREVIOUS_SHA256: 541c0c4b8770eae7a72f2009ed6d4ca14b4f5a4b4cb1b4f3caf7882461c1fcfb
+  PREVIOUS_TAG: v0.5.61
+  PREVIOUS_SHA256: 11c11f004ef59443a0079ec68402e589c57572c34dff958e30c69e93c0c2d50c
   SIGNER_SHA256: 60c7da973669479c95a19dfc583fffcd85c527a34ac5c0f8119b7e3f0280b3aa
 # Actions are pinned to commits because this workflow leads to the signing key.
 jobs:
   # Runs the project and its dependencies. Never receives a signing secret.
   build:
-    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0561'
+    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0562'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -57,7 +57,7 @@ jobs:
       # Publicly downloadable for up to a day. Android refuses to install an unsigned APK.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: terra-0561-unsigned
+          name: terra-0562-unsigned
           path: ${{ runner.temp }}/unsigned/unsigned.apk
           retention-days: 1
           if-no-files-found: error
@@ -65,7 +65,7 @@ jobs:
   # Fresh machine: no Gradle, no project code and no project dependency runs here.
   sign:
     needs: build
-    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0561'
+    if: github.repository == 'nemanjaz1343-crypto/TerraUnlocked' && github.ref == 'refs/heads/terra-candidate-0562'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -81,7 +81,7 @@ jobs:
           java-version: '17'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: terra-0561-unsigned
+          name: terra-0562-unsigned
           path: ${{ runner.temp }}/unsigned
       - name: Verify the unsigned APK before the key is used
         env:
@@ -94,7 +94,7 @@ jobs:
           printf '%s  %s\n' "$UNSIGNED_SHA256" "$apk" | sha256sum -c
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/candidate.txt"
-          grep -F "package: name='com.terraunlocked' versionCode='190' versionName='0.5.61'" "$RUNNER_TEMP/candidate.txt"
+          grep -F "package: name='com.terraunlocked' versionCode='191' versionName='0.5.62'" "$RUNNER_TEMP/candidate.txt"
       # The only step in this workflow that sees the key.
       - name: Sign with the existing permanent Android key
         env:
@@ -124,16 +124,16 @@ jobs:
           [[ "$(cert "$previous")" == "$SIGNER_SHA256" ]]
           [[ "$(cert "$apk")" == "$SIGNER_SHA256" ]]
           "$tools/aapt" dump badging "$previous" > "$RUNNER_TEMP/previous.txt"
-          grep -F "package: name='com.terraunlocked' versionCode='189' versionName='0.5.60'" "$RUNNER_TEMP/previous.txt"
+          grep -F "package: name='com.terraunlocked' versionCode='190' versionName='0.5.61'" "$RUNNER_TEMP/previous.txt"
           out="$RUNNER_TEMP/encrypted"
           mkdir -p "$out"
           sha256sum "$apk" | awk '{print $1}' > "$out/apk.sha256"
-          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$out/terra-0561-candidate.apk.cms" .github/candidate-0552-recipient.pem
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out "$out/terra-0562-candidate.apk.cms" .github/candidate-0552-recipient.pem
           rm -f "$apk"
       # The repository is public, so its artifacts are too: the signed APK leaves encrypted.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: terra-0561-candidate-encrypted
+          name: terra-0562-candidate-encrypted
           path: ${{ runner.temp }}/encrypted/
           retention-days: 1
           if-no-files-found: error

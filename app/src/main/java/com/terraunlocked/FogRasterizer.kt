@@ -47,7 +47,9 @@ internal data class FogRasterInput(
     val atmospheric:Boolean=false,
     val tones:FogTones=FogTones(0,0),
     /** Raster origin and map size in pixels of the whole world, so that the clouds stay in place on the ground. */
-    val worldX:Double=0.0,val worldY:Double=0.0,val world:Double=1.0
+    val worldX:Double=0.0,val worldY:Double=0.0,val world:Double=1.0,
+    /** Above 1 for a quick mask during a gesture. */
+    val coarseness:Float=1f
 )
 internal data class FogTones(val fog:Int,val mist:Int) {
     /** Darkest to brightest cloud. */
@@ -97,23 +99,23 @@ internal object FogClouds {
         return sum/weights
     }
 }
-internal data class FogRasterOutput(val mask:Bitmap,val route:Bitmap)
+internal data class FogRasterOutput(val mask:Bitmap,val route:Bitmap?)
 
 /** No Android UI thread operations are allowed inside render(). */
 internal object FogRasterizer {
     private const val ROUTE_DIV=3f
 
-    fun render(data:FogRasterInput):FogRasterOutput {
+    fun render(data:FogRasterInput,withRoute:Boolean=true):FogRasterOutput {
         val pad=data.pad
-        val divisor=FogCachePolicy.rasterDivisor(data.radiusPx,data.width,data.height,pad)
+        val divisor=FogCachePolicy.rasterDivisor(data.radiusPx,data.width,data.height,pad)*data.coarseness
         val mw=((data.width+2*pad)/divisor).toInt().coerceAtLeast(1)
         val mh=((data.height+2*pad)/divisor).toInt().coerceAtLeast(1)
         val rw=((data.width+2*pad)/ROUTE_DIV).toInt().coerceAtLeast(1)
         val rh=((data.height+2*pad)/ROUTE_DIV).toInt().coerceAtLeast(1)
         val bmp=Bitmap.createBitmap(mw,mh,Bitmap.Config.ARGB_8888)
-        val route=Bitmap.createBitmap(rw,rh,Bitmap.Config.ARGB_8888)
+        val route=if(withRoute)Bitmap.createBitmap(rw,rh,Bitmap.Config.ARGB_8888) else null
         val c=Canvas(bmp)
-        val routes=Canvas(route)
+        val routes=route?.let {Canvas(it)}
         val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
             color=Color.WHITE
             strokeJoin=Paint.Join.ROUND
@@ -126,19 +128,26 @@ internal object FogRasterizer {
             strokeCap=Paint.Cap.ROUND
         }
         val r=(data.radiusPx/divisor).coerceAtLeast(.24f)
+        // Steps smaller than a fraction of the brush change no pixel; from afar a whole street is one step.
+        val step=maxOf(.35f,r*.12f)*divisor
+        var kept=-1
         for(i in data.points.indices) {
             val p=data.points[i]
+            val from=kept
+            if(p.joinPrevious && from>=0 && i<data.points.lastIndex && data.points[i+1].joinPrevious &&
+                hypot(p.x-data.points[from].x,p.y-data.points[from].y)<step)continue
+            kept=i
             val x=(p.x+pad)/divisor
             val y=(p.y+pad)/divisor
             paint.style=Paint.Style.FILL
             c.drawCircle(x,y,r,paint)
-            if(i>0 && p.joinPrevious) {
-                val prior=data.points[i-1]
+            if(from>=0 && p.joinPrevious) {
+                val prior=data.points[from]
                 paint.style=Paint.Style.STROKE
                 paint.strokeWidth=r*2f
                 c.drawLine((prior.x+pad)/divisor,
                     (prior.y+pad)/divisor,x,y,paint)
-                routes.drawLine((prior.x+pad)/ROUTE_DIV,
+                routes?.drawLine((prior.x+pad)/ROUTE_DIV,
                     (prior.y+pad)/ROUTE_DIV,
                     (p.x+pad)/ROUTE_DIV,(p.y+pad)/ROUTE_DIV,routeInk)
             }
@@ -195,7 +204,7 @@ internal object FogRasterizer {
             paint.style=Paint.Style.FILL
             c.drawCircle(x,y,r,paint)
             c.drawCircle(xx,yy,r,paint)
-            routes.drawLine((line.x1+pad)/ROUTE_DIV,
+            routes?.drawLine((line.x1+pad)/ROUTE_DIV,
                 (line.y1+pad)/ROUTE_DIV,
                 (line.x2+pad)/ROUTE_DIV,
                 (line.y2+pad)/ROUTE_DIV,routeInk)
